@@ -1,9 +1,9 @@
-node_modules/
-dist/
 .DS_Store
 *.local
 .env*
-dev-dist/
-coverage/
-*.log
-.cert/
+xcuserdata/
+DerivedData/
+build/
+.build/
+.swiftpm/
+*.xcuserstate
