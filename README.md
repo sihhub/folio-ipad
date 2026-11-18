@@ -68,8 +68,9 @@ HTTPS는 브라우저가 신뢰하는 인증서여야 한다. 자체 서명 인�
 
 1. Mac에서 `npm run cert`를 실행한다 (macOS 기본 `openssl`만 쓴다).
    - CA는 저장소 밖 `~/Library/Application Support/sketch-guide/dev-ca/`에 한 번만 만든다. CA 개인 키는 이곳을 벗어나지 않는다.
-   - CA에는 이름 제약이 걸려 있어 `.local`·`localhost`·사설 IP 말고는 이 CA로 서명해도 신뢰되지 않는다.
-   - 서버 인증서는 `.cert/`(git 제외)에 만든다. 지금 Mac 이름과 사설 IP가 들어가므로, IP가 바뀌면 다시 실행한다.
+   - CA에는 이름 제약이 걸려 있어 `.local`·`localhost`·사설 IP·Tailscale IP(`100.64.0.0/10`) 말고는
+     이 CA로 서명해도 신뢰되지 않는다.
+   - 서버 인증서는 `.cert/`(git 제외)에 만든다. 지금 Mac 이름·사설 IP·Tailscale IP가 들어가므로, IP가 바뀌면 다시 실행한다.
 2. `.cert/sketch-guide-dev-ca.pem`을 AirDrop으로 iPad에 보낸다.
 3. iPad 「설정 › 일반 › VPN 및 기기 관리」에서 받은 프로필을 설치한다.
 4. iPad 「설정 › 일반 › 정보 › 인증서 신뢰 설정」에서 「sketch-guide dev CA」를 켠다.
@@ -77,3 +78,14 @@ HTTPS는 브라우저가 신뢰하는 인증서여야 한다. 자체 서명 인�
    iPad Safari에서 `https://<맥 이름>.local:4173`(preview) 또는 `:5173`(dev)을 연다.
 
 HTTP로 돌아가려면 `.cert/`를 지운다. iPad에서 신뢰를 거두려면 3번의 프로필을 삭제한다.
+
+### Tailscale로 열기 (같은 와이파이가 아닐 때)
+
+Mac과 iPad가 같은 tailnet에 있으면 서로 다른 네트워크에서도 열린다. Tailscale 계정 설정은 바꾸지 않는다.
+
+1. iPad에 Tailscale 앱을 설치하고 Mac과 같은 계정으로 로그인한다.
+2. 위 「LAN에서 HTTPS로 열기」 1~4를 한다. 인증서에는 Mac의 Tailscale IP가 이미 들어 있다.
+3. Mac에서 `npm run preview`를 띄우고, iPad Safari에서 `https://<Mac의 Tailscale IP>:4173`을 연다.
+   IP는 Mac에서 `tailscale ip -4`로 확인한다.
+
+MagicDNS 이름(`*.ts.net`)은 인증서에 넣지 않으므로 IP로 연다.
