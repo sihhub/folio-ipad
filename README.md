@@ -22,6 +22,7 @@ npm run check      # typecheck · lint · format:check · test 를 한 번에
 | `lint` | oxlint |
 | `format` / `format:check` | Prettier로 고치기 / 검사만 (`*.md`는 제외) |
 | `test` / `test:watch` | Vitest |
+| `cert` | LAN HTTPS용 개발 인증서 만들기 (아래 「LAN에서 HTTPS로 열기」) |
 
 `public/icons/`의 PNG는 자리표시 아이콘이다. 바꿀 때는 같은 이름·크기로 덮어쓴다.
 
@@ -31,7 +32,7 @@ npm run check      # typecheck · lint · format:check · test 를 한 번에
 
 1. Mac과 iPad를 같은 와이파이에 둔다.
 2. Mac에서 `npm run dev`를 실행한다.
-3. iPad Safari에서 `http://<맥 이름>.local:5173`을 연다.
+3. iPad Safari에서 `http://<맥 이름>.local:5173`을 연다. (`.cert/`에 인증서가 있으면 `https://`. 아래 「LAN에서 HTTPS로 열기」)
    - `<맥 이름>`은 Mac에서 `scutil --get LocalHostName`으로 확인한다.
    - 터미널의 `Network:` 줄에 나오는 IP 주소로 열어도 된다. 다만 IP는 바뀔 수 있다.
      홈 화면 앱과 저장된 데이터는 주소(호스트+포트)에 묶이므로, 바뀌지 않는 `.local` 이름을 쓴다.
@@ -44,7 +45,7 @@ Safari 공유 버튼 → 「홈 화면에 추가」.
 - `npm run dev`에는 manifest와 서비스 워커가 붙지 않는다(vite-plugin-pwa 기본값).
   이때는 `index.html`의 `apple-*` 태그로 이름과 아이콘만 잡힌다.
 - 실제 PWA 결과물(manifest·서비스 워커 포함)은 `npm run build && npm run preview`로 띄우고,
-  `http://<맥 이름>.local:4173`으로 연다.
+  `<맥 이름>.local:4173`으로 연다. 서비스 워커까지 확인하려면 HTTPS여야 한다.
 
 ### HTTPS가 필요한가
 
@@ -60,9 +61,19 @@ Safari 공유 버튼 → 「홈 화면에 추가」.
 | 다운로드 링크로 PNG 저장 | 된다 | 된다 |
 
 HTTPS는 브라우저가 신뢰하는 인증서여야 한다. 자체 서명 인증서로 경고를 넘기고 들어가면 서비스 워커 등록이 거부된다.
-LAN에서 HTTPS로 열 방법(아직 설정하지 않음):
 
-- **mkcert 로컬 인증서** — Mac에서 로컬 인증 기관을 만들고 iPad에 그 루트 인증서를 프로필로 설치한 뒤,
-  「설정 › 일반 › 정보 › 인증서 신뢰 설정」에서 켠다. 밖으로 나가는 것이 없다.
-- **Tailscale Serve** — tailnet 안에서만 `*.ts.net` 인증서로 HTTPS를 연다. iPad도 같은 tailnet에 있어야 한다.
-  (Funnel은 인터넷에 공개되므로 쓰지 않는다.)
+### LAN에서 HTTPS로 열기
+
+밖으로 나가는 것 없이, Mac에서 만든 로컬 인증 기관(CA)을 iPad가 신뢰하게 한다.
+
+1. Mac에서 `npm run cert`를 실행한다 (macOS 기본 `openssl`만 쓴다).
+   - CA는 저장소 밖 `~/Library/Application Support/sketch-guide/dev-ca/`에 한 번만 만든다. CA 개인 키는 이곳을 벗어나지 않는다.
+   - CA에는 이름 제약이 걸려 있어 `.local`·`localhost`·사설 IP 말고는 이 CA로 서명해도 신뢰되지 않는다.
+   - 서버 인증서는 `.cert/`(git 제외)에 만든다. 지금 Mac 이름과 사설 IP가 들어가므로, IP가 바뀌면 다시 실행한다.
+2. `.cert/sketch-guide-dev-ca.pem`을 AirDrop으로 iPad에 보낸다.
+3. iPad 「설정 › 일반 › VPN 및 기기 관리」에서 받은 프로필을 설치한다.
+4. iPad 「설정 › 일반 › 정보 › 인증서 신뢰 설정」에서 「sketch-guide dev CA」를 켠다.
+5. `.cert/`에 인증서가 있으면 `npm run dev`·`npm run preview`가 HTTPS로 뜬다.
+   iPad Safari에서 `https://<맥 이름>.local:4173`(preview) 또는 `:5173`(dev)을 연다.
+
+HTTP로 돌아가려면 `.cert/`를 지운다. iPad에서 신뢰를 거두려면 3번의 프로필을 삭제한다.
