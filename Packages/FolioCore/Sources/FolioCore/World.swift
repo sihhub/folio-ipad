@@ -32,7 +32,9 @@ public struct WorldPlacement: Equatable, Sendable {
   public var tilt: Double
   public var roll: Double
 
-  public init(_ x: Double, _ y: Double, _ z: Double, yaw: Double = 0, tilt: Double = 0, roll: Double = 0) {
+  public init(
+    _ x: Double, _ y: Double, _ z: Double, yaw: Double = 0, tilt: Double = 0, roll: Double = 0
+  ) {
     position = WorldPoint(x: x, y: y, z: z)
     self.yaw = yaw
     self.tilt = tilt
@@ -51,7 +53,8 @@ public enum WorldShapeKind: Equatable, Sendable {
   case patch(outline: [SIMD2<Double>], thickness: Double)
   /// 계단: 기준점(첫 단 앞 가운데)에서 −z 쪽으로 오른다. 계단참마다 끊어 오르고, 맨 위 단의 깊이는 top이다.
   /// 단 아래는 바닥까지 채운다.
-  case stairs(width: Double, rise: Double, run: Double, flights: [Int], landing: Double, top: Double)
+  case stairs(
+    width: Double, rise: Double, run: Double, flights: [Int], landing: Double, top: Double)
   /// 둥근 기둥.
   case pillar(radius: Double, height: Double)
   /// 원뿔·원기둥(나무·탑 층): 위 반지름이 0이면 원뿔이다.
@@ -108,7 +111,9 @@ public struct WorldCameraState: Codable, Equatable, Sendable {
   public var roll: Double
   public var lens: Lens
 
-  public init(position: WorldPoint, yaw: Double, pitch: Double = 0, roll: Double = 0, lens: Lens = .standard) {
+  public init(
+    position: WorldPoint, yaw: Double, pitch: Double = 0, roll: Double = 0, lens: Lens = .standard
+  ) {
     self.position = position
     self.yaw = yaw
     self.pitch = pitch
@@ -119,7 +124,8 @@ public struct WorldCameraState: Codable, Equatable, Sendable {
   /// 그릴 때 쓰는 시점(화각은 렌즈의 세로 화각).
   public var viewpoint: WorldViewpoint {
     WorldViewpoint(
-      eye: position, yaw: yaw, pitch: pitch, roll: roll, verticalFieldOfView: lens.verticalFieldOfView)
+      eye: position, yaw: yaw, pitch: pitch, roll: roll,
+      verticalFieldOfView: lens.verticalFieldOfView)
   }
 }
 
@@ -131,7 +137,9 @@ public struct WorldViewpoint: Equatable, Sendable {
   public var roll: Double
   public var verticalFieldOfView: Double
 
-  public init(eye: WorldPoint, yaw: Double, pitch: Double, roll: Double, verticalFieldOfView: Double) {
+  public init(
+    eye: WorldPoint, yaw: Double, pitch: Double, roll: Double, verticalFieldOfView: Double
+  ) {
     self.eye = eye
     self.yaw = yaw
     self.pitch = pitch

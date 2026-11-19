@@ -57,7 +57,10 @@ final class WorldJoystickView: UIView {
     var v = CGVector(dx: d.dx / reach, dy: -d.dy / reach)
     let m = hypot(v.dx, v.dy)
     let dead: CGFloat = 0.08
-    v = m < dead ? .zero : CGVector(dx: v.dx / m * (m - dead) / (1 - dead), dy: v.dy / m * (m - dead) / (1 - dead))
+    v =
+      m < dead
+      ? .zero
+      : CGVector(dx: v.dx / m * (m - dead) / (1 - dead), dy: v.dy / m * (m - dead) / (1 - dead))
     value = v
     onChange?(v)
   }

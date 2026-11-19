@@ -408,7 +408,8 @@ public struct WorldOrbitGesture: Sendable {
     let turned = control.orbit(start, pivot: p, by: orbit)
     let distance = clampValue(
       length(turned.position.vector - p) / scale, WorldControl.orbitDistance)
-    let near = scale == 1 ? turned : control.place(turned, pivot: p, distance: distance, fallback: turned)
+    let near =
+      scale == 1 ? turned : control.place(turned, pivot: p, distance: distance, fallback: turned)
     let (moved, delta) = control.pan(near, pivot: p, by: pan)
     return (control.roll(moved, by: rotation), p + delta)
   }

@@ -43,7 +43,8 @@ public func worldGuide(_ world: World, camera: WorldCameraState, canvasSize: CGS
   worldGuide(world, viewpoint: camera.viewpoint, canvasSize: canvasSize)
 }
 
-public func worldGuide(_ world: World, viewpoint: WorldViewpoint, canvasSize: CGSize) -> WorldGuide {
+public func worldGuide(_ world: World, viewpoint: WorldViewpoint, canvasSize: CGSize) -> WorldGuide
+{
   var builder = GuideBuilder(world: world, viewpoint: viewpoint, size: canvasSize)
   builder.addEdges()
   builder.thinCrowded()
@@ -200,7 +201,9 @@ private struct GuideBuilder {
     var runStart: Double?
     var last = t0
     // 1/깊이는 화면 위에서 곧게 변한다(원근 투영의 성질).
-    func point(_ t: Double) -> CGPoint { CGPoint(x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t) }
+    func point(_ t: Double) -> CGPoint {
+      CGPoint(x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t)
+    }
     func inverse(_ t: Double) -> Double { ia + (ib - ia) * t }
     func close(_ start: Double, _ end: Double) {
       guard end > start else { return }
@@ -269,7 +272,8 @@ private struct GuideBuilder {
         }
       }
       var used = Set<Int>()
-      for (_, i, j) in pairs.sorted(by: { $0.0 > $1.0 }) where !used.contains(i) && !used.contains(j) {
+      for (_, i, j) in pairs.sorted(by: { $0.0 > $1.0 })
+      where !used.contains(i) && !used.contains(j) {
         used.insert(i)
         used.insert(j)
         next[slot(ends[i].0, ends[i].1)] = ends[j]
@@ -300,7 +304,8 @@ private struct GuideBuilder {
         done[i] = true
         let s = segments[i]
         let (p0, p1, i0, i1, f0, f1) =
-          reversed ? (s.b, s.a, s.ib, s.ia, s.freeB, s.freeA) : (s.a, s.b, s.ia, s.ib, s.freeA, s.freeB)
+          reversed
+          ? (s.b, s.a, s.ib, s.ia, s.freeB, s.freeA) : (s.a, s.b, s.ia, s.ib, s.freeA, s.freeB)
         if points.isEmpty {
           points.append(p0)
           inverses.append(i0)
@@ -583,7 +588,9 @@ struct DepthBuffer {
   }
 
   /// 칸 가운데가 삼각형 안(경계 포함)이면 칠한다 — 이웃 삼각형 사이에 틈이 남아 뒤의 선이 새어 보이지 않게.
-  private mutating func fill(_ p0: SIMD3<Double>, _ p1: SIMD3<Double>, _ p2: SIMD3<Double>, _ id: Int32) {
+  private mutating func fill(
+    _ p0: SIMD3<Double>, _ p1: SIMD3<Double>, _ p2: SIMD3<Double>, _ id: Int32
+  ) {
     var (a, b, c) = (p0, p1, p2)
     var area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     if abs(area) < 1e-12 { return }

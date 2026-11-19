@@ -106,7 +106,8 @@ public enum WorldGuideRaster {
     }
     let shapes = points.indices.map(shape)
     for i in 1..<points.count {
-      canvas.segment(points[i - 1], points[i], shapes[i - 1], shapes[i], grainScale: max(unit, 0.35))
+      canvas.segment(
+        points[i - 1], points[i], shapes[i - 1], shapes[i], grainScale: max(unit, 0.35))
     }
   }
 

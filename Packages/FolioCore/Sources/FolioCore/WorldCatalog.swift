@@ -54,8 +54,7 @@ private func slab(
     at: at(x, y, z, yaw: yaw))
 }
 
-private func pillar(_ r: Double, _ h: Double, _ x: Double, _ y: Double, _ z: Double) -> WorldShape
-{
+private func pillar(_ r: Double, _ h: Double, _ x: Double, _ y: Double, _ z: Double) -> WorldShape {
   WorldShape(.pillar(radius: r, height: h), at: at(x, y, z))
 }
 
@@ -275,7 +274,8 @@ extension World {
           at: WorldPlacement(side * (half - 0.58), 2.6, z, yaw: side < 0 ? 90 : -90, tilt: -16)))
     }
     // 실외기와 문 앞 계단.
-    for (side, z, y) in [(-1.0, 18.0, 3.8), (1.0, 11.0, 6.2), (-1.0, -3.0, 4.5), (1.0, -32.0, 5.0)] {
+    for (side, z, y) in [(-1.0, 18.0, 3.8), (1.0, 11.0, 6.2), (-1.0, -3.0, 4.5), (1.0, -32.0, 5.0)]
+    {
       s.append(box(0.5, 0.85, 0.65, side * (half - 0.25), y, z))
     }
     for (side, z) in [(-1.0, 29.0), (1.0, 19.0), (-1.0, 6.0), (1.0, -3.0), (-1.0, -36.0)] {
@@ -375,7 +375,8 @@ extension World {
         .arch(width: 2 * half, height: height, depth: 0.3, opening: 1.6, spring: 1.9),
         at: at(0, 0, back - 0.15)))
     s.append(block(x: -0.85...0.85, z: (back - 0.42)...(back - 0.36), y: 0...2.75))
-    s.append(block(x: -(half + wall)...(half + wall), z: (back - 0.6)...(back - 0.42), y: 0...height))
+    s.append(
+      block(x: -(half + wall)...(half + wall), z: (back - 0.6)...(back - 0.42), y: 0...height))
     let shots = [
       shot("corridor-1", "복도 끝 소실점", eye: (0, 1.6, 19.2), yaw: 0, pitch: 0),
       shot("corridor-2", "문 옆 낮은 시점", from: (-1.05, 0.55, 7.4), to: (0.9, 1.7, -6), lens: .wide),
@@ -422,8 +423,10 @@ extension World {
     for y in stride(from: 8.0, through: 40, by: 8) {
       s.append(block(x: -70.4...(-47.6), z: -32.4...32.4, y: y...(y + 0.5)))
     }
-    for (y, x, z) in [(10.0, 43.6...74.4, -10.4...30.4), (20, 43.6...74.4, -10.4...30.4),
-      (40, 49.6...72.4, -5.4...25.4), (64, 55.6...70.4, -0.4...20.4)] as [(Double, ClosedRange<Double>, ClosedRange<Double>)] {
+    for (y, x, z) in [
+      (10.0, 43.6...74.4, -10.4...30.4), (20, 43.6...74.4, -10.4...30.4),
+      (40, 49.6...72.4, -5.4...25.4), (64, 55.6...70.4, -0.4...20.4),
+    ] as [(Double, ClosedRange<Double>, ClosedRange<Double>)] {
       s.append(block(x: x, z: z, y: y...(y + 0.5)))
     }
     // 동북 둥근 탑.

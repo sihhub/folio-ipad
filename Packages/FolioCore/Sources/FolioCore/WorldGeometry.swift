@@ -73,7 +73,9 @@ struct Polyhedron {
     let eps = 1e-9 * max(scale, 1)
     // 처음 사면체: 서로 가장 멀리 떨어진 네 점.
     let i0 = 0
-    let i1 = points.indices.max { length(points[$0] - points[i0]) < length(points[$1] - points[i0]) }!
+    let i1 = points.indices.max {
+      length(points[$0] - points[i0]) < length(points[$1] - points[i0])
+    }!
     func lineDistance(_ k: Int) -> Double {
       length(cross(points[k] - points[i0], normalize(points[i1] - points[i0])))
     }
@@ -469,7 +471,8 @@ final class WorldGeometry: Sendable {
             let n = corners[k]
             indices.append(UInt32(vertices.count / WorldRenderMesh.floatsPerVertex))
             vertices += [
-              Float(p.x), Float(p.y), Float(p.z), Float(s + 1), Float(n.x), Float(n.y), Float(n.z), 0,
+              Float(p.x), Float(p.y), Float(p.z), Float(s + 1), Float(n.x), Float(n.y), Float(n.z),
+              0,
             ]
           }
         }
@@ -543,7 +546,9 @@ func triangulate(_ points: [P3], normal: P3) -> [(Int, Int, Int)] {
   func cross2(_ o: P2, _ p: P2, _ q: P2) -> Double {
     (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x)
   }
-  let convex = (0..<n).allSatisfy { cross2(flat[$0], flat[($0 + 1) % n], flat[($0 + 2) % n]) >= -1e-12 }
+  let convex = (0..<n).allSatisfy {
+    cross2(flat[$0], flat[($0 + 1) % n], flat[($0 + 2) % n]) >= -1e-12
+  }
   if convex { return (1..<(n - 1)).map { (0, $0, $0 + 1) } }
 
   var remaining = Array(0..<n)
@@ -660,7 +665,8 @@ extension WorldGeometry {
     }
     // 축과 나란한 광선도 0 × ∞가 생기지 않게 아주 작은 값으로 나눈다.
     let safe = P3(
-      abs(direction.x) < 1e-12 ? 1e-12 : direction.x, abs(direction.y) < 1e-12 ? 1e-12 : direction.y,
+      abs(direction.x) < 1e-12 ? 1e-12 : direction.x,
+      abs(direction.y) < 1e-12 ? 1e-12 : direction.y,
       abs(direction.z) < 1e-12 ? 1e-12 : direction.z)
     let inverse = P3(1 / safe.x, 1 / safe.y, 1 / safe.z)
     for c in colliders {

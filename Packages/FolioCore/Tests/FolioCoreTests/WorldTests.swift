@@ -116,7 +116,9 @@ private func boxWorld(_ shapes: [WorldShape]) -> World {
   }
 
   @Test func orbitTurnsAroundTheCentrePointAndKeepsItInView() {
-    let world = boxWorld([WorldShape(.box(width: 4, depth: 4, height: 4), at: WorldPlacement(0, 0, -10))])
+    let world = boxWorld([
+      WorldShape(.box(width: 4, depth: 4, height: 4), at: WorldPlacement(0, 0, -10))
+    ])
     let control = WorldControl(world: world)
     let start = camera(0, 2, 0)
     var gesture = WorldOrbitGesture(control: control, start: start)
@@ -136,7 +138,8 @@ private func boxWorld(_ shapes: [WorldShape]) -> World {
     #expect(gesture.camera.position.y > 2)
     // 벌리면 가까이, 상자 안으로는 들어가지 않는다.
     gesture.add(scale: 100)
-    #expect(world.geometry.isFree(gesture.camera.position.vector, radius: WorldControl.radius * 0.99))
+    #expect(
+      world.geometry.isFree(gesture.camera.position.vector, radius: WorldControl.radius * 0.99))
   }
 
   @Test func rollSnapsToZeroAndStopsAtFortyFiveDegrees() {
@@ -218,7 +221,9 @@ private func boxWorld(_ shapes: [WorldShape]) -> World {
         let label = "\(world.name) · \(shot.name)"
         #expect(!guide.strokes.isEmpty, "\(label)")
         if !world.shapes.isEmpty {
-          let structure = guide.strokes.filter { [.outline, .edge, .valley, .contact].contains($0.kind) }
+          let structure = guide.strokes.filter {
+            [.outline, .edge, .valley, .contact].contains($0.kind)
+          }
           #expect(structure.count >= 10, "\(label)")
         }
         // 지평선은 프레임 안에 걸칠 때만 긋는다.
@@ -229,7 +234,8 @@ private func boxWorld(_ shapes: [WorldShape]) -> World {
           #expect(stroke.points.count == stroke.strengths.count)
           for p in stroke.points {
             #expect(p.x.isFinite && p.y.isFinite, "\(label)")
-            #expect(p.x >= -1e-6 && p.x <= size.width + 1e-6 && p.y >= -1e-6 && p.y <= size.height + 1e-6)
+            #expect(
+              p.x >= -1e-6 && p.x <= size.width + 1e-6 && p.y >= -1e-6 && p.y <= size.height + 1e-6)
           }
           for s in stroke.strengths { #expect(s.isFinite && s >= 0 && s <= 1) }
         }
@@ -238,7 +244,9 @@ private func boxWorld(_ shapes: [WorldShape]) -> World {
   }
 
   @Test func aBoxSeenFaceOnShowsOnlyItsFrontOutline() {
-    let world = boxWorld([WorldShape(.box(width: 2, depth: 2, height: 2), at: WorldPlacement(0, 0, -10))])
+    let world = boxWorld([
+      WorldShape(.box(width: 2, depth: 2, height: 2), at: WorldPlacement(0, 0, -10))
+    ])
     let size = CGSize(width: 800, height: 600)
     let guide = worldGuide(world, camera: camera(0, 1, 0), canvasSize: size)
     let structure = guide.strokes.filter { $0.kind == .outline || $0.kind == .edge }
@@ -271,11 +279,13 @@ private func boxWorld(_ shapes: [WorldShape]) -> World {
       projection.image(view: projection.view(P3(2, 0, -7)))
     )
     var hiddenFound = false
-    for stroke in guide.strokes where stroke.kind != .grid && stroke.kind != .perspective
+    for stroke in guide.strokes
+    where stroke.kind != .grid && stroke.kind != .perspective
       && stroke.kind != .horizon
     {
       for p in stroke.points {
-        let inside = p.x > near.0.x + 3 && p.x < near.1.x - 3 && p.y > near.0.y + 3
+        let inside =
+          p.x > near.0.x + 3 && p.x < near.1.x - 3 && p.y > near.0.y + 3
           && p.y < near.1.y - 3
         if inside { hiddenFound = true }
       }
@@ -294,7 +304,8 @@ private func boxWorld(_ shapes: [WorldShape]) -> World {
       WorldShape(.box(width: 2, depth: 2, height: 2), at: WorldPlacement(-3, 0, -6)),
       WorldShape(.box(width: 20, depth: 20, height: 20), at: WorldPlacement(40, 0, -150)),
     ])
-    let guide = worldGuide(world, camera: camera(0, 1.6, 0), canvasSize: CGSize(width: 1200, height: 800))
+    let guide = worldGuide(
+      world, camera: camera(0, 1.6, 0), canvasSize: CGSize(width: 1200, height: 800))
     let solid = guide.strokes.filter { $0.kind == .outline || $0.kind == .edge }
     let left = solid.filter { $0.points[0].x < 600 }.flatMap(\.strengths)
     let right = solid.filter { $0.points[0].x > 600 }.flatMap(\.strengths)
@@ -304,7 +315,8 @@ private func boxWorld(_ shapes: [WorldShape]) -> World {
 
   @Test func theRasterIsPremultipliedPaleBlue() {
     let world = World.corridor
-    let guide = worldGuide(world, camera: world.shots[0].camera, canvasSize: CGSize(width: 640, height: 360))
+    let guide = worldGuide(
+      world, camera: world.shots[0].camera, canvasSize: CGSize(width: 640, height: 360))
     let image = WorldGuideRaster.render(guide)
     #expect(image.width == 640 && image.height == 360)
     var painted = 0
