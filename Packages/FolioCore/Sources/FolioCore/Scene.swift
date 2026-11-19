@@ -149,13 +149,53 @@ public struct SceneGuide: Equatable, Sendable {
 public func sceneGuide(_ settings: SceneSettings, lines: HeightLines) -> SceneGuide {
   let (w, h) = settings.aspect.canvasSize
   let size = CGSize(width: w, height: h)
-  // 마네킹 계산이 들어오기 전까지는 구도선과 가운데 지평선만 깐다.
+  let body = Skeleton(lines: lines).pose(settings.motion).turned(yaw: settings.yaw)
+  let camera = SceneCamera.framing(body, settings: settings, size: size)
+  // 프레임 밖으로 조금 넘친 선은 남겨 가장자리에서 선이 뚝 끊겨 보이지 않게 하고, 그보다 먼 것은 버린다.
+  let margin = max(size.width, size.height) * 0.1
+  let clip = CGRect(origin: .zero, size: size).insetBy(dx: -margin, dy: -margin)
+
   var strokes = compositionStrokes(settings.composition, size: size)
-  strokes.append(
-    GuideStroke(
-      kind: .horizon,
-      points: [CGPoint(x: 0, y: size.height / 2), CGPoint(x: size.width, y: size.height / 2)]))
+  strokes += horizonStrokes(camera, size: size)
+  if settings.showsFloor {
+    strokes += floorStrokes(body, camera: camera, clip: clip)
+  }
+  strokes +=
+    MannequinDrawing(
+      body: body, support: preset(settings.motion).support, camera: camera, clip: clip
+    ).strokes
   return SceneGuide(canvasSize: size, strokes: strokes)
+}
+
+/// 지평선은 프레임 안에 걸칠 때만 긋는다(하이 앵글이면 위로 벗어나기 쉽다).
+func horizonStrokes(_ camera: SceneCamera, size: CGSize) -> [GuideStroke] {
+  let (a, b) = camera.horizon
+  guard let (t0, t1) = rectInterval(a, b, CGRect(origin: .zero, size: size)), t1 > t0 else {
+    return []
+  }
+  return [GuideStroke(kind: .horizon, points: [lerp2(a, b, t0), lerp2(a, b, t1)])]
+}
+
+/// 발밑 바닥 격자. 카메라 축에 맞춰 깔아서 앞뒤로 가는 선이 지평선 위 한 소실점으로 모인다.
+func floorStrokes(_ body: PosedBody, camera: SceneCamera, clip: CGRect) -> [GuideStroke] {
+  let feet = (body.joint(.leftFoot) + body.joint(.rightFoot)) / 2
+  // 칸 크기를 키에 묶어 등신이 달라도 몸에 견준 격자 밀도가 같다.
+  let cell = body.skeleton.lines.heads / 6
+  let (across, back, front) = (10, 12, 6)
+  var strokes: [GuideStroke] = []
+  for i in -across...across {
+    let x = feet.x + Double(i) * cell
+    strokes += camera.strokes(
+      [Vec3(x, 0, feet.z - Double(back) * cell), Vec3(x, 0, feet.z + Double(front) * cell)],
+      kind: .floor, clip: clip)
+  }
+  for j in -back...front {
+    let z = feet.z + Double(j) * cell
+    strokes += camera.strokes(
+      [Vec3(feet.x - Double(across) * cell, 0, z), Vec3(feet.x + Double(across) * cell, 0, z)],
+      kind: .floor, clip: clip)
+  }
+  return strokes
 }
 
 func compositionStrokes(_ grid: CompositionGrid, size: CGSize) -> [GuideStroke] {
