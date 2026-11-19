@@ -2,7 +2,7 @@ import FolioCore
 import SwiftUI
 
 /// 설정화의 비율 상태에서만 아래에 떠 있는 막대(명세 「화면 구성」·3단계):
-/// 등신 · 프리셋 · 숫자로 고치기 · 기본값으로 · 비율 불러오기.
+/// 등신 · 체형 · 과장 · 프리셋 · 숫자로 고치기 · 기본값으로 · 비율 불러오기.
 struct ProportionBar: View {
   @Bindable var model: EditorModel
   /// 등신 바꾸기 — 고친 비율을 버리게 되면 편집기 화면이 먼저 묻는다.
@@ -10,6 +10,7 @@ struct ProportionBar: View {
   /// 「비율 불러오기」 파일 고르기는 편집기 화면이 띄운다(파일 고르기를 한 곳에 모아 둔다).
   let importFile: () -> Void
   @State private var showingNumbers = demoPopover("numbers")
+  @State private var showingExaggeration = false
   @State private var confirmingReset = false
   @State private var naming = false
   @State private var newName = ""
@@ -76,6 +77,8 @@ struct ProportionBar: View {
   private func bar(compact: Bool) -> some View {
     HStack(spacing: compact ? 6 : 10) {
       headsMenu(compact)
+      buildMenu(compact)
+      exaggerationButton(compact)
       presetMenu(compact)
       action("숫자로 고치기", "number", compact) { showingNumbers = true }
       action("기본값으로", "arrow.counterclockwise", compact) { confirmingReset = true }
@@ -102,6 +105,37 @@ struct ProportionBar: View {
       ChipLabel(
         title: "등신", value: "\(formatHeight(model.character.heads))", systemImage: "figure.stand",
         compact: compact)
+    }
+  }
+
+  private func buildMenu(_ compact: Bool) -> some View {
+    Menu {
+      ForEach(ProportionSet.Build.allCases, id: \.self) { build in
+        Button {
+          model.setBuild(build)
+        } label: {
+          checkLabel(build.label, build == proportions.build)
+        }
+      }
+    } label: {
+      ChipLabel(
+        title: "체형", value: proportions.build.label, systemImage: "figure.arms.open",
+        compact: compact)
+    }
+  }
+
+  private func exaggerationButton(_ compact: Bool) -> some View {
+    Button {
+      showingExaggeration = true
+    } label: {
+      ChipLabel(
+        title: "과장", value: "\(Int((proportions.exaggeration * 100).rounded()))%",
+        systemImage: "wand.and.rays", compact: compact)
+    }
+    .popover(isPresented: $showingExaggeration) {
+      ExaggerationSlider(model: model)
+        .frame(width: 320)
+        .padding()
     }
   }
 
@@ -235,5 +269,31 @@ private struct MeasureRow: View {
     let typed = text.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
     if let number = Double(typed) { model.setProportion(measure, to: number) }
     text = formatHeight(value)
+  }
+}
+
+/// 「과장」: 어깨와 허리의 대비, 손발 크기, 다리 길이를 소년만화처럼 키운다(명세 「가이드 그림체」).
+private struct ExaggerationSlider: View {
+  @Bindable var model: EditorModel
+
+  var body: some View {
+    let value = model.character.proportions.exaggeration
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("과장").font(.headline).foregroundStyle(Theme.text)
+        Spacer()
+        Text("\(Int((value * 100).rounded()))%").monospacedDigit().foregroundStyle(
+          Theme.secondaryText)
+      }
+      Slider(
+        value: Binding(get: { value }, set: { model.dragExaggeration($0) }),
+        in: 0...1
+      ) { editing in
+        if !editing { model.endProportionDrag() }
+      }
+      Text("어깨와 허리의 대비, 손발 크기, 다리 길이를 키웁니다. 직접 고친 만큼은 그대로 남습니다.")
+        .font(.caption)
+        .foregroundStyle(Theme.secondaryText)
+    }
   }
 }

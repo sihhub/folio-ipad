@@ -630,6 +630,26 @@ final class EditorModel {
     proportionsChanged()
   }
 
+  /// 체형을 바꾸면 그 체형의 기본값 위에 사용자가 고친 만큼(차이)을 얹는다(`ProportionSet.setBuild`).
+  func setBuild(_ build: ProportionSet.Build) {
+    guard isSheet else { return }
+    var proportions = character.proportions
+    proportions.setBuild(build)
+    applyProportions(proportions)
+  }
+
+  /// 과장 슬라이더를 끄는 동안 — 비율 손잡이처럼 가벼운 미리보기 기초선을 깐다.
+  func dragExaggeration(_ value: Double) {
+    guard isSheet else { return }
+    var proportions = character.proportions
+    proportions.setExaggeration(value)
+    guard proportions != character.proportions else { return }
+    character.proportions = proportions
+    guideIsPreview = true
+    requestGuide(.sheet(proportions, preview: true))
+    proportionsChanged()
+  }
+
   func resetProportions() {
     var proportions = character.proportions
     proportions.resetToDefaults()
