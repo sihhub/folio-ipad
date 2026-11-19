@@ -26,7 +26,7 @@ let shaderSource = """
     float opacity;
     float strokeOpacity;
     int strokeMode;  // 0 없음, 1 칠하기, 2 지우기
-    float pad;
+    int predicted;   // 1이면 예측 버퍼도 얹는다
   };
 
   struct QuadOut {
@@ -53,11 +53,15 @@ let shaderSource = """
   // 레이어는 미리 곱한 알파(premultiplied)로 담는다.
   fragment float4 layerFragment(QuadOut in [[stage_in]], texture2d<float> layer [[texture(0)]],
                                 texture2d<float> stroke [[texture(1)]],
+                                texture2d<float> prediction [[texture(2)]],
                                 sampler s [[sampler(0)]],
                                 constant LayerStyle &style [[buffer(0)]]) {
     float4 c = layer.sample(s, in.uv);
     if (style.strokeMode != 0) {
-      float a = stroke.sample(s, in.uv).r * style.strokeOpacity;
+      float a = stroke.sample(s, in.uv).r;
+      // 점이 획 버퍼에 쌓이는 식(1 - (1 - a)(1 - b))과 같게 겹친다 — 예측분이 진짜 입력으로 바뀔 때 모양이 튀지 않게.
+      if (style.predicted != 0) a = 1 - (1 - a) * (1 - prediction.sample(s, in.uv).r);
+      a *= style.strokeOpacity;
       c = style.strokeMode == 1 ? float4(style.strokeColor.rgb * a, a) + c * (1 - a) : c * (1 - a);
     }
     return c * style.opacity;

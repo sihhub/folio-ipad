@@ -38,6 +38,9 @@ final class EditorModel {
   var shareURL: URL?
 
   @ObservationIgnored weak var canvasView: CanvasMTKView?
+  @ObservationIgnored private var history = EditHistory()
+  @ObservationIgnored private var live: LiveStroke?
+  @ObservationIgnored private var settleTask: Task<Void, Never>?
   @ObservationIgnored private var dirtyLayers: Set<UUID> = []
   @ObservationIgnored private var documentDirty = false
   @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -86,13 +89,16 @@ final class EditorModel {
 
   var activeLayer: LayerInfo? { page.layers.first { $0.id == page.activeLayerID } }
 
-  private func redraw() { canvasView?.setNeedsDisplay() }
+  private func redraw() { canvasView?.requestRedraw() }
 
   // MARK: 문서 열기
 
   /// 이전 문서의 텍스처와 되돌리기 기록을 먼저 놓고 새 크기로 바꾼다.
   private func resetCanvas(width: Int, height: Int) -> Bool {
     dirtyLayers.removeAll()
+    history.removeAll()
+    settleTask?.cancel()
+    live = nil
     pageGeneration += 1
     do {
       try renderer.reset(width: width, height: height)
@@ -306,7 +312,13 @@ final class EditorModel {
 
   // MARK: 획
 
+  /// 펜을 뗀 뒤 펜슬이 필압 확정값을 보내 주기를 기다리는 시간. 이 안에 온 값은 반영하고, 지나면 획을 레이어에
+  /// 합친 뒤 늦게 온 값은 버린다 — 합친 뒤에 고치려면 레이어를 되돌려 다시 합쳐야 해서, 그만한 값어치가 없다.
+  /// 기다리는 동안에도 획은 화면에 그대로 보이고, 다음 획·되돌리기·레이어 조작·저장이 오면 그 자리에서 합친다.
+  static let forceSettleWindow: Duration = .milliseconds(500)
+
   func beginStroke() -> Bool {
+    settleStroke()
     guard !isSwitching, let layer = activeLayer else { return false }
     guard layer.isVisible else {
       message = "숨긴 레이어에는 그릴 수 없습니다"
@@ -316,29 +328,139 @@ final class EditorModel {
       layerID: layer.id,
       style: StrokeStyle(
         color: rgba(color), opacity: Float(currentBrush.opacity), erase: tool == .eraser))
+    live = LiveStroke(brush: currentBrush)
     return true
   }
 
-  func endStroke(bounds: CGRect) {
-    renderer.endStroke(bounds: bounds)
-    dirtyLayers.insert(page.activeLayerID)
+  /// 새 입력이 오면 앞의 예측분은 버리고 `predicted`로 새로 미리 그린다.
+  func addSamples(_ samples: [StrokeSample], predicted: [StrokeInput] = []) {
+    guard var stroke = live, !stroke.ended else { return }
+    var stamps: [Stamp] = []
+    for sample in samples { stamps += stroke.add(sample) }
+    renderer.addStamps(stamps)
+    renderer.setPrediction(stroke.predict(predicted))
+    live = stroke
+  }
+
+  /// 펜을 뗐을 때. 확정을 기다리는 필압이 없으면 바로 레이어에 합친다.
+  func finishStroke() {
+    guard var stroke = live, !stroke.ended else { return }
+    renderer.addStamps(stroke.end())
+    renderer.setPrediction([])
+    live = stroke
+    guard !stroke.isSettled else {
+      settleStroke()
+      return
+    }
+    settleTask?.cancel()
+    settleTask = Task { [weak self] in
+      try? await Task.sleep(for: Self.forceSettleWindow)
+      guard !Task.isCancelled else { return }
+      self?.settleStroke()
+    }
+  }
+
+  /// 확정된 필압으로 입력을 고치고, 바뀐 게 있으면 획을 처음부터 다시 찍는다. 다시 그려야 하면 true.
+  @discardableResult
+  func updateForce(_ updates: [ForceUpdate]) -> Bool {
+    guard var stroke = live else { return false }
+    var changed = false
+    for update in updates where stroke.apply(update) { changed = true }
+    if changed { renderer.restartStroke(stamps: stroke.replay()) }
+    live = stroke
+    if stroke.ended, stroke.isSettled { settleStroke() }
+    return changed
+  }
+
+  /// 펜을 뗀 획이 확정을 기다리고 있으면 지금 레이어에 합친다 — 기록 순서·저장이 그 획을 빠뜨리지 않게.
+  func settleStroke() {
+    guard let stroke = live, stroke.ended else { return }
+    settleTask?.cancel()
+    settleTask = nil
+    live = nil
+    guard let result = renderer.endStroke(bounds: stroke.bounds) else { return }
+    dirtyLayers.insert(result.layerID)
+    if let snapshot = result.snapshot { history.record(.stroke(snapshot)) }
     refreshUndo()
+    redraw()
     scheduleSave()
   }
 
   func cancelStroke() {
+    settleTask?.cancel()
+    settleTask = nil
+    live = nil
     renderer.cancelStroke()
     redraw()
   }
 
   func undo() {
-    if let id = renderer.undo() { dirtyLayers.insert(id) }
+    settleStroke()
+    guard let edit = history.popUndo() else { return }
+    history.pushRedo(apply(edit, undo: true))
     afterHistoryChange()
   }
 
   func redo() {
-    if let id = renderer.redo() { dirtyLayers.insert(id) }
+    settleStroke()
+    guard let edit = history.popRedo() else { return }
+    history.pushUndo(apply(edit, undo: false))
     afterHistoryChange()
+  }
+
+  /// 한 칸을 되돌리거나 다시 한다. 레이어를 넣고 뺀 칸은 그때 옮긴 텍스처를 담아 돌려준다.
+  private func apply(_ edit: Edit, undo: Bool) -> Edit {
+    switch edit {
+    case .stroke(let snapshot):
+      if renderer.restore(snapshot, before: undo) { dirtyLayers.insert(snapshot.layerID) }
+      return edit
+    case .addLayer(let slot):
+      return .addLayer(undo ? takeOut(slot) : putBack(slot))
+    case .deleteLayer(let slot):
+      return .deleteLayer(undo ? putBack(slot) : takeOut(slot))
+    case .moveLayer(let id, let from, let to):
+      placeLayer(id, at: undo ? from : to)
+      return edit
+    }
+  }
+
+  /// 레이어를 문서와 캔버스에서 빼서 텍스처째 `slot`에 담는다.
+  private func takeOut(_ slot: LayerSlot) -> LayerSlot {
+    let id = slot.info.id
+    guard page.layers.count > 1, let index = page.layers.firstIndex(where: { $0.id == id }) else {
+      return slot
+    }
+    let taken = LayerSlot(
+      info: page.layers[index], index: index, wasActive: page.activeLayerID == id,
+      pixels: renderer.detachLayer(id))
+    page.layers.remove(at: index)
+    if taken.wasActive { page.activeLayerID = page.layers[max(0, index - 1)].id }
+    dirtyLayers.remove(id)
+    documentDirty = true
+    return taken
+  }
+
+  /// `slot`에 담긴 레이어를 그 자리에 그대로 돌려놓는다.
+  private func putBack(_ slot: LayerSlot) -> LayerSlot {
+    let id = slot.info.id
+    guard !page.layers.contains(where: { $0.id == id }) else { return slot }
+    let attached = slot.pixels.map { renderer.attachLayer(id, $0) } ?? false
+    if !attached { try? renderer.setLayer(id, image: nil) }
+    page.layers.insert(slot.info, at: min(max(slot.index, 0), page.layers.count))
+    if slot.wasActive { page.activeLayerID = id }
+    // 지운 뒤 저장했다면 그 PNG 파일도 지워졌으므로 다시 쓴다.
+    dirtyLayers.insert(id)
+    documentDirty = true
+    var placed = slot
+    placed.pixels = nil
+    return placed
+  }
+
+  private func placeLayer(_ id: UUID, at target: Int) {
+    guard let index = page.layers.firstIndex(where: { $0.id == id }) else { return }
+    let layer = page.layers.remove(at: index)
+    page.layers.insert(layer, at: min(max(target, 0), page.layers.count))
+    documentDirty = true
   }
 
   private func afterHistoryChange() {
@@ -348,8 +470,8 @@ final class EditorModel {
   }
 
   private func refreshUndo() {
-    canUndo = renderer.canUndo
-    canRedo = renderer.canRedo
+    canUndo = history.canUndo
+    canRedo = history.canRedo
   }
 
   private func rgba(_ color: Color) -> SIMD4<Float> {
@@ -365,23 +487,35 @@ final class EditorModel {
   // MARK: 레이어
 
   func addLayer() {
+    settleStroke()
     let layer = page.addLayer()
     try? renderer.setLayer(layer.id, image: nil)
     dirtyLayers.insert(layer.id)
-    documentChanged()
+    history.record(
+      .addLayer(
+        LayerSlot(info: layer, index: page.activeIndex ?? 0, wasActive: true, pixels: nil)))
+    documentDirty = true
+    afterHistoryChange()
   }
 
   func deleteLayer(_ id: UUID) {
-    guard page.removeLayer(id) else { return }
-    renderer.removeLayer(id)
-    dirtyLayers.remove(id)
-    refreshUndo()
-    documentChanged()
+    settleStroke()
+    guard page.layers.count > 1, let layer = page.layers.first(where: { $0.id == id }) else {
+      return
+    }
+    let slot = takeOut(LayerSlot(info: layer, index: 0, wasActive: false, pixels: nil))
+    history.record(.deleteLayer(slot))
+    afterHistoryChange()
   }
 
   func moveLayer(_ id: UUID, by offset: Int) {
+    settleStroke()
+    guard let from = page.layers.firstIndex(where: { $0.id == id }) else { return }
     page.moveLayer(id, by: offset)
-    documentChanged()
+    guard let to = page.layers.firstIndex(where: { $0.id == id }), to != from else { return }
+    history.record(.moveLayer(id: id, from: from, to: to))
+    documentDirty = true
+    afterHistoryChange()
   }
 
   func selectLayer(_ id: UUID) {
@@ -484,6 +618,7 @@ final class EditorModel {
   }
 
   func saveNow() async {
+    settleStroke()
     saveTask?.cancel()
     guard documentDirty || !dirtyLayers.isEmpty else { return }
     // 문서와 레이어 픽셀을 같은 순간에 떠 둔다 — 기다리는 동안 다른 문서가 열려도 섞이지 않게.
@@ -593,6 +728,28 @@ final class EditorModel {
   }
 
   #if DEBUG
+    /// 저장된 것을 지우고 빈 설정화로 연다 — 시연을 늘 같은 상태에서 시작하려고.
+    func openFreshDemoCharacter(_ id: String) async {
+      await saveNow()
+      try? await store.deleteCharacter(id)
+      await showSheet(of: id)
+      await saveNow()
+      characterIDs = await store.characterIDs()
+    }
+
+    /// 한도를 넘을 때 오래된 기록부터 버리는지 작은 한도로 보려고 쓴다(기록은 비운다).
+    func setHistoryBudgetForDemo(_ bytes: Int) {
+      history = EditHistory(budgetBytes: bytes)
+      refreshUndo()
+    }
+
+    var historyForDemo: (undo: Int, redo: Int, bytes: Int) {
+      (history.undoStack.count, history.redoStack.count, history.bytes)
+    }
+
+    /// 펜을 뗀 획이 아직 레이어에 합쳐지지 않고 필압 확정을 기다리는지.
+    var isAwaitingForceForDemo: Bool { live?.ended == true }
+
     /// 시뮬레이터에는 펜슬이 없어서, 같은 엔진 경로로 획을 그려 화면과 추출을 확인한다.
     private func demoStroke(
       brush index: Int, color: Color, erase: Bool = false, _ points: [StrokeInput]
@@ -603,10 +760,8 @@ final class EditorModel {
       tool = erase ? .eraser : .brush
       self.color = color
       guard beginStroke() else { return }
-      var sampler = StrokeSampler(brush: currentBrush)
-      for p in points { renderer.addStamps(sampler.add(p)) }
-      renderer.addStamps(sampler.finish(at: points.last))
-      endStroke(bounds: sampler.bounds)
+      addSamples(points.map { StrokeSample(input: $0) })
+      finishStroke()
     }
 
     func runDemo(exportTo folder: URL?) async {
