@@ -40,6 +40,8 @@ struct EditorView: View {
               draw: args.contains("-demoSceneDraw"))
           } else if args.contains("-demoEmptyScenes") {
             await m.openFreshDemoCharacter("시연-빈목록")
+          } else if let i = args.firstIndex(of: "-demoSceneSetup"), i + 1 < args.count {
+            await m.runSceneSetupDemo(args[i + 1])
           } else if args.contains("-demoScene") {
             await m.runSceneDemo(exportTo: args.contains("-demoSceneExport") ? demoFolder : nil)
             if args.contains("-demoSceneShare") { await m.export() }

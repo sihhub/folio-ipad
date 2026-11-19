@@ -1004,4 +1004,44 @@
   private func megabytes(_ bytes: Int) -> String {
     String(format: "%.1f", Double(bytes) / 1_048_576)
   }
+  // MARK: 장면 한 장 띄우기 (-demoSceneSetup)
+
+  extension EditorModel {
+    /// 스크린샷용: 시연 캐릭터에 새 장면을 만들어 모션·렌즈·빠른 구도를 맞춘다. 실행 인자 다음 값은 쉼표로
+    /// 「모션,방향,샷,앵글,렌즈[,cam=방향:높이각:거리:x:y:z][,draw]」. cam을 주면 그 점(마네킹 좌표)을 프레임 가운데에
+    /// 두고 바라보는 카메라로 바꾼다 — 빠른 구도는 늘 머리를 담아서 손·발을 크게 볼 수 없기 때문이다. draw면 그리기 상태로 끝낸다.
+    func runSceneSetupDemo(_ spec: String) async {
+      let parts = spec.split(separator: ",").map(String.init)
+      guard parts.count >= 5, let motion = Motion(rawValue: parts[0]),
+        let direction = Double(parts[1]), let shot = ShotSize(rawValue: parts[2]),
+        let angle = CameraAngle(rawValue: parts[3]), let lens = Lens(rawValue: parts[4])
+      else {
+        message = "-demoSceneSetup 값을 읽지 못함: \(spec)"
+        return
+      }
+      await openFreshDemoCharacter("시연-장면")
+      if let error = await createScene(name: motion.label, aspect: .wide) {
+        message = error
+        return
+      }
+      _ = await waitForCanvas()
+      setSceneMotion(motion)
+      setSceneLens(lens)
+      applyQuickFraming(shot: shot, angle: angle, direction: direction)
+      if let cam = parts.first(where: { $0.hasPrefix("cam=") }) {
+        let v = cam.dropFirst(4).split(separator: ":").compactMap { Double($0) }
+        if v.count == 6 {
+          updateSceneSettings {
+            $0.camera = SceneCameraState(
+              direction: v[0], pitch: v[1], distance: v[2],
+              target: ScenePoint(x: v[3], y: v[4], z: v[5]), frame: CGPoint(x: 0.5, y: 0.5),
+              lens: lens)
+          }
+        }
+      }
+      if parts.contains("draw") { startDrawingScene() }
+      await saveNow()
+      await waitForGuide()
+    }
+  }
 #endif
