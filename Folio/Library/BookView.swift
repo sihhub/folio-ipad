@@ -13,27 +13,10 @@ struct BookView: View {
   var body: some View {
     VStack(spacing: 0) {
       topBar
-      GeometryReader { geo in
-        ScrollView {
-          let cards = app.cards(app.tab)
-          if cards.isEmpty {
-            empty
-              .frame(width: geo.size.width)
-              .padding(.top, geo.size.height * 0.22)
-          } else {
-            // 11인치 세로에서 세 줄, 13인치 세로에서 네 줄, 13인치 가로에서 다섯 줄.
-            let columns = max(2, Int((geo.size.width - 48 + 20) / 230))
-            MasonryLayout(columns: columns, spacing: 20) {
-              ForEach(cards) { card in
-                cardView(card)
-              }
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 12)
-            .padding(.bottom, 40)
-          }
-        }
-        .scrollIndicators(.hidden)
+      if app.tab == .poses {
+        PoseLibraryView(app: app)
+      } else {
+        cardGrid
       }
     }
     .background(Theme.background)
@@ -72,6 +55,31 @@ struct BookView: View {
     }
   }
 
+  private var cardGrid: some View {
+    GeometryReader { geo in
+      ScrollView {
+        let cards = app.cards(app.tab)
+        if cards.isEmpty {
+          empty
+            .frame(width: geo.size.width)
+            .padding(.top, geo.size.height * 0.22)
+        } else {
+          // 11인치 세로에서 세 줄, 13인치 세로에서 네 줄, 13인치 가로에서 다섯 줄.
+          let columns = max(2, Int((geo.size.width - 48 + 20) / 230))
+          MasonryLayout(columns: columns, spacing: 20) {
+            ForEach(cards) { card in
+              cardView(card)
+            }
+          }
+          .padding(.horizontal, 24)
+          .padding(.top, 12)
+          .padding(.bottom, 40)
+        }
+      }
+      .scrollIndicators(.hidden)
+    }
+  }
+
   // MARK: 위쪽 줄
 
   private var topBar: some View {
@@ -94,9 +102,12 @@ struct BookView: View {
           .lineLimit(1)
       }
       tabs
+      // 포즈는 앱에 들어 있는 모음이라 새로 만들지 않는다. 자리는 남겨 탭이 옮겨 가지 않게 한다.
       Button("새로 만들기", systemImage: "plus") { creating = app.tab }
         .buttonStyle(PillButtonStyle(prominent: true))
         .fixedSize()
+        .opacity(app.tab == .poses ? 0 : 1)
+        .disabled(app.tab == .poses)
     }
     .padding(.horizontal, 24)
     .padding(.vertical, 12)
@@ -225,6 +236,7 @@ struct BookView: View {
       noCharacters
         ? "스토리 스케치는 책 안의 캐릭터로 장면을 잡습니다. 먼저 캐릭터 스케치를 만드세요."
         : "책 안의 캐릭터 하나를 골라, 그 캐릭터 비율의 마네킹으로 장면 구도를 잡습니다."
+    case .poses: ""
     }
   }
 }
@@ -446,6 +458,7 @@ struct NewSketchSheet: View {
           await app.createWorld(named: name, aspect: aspect, world: World.named(worldID))
         case .stories:
           await app.createStory(named: name, aspect: aspect, characterID: characterID ?? "")
+        case .poses: nil
         }
       working = false
       if let failure {

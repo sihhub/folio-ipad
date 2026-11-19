@@ -57,10 +57,13 @@ struct BodyVolume: Sendable, Equatable {
     // 근육은 키울수록 물결처럼 울퉁불퉁해지므로 몫을 절반쯤만 반영하고, 달걀 기울기는 방패꼴이 되기 전에 멈춘다.
     let c = 1 + e
     func amplified(_ v: Double) -> Double { 1 + (v - 1) * c }
-    girth = 1 + (girth - 1) * (1 + 0.5 * e)
+    // 데포르메는 팔다리를 더 굵히지 않는다 — 굵어진 어깨세모근이 어깨를 머리 폭 밖으로 밀어내지 않게.
+    if deform == 0 { girth = 1 + (girth - 1) * (1 + 0.5 * e) }
     rib = 1 + (rib - 1) * (1 + 0.5 * e)
     ribDepth = amplified(ribDepth)
-    waist = amplified(waist) * (1 - 0.14 * e)
+    // 허리는 잘록한 쪽만 키운다. 넓은 허리(육중형·데포르메)까지 키우면 과장할수록 어깨와 허리의 대비가 줄어 통이 된다
+    // — 명세는 모든 체형에서 과장할수록 대비가 커진다.
+    waist = (waist < 1 ? amplified(waist) : waist) * (1 - 0.14 * e)
     pelvis = amplified(pelvis)
     neck = amplified(neck)
     muscle = 1 + 0.55 * (amplified(muscle) * (1 + 0.3 * e) - 1)

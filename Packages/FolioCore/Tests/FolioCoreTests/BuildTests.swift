@@ -173,4 +173,84 @@ struct BuildTests {
       }
     }
   }
+
+  // MARK: 과장 규칙 (명세 「과장」의 세 줄)
+
+  /// 정면 설정화 실루엣에서 잰 폭: 어깨 바깥(어깨세모근까지), 허리(허리 보조선 높이), 머리 원.
+  private func silhouette(_ p: ProportionSet) -> (shoulder: Double, waist: Double, head: Double) {
+    let figure = sheetFigure(view: .front, proportions: p)
+    let l = p.lines
+    let torso = l.shoulder - l.crotch
+    let upperArm = p.armReach * Limbs.upperArmShare
+    func widest(_ kinds: [GuideStroke.Kind], _ keep: (CGPoint) -> Bool) -> Double {
+      let xs = figure.filter { kinds.contains($0.kind) }.flatMap(\.points).filter(keep).map {
+        abs(Double($0.x))
+      }
+      return 2 * (xs.max() ?? 0)
+    }
+    // A자 팔은 어깨에서 비스듬히 내려가므로 어깨세모근이 있는 위팔 윗부분까지만 본다.
+    let shoulder = widest([.limb, .torso]) { Double($0.y) >= l.shoulder - 0.15 * upperArm }
+    let waist = widest([.torso]) { abs(Double($0.y) - l.guide.waist) < 0.02 * torso }
+    let head = widest([.head]) { _ in true }
+    return (shoulder, waist, head)
+  }
+
+  @Test func 과장_100에서_가랑이가_키의_55에서_57퍼센트다() {
+    // 다리 몫을 줄인 체형(육중형·데포르메)은 짧은 다리가 체형의 성격이라 이 범위 밖이다.
+    for build in [ProportionSet.Build.standard, .slim, .muscular, .feminine] {
+      for heads in [7.0, 7.5, 8, 8.5, 9] {
+        let p = ProportionSet.defaults(heads: heads, build: build, exaggeration: 1)
+        let ratio = p.crotch / p.heads
+        #expect(ratio >= 0.55 && ratio <= 0.57, "\(build) \(heads): \(ratio)")
+      }
+    }
+    // 모든 체형·등신에서 과장할수록 다리가 길어진다(가랑이가 올라가고 어깨선은 그대로).
+    for build in ProportionSet.Build.allCases {
+      for heads in Format.headsOptions {
+        let ratios = [0.0, 0.25, 0.5, 0.75, 1].map {
+          ProportionSet.defaults(heads: heads, build: build, exaggeration: $0).crotch
+        }
+        for (a, b) in zip(ratios, ratios.dropFirst()) { #expect(b > a, "\(build) \(heads)") }
+      }
+    }
+  }
+
+  @Test(arguments: ProportionSet.Build.allCases)
+  func 모든_체형에서_과장할수록_어깨와_허리의_대비가_커진다(build: ProportionSet.Build) {
+    for heads in [3.0, 4, 5, 7, 9] {
+      let contrast = [0.0, 0.5, 1].map { e -> Double in
+        let m = silhouette(.defaults(heads: heads, build: build, exaggeration: e))
+        return m.shoulder / m.waist
+      }
+      #expect(
+        contrast[1] > contrast[0] && contrast[2] > contrast[1], "\(build) \(heads): \(contrast)")
+    }
+  }
+
+  @Test func 데포르메_3_4등신은_어깨가_머리_폭을_넘지_않는다() {
+    for heads in [3.0, 3.5, 4] {
+      for e in [0.0, 0.5, 1] {
+        let m = silhouette(.defaults(heads: heads, build: .deformed, exaggeration: e))
+        #expect(m.shoulder <= m.head, "\(heads) \(e): 어깨 \(m.shoulder) 머리 \(m.head)")
+      }
+    }
+    // 5등신부터는 체형 몫 그대로라 어깨가 머리보다 넓다(어린이·소년 비율).
+    let five = silhouette(.defaults(heads: 5, build: .deformed))
+    #expect(five.shoulder > five.head)
+  }
+
+  @Test func 폭_비율_w와_허용_범위는_그대로다() {
+    // proportions.json의 허용 범위가 w에서 나오므로(약속) 체형·과장을 고쳐도 바뀌지 않는다.
+    for heads in Format.headsOptions {
+      let w = min(1, 0.6 + 0.1 * (heads - 3))
+      #expect(widthScale(heads) == w)
+      let base = ProportionSet.defaults(heads: heads)
+      #expect(abs(base.shoulderWidth - 1.5 * w) < 1e-12 && abs(base.hipWidth - 0.7 * w) < 1e-12)
+      for build in ProportionSet.Build.allCases {
+        let p = ProportionSet.defaults(heads: heads, build: build, exaggeration: 1)
+        #expect(p.allowedRange(.shoulderWidth) == base.allowedRange(.shoulderWidth))
+        #expect(p.allowedRange(.hipWidth) == base.allowedRange(.hipWidth))
+      }
+    }
+  }
 }

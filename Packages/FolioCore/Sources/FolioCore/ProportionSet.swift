@@ -100,20 +100,42 @@ public struct ProportionSet: Equatable, Sendable {
     // 오히려 작아지지 않게. 골반은 체형의 대비(여성형은 넓게, 슬림은 좁게)를 그대로 키운다.
     let c = 1 + e
     func grown(_ v: Double) -> Double { v >= 1 ? 1 + (v - 1) * c : v }
+    let h = base.heads
     let torso = base.shoulder - base.crotch
-    let legs = (f.legs >= 0 ? f.legs * c : f.legs) * torso + 0.08 * e * torso
+    // 과장 100%에서 가랑이가 키의 `longLegs`까지 올라간다(명세 「과장」) — 어깨선은 그대로라 다리가 길어진 만큼 몸통이 준다.
+    // SD(4등신 이하)는 다리를 길게 하지 않고 몸통의 8%만 더하고, 7등신부터 목표 비율에 닿게 부드럽게 잇는다.
+    let longer = max(0.08 * torso, smoothstep(4, 7, h) * (Self.longLegs * h - base.crotch))
+    let legs = (f.legs >= 0 ? f.legs * c : f.legs) * torso + e * longer
     var raw = base
     raw.build = build
     raw.exaggeration = e
     raw.crotch = base.crotch + legs
     raw.knee = raw.crotch / 2
     raw.shoulderWidth = base.shoulderWidth * grown(f.shoulder) * (1 + 0.12 * e)
+    if build == .deformed {
+      // 데포르메(3~4등신)는 어깨 바깥(어깨세모근까지)이 머리 폭을 넘지 않는다(명세). 5등신부터는 체형 몫 그대로다.
+      let k = min(max(5 - h, 0), 1)
+      let cap = deformedShoulderCap(heads: h, exaggeration: e)
+      raw.shoulderWidth -= k * max(raw.shoulderWidth - cap, 0)
+    }
     raw.hipWidth = base.hipWidth * (1 + (f.hip - 1) * c)
-    // 다리가 길어진 만큼 팔도 조금 늘려 손끝이 가랑이 아래에 남게 한다.
-    raw.armReach = base.armReach * f.reach * (1 + 0.3 * max(legs, 0) / torso)
+    // 팔은 다리를 따라 늘리지 않는다 — 다리가 긴 그림체도 팔 길이는 사람과 차이가 적다.
+    raw.armReach = base.armReach * f.reach
     raw.hand = base.hand * grown(f.hand) * (1 + 0.16 * e)
     raw.foot = base.foot * grown(f.foot) * (1 + 0.12 * e)
     return raw.normalized()
+  }
+
+  /// 과장 100%의 가랑이 높이(키에 대한 몫). 명세의 55~57% 가운데 아래쪽이라 다리가 긴 체형(슬림·여성형)도 57% 안에 든다.
+  static let longLegs = 0.555
+
+  /// 데포르메 어깨 관절 폭의 상한: 머리 폭에서 양쪽 어깨세모근이 관절 밖으로 나온 만큼을 뺀다. 어깨세모근이 나온 정도
+  /// (`Skeleton.deltoidReach`)는 그린 설정화 실루엣에서 잰 값이다.
+  private static func deformedShoulderCap(heads: Double, exaggeration: Double) -> Double {
+    let volume = BodyVolume(.deformed, exaggeration: exaggeration)
+    let head = 2 * Skeleton.headRadius(heads: heads, volume: volume)
+    let reach = Skeleton.deltoidReach * widthScale(heads) * volume.girth
+    return head - 2 * reach - 0.03
   }
 
   private static func exaggerationValue(_ value: Double) -> Double {

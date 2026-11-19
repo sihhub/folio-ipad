@@ -3,9 +3,9 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 책 안의 탭(명세 「서재와 책」).
+/// 책 안의 탭(명세 「서재와 책」). 「포즈」는 참고 탭이 들어오면 그 안의 「포즈」 모음으로 옮긴다(명세 6단계).
 enum BookTab: String, CaseIterable, Identifiable {
-  case characters, worlds, stories
+  case characters, worlds, stories, poses
   var id: Self { self }
 
   var title: String {
@@ -13,6 +13,7 @@ enum BookTab: String, CaseIterable, Identifiable {
     case .characters: "캐릭터 스케치"
     case .worlds: "세계관 스케치"
     case .stories: "스토리 스케치"
+    case .poses: "포즈"
     }
   }
 }
@@ -39,6 +40,8 @@ final class AppModel {
   /// 책마다 담긴 스케치 수(서재 화면의 작은 글씨).
   private(set) var counts: [String: (characters: Int, worlds: Int, stories: Int)] = [:]
   private(set) var thumbnails: [SketchRef: (modified: Date, image: UIImage)] = [:]
+  /// 포즈 라이브러리 카드 그림. 탭을 오가도 다시 그리지 않게 앱이 쥔다.
+  let poseImages = PoseImages()
   var message: String?
 
   // MARK: 시작
@@ -158,6 +161,7 @@ final class AppModel {
     case .characters: contents.characters
     case .worlds: contents.worlds
     case .stories: contents.scenes
+    case .poses: []
     }
   }
 
@@ -222,13 +226,21 @@ final class AppModel {
     return nil
   }
 
-  /// 스토리 스케치는 고른 캐릭터의 장면으로 저장한다(장면 구조는 그대로).
-  func createStory(named name: String, aspect: FrameAspect, characterID: String) async -> String? {
+  /// 스토리 스케치는 고른 캐릭터의 장면으로 저장한다(장면 구조는 그대로). `motion`을 주면(포즈 라이브러리의
+  /// 「이 자세로 시작하기」) 그 자세와 시작 카메라로 연다 — 카메라는 그 캐릭터의 비율·체형·과장에 맞춘다.
+  func createStory(
+    named name: String, aspect: FrameAspect, characterID: String, motion: Motion? = nil
+  ) async -> String? {
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
     guard currentBook?.characterIDs.contains(characterID) == true else {
       return "책 안의 캐릭터를 골라 주세요"
     }
-    let scene = SceneDocument.new(name: name, characterID: characterID, aspect: aspect)
+    var scene = SceneDocument.new(name: name, characterID: characterID, aspect: aspect)
+    if let motion {
+      let proportions =
+        await store.load(characterID)?.0.proportions ?? .defaults(heads: Format.headsDefault)
+      scene.settings = .starting(motion, aspect: aspect, proportions: proportions)
+    }
     do {
       try await store.saveScene(scene, layers: [:])
     } catch {
@@ -243,6 +255,7 @@ final class AppModel {
     case .characters: ""
     case .worlds: WorldDocument.defaultName(existing: contents.worlds.map(\.name))
     case .stories: SceneDocument.defaultName(existing: contents.scenes.map(\.name))
+    case .poses: ""
     }
   }
 
