@@ -113,6 +113,11 @@ struct Skeleton: Sendable {
   /// 몸통 덩어리를 어깨·고관절과 함께 넓히고 좁히려고 둔다.
   let shift: JointShift
   let headRadius: Double
+  /// 체형·과장이 정한 몸 윤곽의 볼륨과 몸통 덩어리 크기.
+  let volume: BodyVolume
+  let torsoSize: TorsoSize
+  /// 손·발·얼굴 비율을 정할 때 쓰는 등신 — 데포르메 체형이면 실제보다 낮은 등신처럼 손발을 뭉툭하게, 얼굴을 아래로 모은다.
+  let detailHeads: Double
   /// 손끝·발끝·뒤꿈치 — 끝 뼈에는 자식이 없어서 따로 둔다(쉬는 자세 위치).
   let handTip: [Side: Vec3]
   let toe: [Side: Vec3]
@@ -135,8 +140,12 @@ struct Skeleton: Sendable {
     lines = l
     width = w
     shift = JointShift(p)
-    // 머리 높이가 1이라 지름도 1에 가깝게 잡되, 머리 폭(0.8)보다 너무 넓지 않게 조금 줄인다 — 머리 끝은 그대로 등신에 닿는다.
-    headRadius = 0.46
+    volume = BodyVolume(p.build, exaggeration: p.exaggeration)
+    torsoSize = TorsoSize(lines: l, width: w, shift: shift, volume: volume)
+    detailHeads = min(l.heads, 7 - 4 * volume.deform)
+    // 애니메이션식 머리: 머리 원(두개골)은 머리 끝에서 코 밑쯤까지만 덮고 그 아래로 턱이 매달린다.
+    // 데포르메일수록 원이 커져 턱 끝 가까이까지 덮는다. 머리 끝은 그대로 등신에 닿는다.
+    headRadius = 0.4 + 0.07 * stylization(heads: detailHeads)
 
     // 발목 높이와 발 길이는 설정화 실루엣과 같은 식이라 두 그림의 발이 같은 크기로 보인다.
     let ankleY = l.knee * 0.16
@@ -186,16 +195,16 @@ struct Skeleton: Sendable {
   /// 발 원통의 뒤꿈치·발끝 반지름(폭 비율 w의 배수). 원통 바닥이 발바닥 접점에 닿도록 축 높이도 이 값으로 정한다.
   static let footRadii = (heel: 0.09, toe: 0.055)
 
-  /// 원통 반지름(시작, 끝). 실루엣의 팔다리 폭과 같은 비율.
+  /// 마디 굵기(시작, 끝 반지름). 그린 팔다리 면(`ConstructionBody`)의 굵은 쪽을 따라, 카메라가 그 안으로 들어가지 않게 한다.
   func radii(_ bone: Bone) -> (Double, Double) {
-    let w = width
+    let w = width * volume.girth
     switch bone {
-    case .neck: return (0.15 * w, 0.14 * w)
-    case .leftUpperArm, .rightUpperArm: return (0.14 * w, 0.11 * w)
-    case .leftLowerArm, .rightLowerArm: return (0.105 * w, 0.075 * w)
-    case .leftHand, .rightHand: return (0.08 * w, 0.05 * w)
-    case .leftUpperLeg, .rightUpperLeg: return (0.24 * w, 0.16 * w)
-    case .leftLowerLeg, .rightLowerLeg: return (0.15 * w, 0.09 * w)
+    case .neck: return (0.17 * width * volume.neck, 0.14 * width * volume.neck)
+    case .leftUpperArm, .rightUpperArm: return (0.17 * w, 0.11 * w)
+    case .leftLowerArm, .rightLowerArm: return (0.12 * w, 0.078 * w)
+    case .leftHand, .rightHand: return (0.078 * w, 0.05 * w)
+    case .leftUpperLeg, .rightUpperLeg: return (0.3 * w, 0.15 * w)
+    case .leftLowerLeg, .rightLowerLeg: return (0.16 * w, 0.065 * w)
     // 발은 뒤꿈치 → 발끝 원통이라 시작 반지름이 뒤꿈치, 끝이 발끝이다.
     case .leftFoot, .rightFoot: return (Self.footRadii.heel * w, Self.footRadii.toe * w)
     case .hips, .spine, .chest, .head: return (0, 0)
@@ -216,7 +225,7 @@ struct Skeleton: Sendable {
     }
   }
 
-  /// 몸통 덩어리(가슴·골반). 위아래 폭이 다른 상자라 가슴은 역사다리꼴, 골반은 사다리꼴로 읽힌다.
+  /// 몸통 덩어리(가슴 달걀·골반 그릇)를 감싸는 상자. 카메라가 몸 안으로 들어가지 않게 하는 부피로 쓴다.
   struct Block: Sendable {
     let bone: Bone
     let bottom: Double
@@ -225,21 +234,16 @@ struct Skeleton: Sendable {
     let topHalf: (x: Double, z: Double)
   }
 
-  /// 가로 폭은 설정화 실루엣처럼 어깨·고관절이 옮겨 간 만큼 높이에 따라 섞어 옮긴다.
   var blocks: [Block] {
-    let l = lines
-    let w = width
-    let torso = l.shoulder - l.crotch
+    let t = torsoSize
+    let rib = (t.ribMaxHalfWidth, t.ribHalfDepth * (1 + 0.4 * t.ribTaper))
+    let pelvis = (t.pelvisHalfWidth, t.pelvisHalfDepth)
     return [
       Block(
-        bone: .chest, bottom: l.crotch + torso * 0.42, top: l.shoulder + 0.04,
-        bottomHalf: (0.5 * w + shift.torso(at: 0.42), 0.34 * w),
-        topHalf: (0.64 * w + shift.shoulder, 0.38 * w)),
+        bone: .chest, bottom: t.ribCenter - t.ribHalfHeight, top: t.ribCenter + t.ribHalfHeight,
+        bottomHalf: rib, topHalf: rib),
       Block(
-        bone: .hips, bottom: l.crotch - (l.crotch - l.knee) * 0.08, top: l.crotch + torso * 0.3,
-        bottomHalf: (0.6 * w + shift.hip, 0.34 * w),
-        topHalf: (0.5 * w + shift.torso(at: 0.3), 0.32 * w)
-      ),
+        bone: .hips, bottom: t.pelvisBottom, top: t.pelvisRim, bottomHalf: pelvis, topHalf: pelvis),
     ]
   }
 }

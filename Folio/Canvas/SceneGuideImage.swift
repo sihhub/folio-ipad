@@ -4,40 +4,6 @@ import FolioCore
 /// 장면의 구도 가이드 레이어를 캔버스 크기 RGBA(미리 곱한 알파)로 그린다.
 /// 카메라를 끄는 동안 메인 스레드 밖에서 다시 그리므로 UIKit을 쓰지 않는다.
 nonisolated enum SceneGuideImage {
-  struct Style {
-    var color: (r: Double, g: Double, b: Double)
-    var alpha: Double
-    /// 3840 px 캔버스 기준.
-    var width: Double
-  }
-
-  private static let frameBlue = (r: 0.184, g: 0.365, b: 0.541)
-  private static let floorTeal = (r: 0.153, g: 0.478, b: 0.459)
-  private static let accent = (r: 0.851, g: 0.216, b: 0.31)
-  private static let body = (r: 0.38, g: 0.333, b: 0.29)
-
-  /// 명세 「깔리는 선」의 진하기 순서: 행동선 > 머리·얼굴 > 몸통 > 팔다리·관절 > 머리 세부 > 손 > 발.
-  /// 세부는 가늘게 — 손가락·발가락 선이 팔다리 윤곽보다 굵으면 덩어리가 먼저 읽히지 않는다. 구도선·바닥은 밑에 옅게 깐다.
-  static func style(_ kind: GuideStroke.Kind, behind: Bool) -> Style {
-    var style: Style
-    switch kind {
-    case .composition: style = Style(color: frameBlue, alpha: 0.32, width: 3)
-    case .horizon: style = Style(color: frameBlue, alpha: 0.7, width: 6)
-    case .floor: style = Style(color: floorTeal, alpha: 0.4, width: 3)
-    case .actionLine: style = Style(color: accent, alpha: 0.9, width: 16)
-    case .head: style = Style(color: body, alpha: 0.85, width: 7)
-    case .faceCross: style = Style(color: body, alpha: 0.8, width: 6)
-    case .torso: style = Style(color: body, alpha: 0.8, width: 6)
-    case .limb: style = Style(color: body, alpha: 0.75, width: 6)
-    case .joint: style = Style(color: body, alpha: 0.75, width: 5)
-    case .headDetail: style = Style(color: body, alpha: 0.68, width: 4.5)
-    case .hand: style = Style(color: body, alpha: 0.64, width: 4)
-    case .foot: style = Style(color: body, alpha: 0.6, width: 4)
-    }
-    if behind { style.alpha *= 0.4 }
-    return style
-  }
-
   /// 아래에 깔 것부터: 구도·지평선·바닥 → 몸 뒤쪽 → 몸 앞쪽 → 행동선(맨 위).
   private static func depth(_ stroke: GuideStroke) -> Int {
     switch stroke.kind {
@@ -55,9 +21,11 @@ nonisolated enum SceneGuideImage {
     let h = Int((guide.canvasSize.height * scale).rounded())
     guard w > 0, h > 0 else { return ([], 0, 0) }
     var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    // 굵기는 긴 변 3840 px 캔버스 기준이다.
     let unit = max(guide.canvasSize.width, guide.canvasSize.height) / 3840
     let ordered = guide.strokes.enumerated().sorted {
-      (depth($0.element), $0.offset) < (depth($1.element), $1.offset)
+      (depth($0.element), GuidePencil.layer($0.element.kind), $0.offset)
+        < (depth($1.element), GuidePencil.layer($1.element.kind), $1.offset)
     }.map(\.element)
     bytes.withUnsafeMutableBytes { buffer in
       guard
@@ -69,21 +37,60 @@ nonisolated enum SceneGuideImage {
       // 획 좌표는 캔버스 px(위가 0)라서 CoreGraphics의 아래 원점을 뒤집어 맞춘다. 줄인 크기도 같은 변환으로 맞춘다.
       ctx.translateBy(x: 0, y: CGFloat(h))
       ctx.scaleBy(x: scale, y: -scale)
-      ctx.setLineCap(.round)
-      ctx.setLineJoin(.round)
       for stroke in ordered where stroke.points.count >= 2 {
-        let style = style(stroke.kind, behind: stroke.isBehind)
-        let width = style.width * unit
-        ctx.setStrokeColor(
-          CGColor(
-            srgbRed: style.color.r, green: style.color.g, blue: style.color.b, alpha: style.alpha))
-        ctx.setLineWidth(width)
-        ctx.setLineDash(phase: 0, lengths: stroke.isBehind ? [width * 3, width * 2.5] : [])
-        ctx.addLines(between: stroke.points)
-        if stroke.closed { ctx.closePath() }
-        ctx.strokePath()
+        var ink = GuideInk.of(stroke.kind, isBehind: stroke.isBehind)
+        ink.width *= unit
+        GuidePencil.draw(ctx, stroke.points, closed: stroke.closed, ink: ink)
       }
     }
     return (bytes, w, h)
+  }
+}
+
+/// 설정화 기초선과 장면 구도 가이드가 같이 쓰는 연필 획 그리기.
+nonisolated enum GuidePencil {
+  /// 같은 깊이 안에서 아래에 깔 것부터: 머리카락·안쪽 보조선·관절 → 얼굴 세부 → 손발 → 팔다리·몸통 → 머리 윤곽.
+  /// 굵은 윤곽이 가는 보조선 위에 오게 한다.
+  static func layer(_ kind: GuideStroke.Kind) -> Int {
+    switch kind {
+    case .composition, .horizon, .floor: 0
+    case .hair, .construction, .joint: 1
+    case .faceCross, .headDetail: 2
+    case .hand, .foot: 3
+    case .limb, .torso: 4
+    case .head: 5
+    case .actionLine: 6
+    }
+  }
+
+  /// 연필 선은 굵기가 변하는 윤곽을 칠하고, 점선과 자로 그은 선(구도선·바닥)은 고른 굵기로 긋는다.
+  static func draw(_ ctx: CGContext, _ points: [CGPoint], closed: Bool, ink: GuideInk) {
+    guard points.count >= 2 else { return }
+    let color = CGColor(srgbRed: ink.red, green: ink.green, blue: ink.blue, alpha: ink.alpha)
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
+    if ink.dashed {
+      ctx.setStrokeColor(color)
+      ctx.setLineWidth(ink.width * 0.85)
+      let dash = ink.dash
+      for piece in dashSegments(points, closed: closed, on: dash.on, off: dash.off) {
+        ctx.addLines(between: piece)
+      }
+      ctx.strokePath()
+    } else if ink.pencil {
+      let outline = pencilOutline(points, closed: closed, width: ink.width)
+      guard outline.count >= 3 else { return }
+      ctx.setFillColor(color)
+      ctx.addLines(between: outline)
+      ctx.closePath()
+      // 닫힌 선의 띠는 안팎 두 겹이라, 감는 수로 칠해야 가운데가 비고 띠만 칠해진다.
+      ctx.fillPath(using: .winding)
+    } else {
+      ctx.setStrokeColor(color)
+      ctx.setLineWidth(ink.width)
+      ctx.addLines(between: points)
+      if closed { ctx.closePath() }
+      ctx.strokePath()
+    }
   }
 }

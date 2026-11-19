@@ -30,14 +30,19 @@ struct DetailShapeTests {
           #expect(abs(length(open[k + 1] - open[k]) - spec.segments[k]) < 1e-12)
         }
       }
-      // 월드로 옮겨도(뼈 회전을 씌워도) 원통 길이가 마디 길이다.
+      // 월드로 옮겨도(뼈 회전을 씌워도) 손가락 면의 막힌 끝은 그 손가락 끝 마디점이다.
       for r in Self.rotations {
+        let wrist = Vec3(0.3, 4, -0.2)
         let shapes = handDetail(
-          wrist: Vec3(0.3, 4, -0.2), rotation: r, side: .right, size: skeleton(heads).handSize,
+          wrist: wrist, rotation: r, side: .right, size: skeleton(heads).handSize,
           pose: shape.pose)
-        let lengths = shapes.cylinders.map { length($0.to - $0.from) }
-        let expected = anatomy.fingers.flatMap(\.segments)
-        #expect(zip(lengths, expected).allSatisfy { abs($0 - $1) < 1e-12 })
+        let frame = DetailFrame(origin: wrist, rotation: r, axes: HandSize.restAxes(.right))
+        let open = Finger.allCases.filter { !shape.pose.isCurled($0) }
+        #expect(shapes.surfaces.count == 1 + open.count)
+        for (grid, finger) in zip(shapes.surfaces.dropFirst(), open) {
+          let tip = frame.point(anatomy.joints(finger, pose: shape.pose)[3])
+          #expect(length(grid.points[grid.points.count - 1][0] - tip) < 1e-9)
+        }
       }
     }
   }
@@ -81,15 +86,17 @@ struct DetailShapeTests {
     let tips = Finger.allCases.map { length(anatomy.joints($0, pose: HandShape.point.pose)[3]) }
     #expect(tips.max() == tips[Finger.index.rawValue])
     #expect(tips.filter { $0 > anatomy.length * 0.7 }.count == 1)
-    // 월드에서도: 손목에서 가장 먼 손가락 끝 구가 검지다.
+    // 월드에서도: 손목에서 가장 먼 손가락 면 끝이 검지다(나머지는 말아 쥔 덩어리).
     for r in Self.rotations {
       let wrist = Vec3(-1, 3, 0.5)
       let shapes = handDetail(
         wrist: wrist, rotation: r, side: .left, size: skeleton(heads).handSize,
         pose: HandShape.point.pose)
-      let caps = shapes.spheres.filter { $0.role == .tip }
-      let far = caps.map { length($0.center - wrist) }
-      #expect(far.firstIndex(of: far.max()!) == Finger.index.rawValue)
+      let far = shapes.surfaces.dropFirst().map {
+        length($0.points[$0.points.count - 1][0] - wrist)
+      }
+      #expect(far.count == 2)
+      #expect(far[1] == far.max())
     }
   }
 
@@ -104,10 +111,8 @@ struct DetailShapeTests {
         let shapes = handDetail(
           wrist: body.joint(hand), rotation: body.rotation[hand], side: side, size: s.handSize,
           pose: HandShape.open.pose)
-        let middle = shapes.spheres.filter { $0.role == .tip }[Finger.middle.rawValue]
-        let tip =
-          middle.center + normalize(middle.center - shapes.cylinders[8].from) * middle.radius
-        #expect(length(tip - body.handTip(side)) < 1e-9)
+        let middle = shapes.surfaces[1 + Finger.middle.rawValue]
+        #expect(length(middle.points[middle.points.count - 1][0] - body.handTip(side)) < 1e-9)
       }
     }
   }
@@ -124,7 +129,7 @@ struct DetailShapeTests {
     let mirrored = left.allPoints.map { Vec3(-$0.x, $0.y, $0.z) }
     #expect(zip(mirrored, right.allPoints).allSatisfy { length($0 - $1) < 1e-12 })
     // 쉬는 자세에서 손바닥은 아래(−y), 엄지는 앞(+z)이다.
-    let thumb = left.spheres.filter { $0.role == .tip }[0].center
+    let thumb = left.surfaces[1].points[left.surfaces[1].points.count - 1][0]
     #expect(thumb.z > body.joint(.leftHand).z)
     let fist = handDetail(
       wrist: body.joint(.leftHand), rotation: body.rotation[.leftHand], side: .left,
@@ -140,11 +145,11 @@ struct DetailShapeTests {
     let id = Rotation(diagonal: Vec3(1, 1, 1))
     let fist = handDetail(
       wrist: Vec3(0, 0, 0), rotation: id, side: .left, size: s.handSize, pose: HandShape.fist.pose)
-    // 엄지만 마디 원통·관절 구·끝 구가 있다.
-    #expect(fist.cylinders.count == 3)
+    // 손바닥 면과 엄지 면만 있고, 관절 표시는 엄지 2마디뿐이다.
+    #expect(fist.surfaces.count == 2)
     #expect(fist.joints.count == 2)
-    #expect(fist.spheres.filter { $0.role == .tip }.count == 1)
     // 덩어리: 바깥 두 옆면(닫힌 곡선) + 모서리 가로선 넷 + 손가락 사이 선 셋. 모든 점에 겉면 방향이 있다.
+    // 펴진 손가락이 엄지뿐이라 손등의 손가락 밑동 줄은 없다.
     #expect(fist.curves.count == 2 + 4 + 3)
     #expect(fist.curves.filter(\.closed).count == 2)
     #expect(fist.curves.allSatisfy { $0.normals?.count == $0.points.count })
@@ -153,11 +158,11 @@ struct DetailShapeTests {
     let front = fist.curves[3].points
     #expect(knuckles.allSatisfy { $0.y > -0.05 * s.handSize.length })
     #expect(front.allSatisfy { $0.y < -0.1 * s.handSize.length })
-    // 검지만 편 손: 검지는 원통, 나머지 셋은 덩어리(손가락 사이 선 둘).
+    // 검지만 편 손: 엄지·검지는 면, 나머지 셋은 덩어리(손가락 사이 선 둘).
     let point = handDetail(
       wrist: Vec3(0, 0, 0), rotation: id, side: .left, size: s.handSize,
       pose: HandShape.point.pose)
-    #expect(point.cylinders.count == 6)
+    #expect(point.surfaces.count == 3)
     #expect(point.curves.count == 2 + 4 + 2)
   }
 
@@ -171,33 +176,33 @@ struct DetailShapeTests {
       let foot = LimbChain(kind: .leg, side: side).bones[2]
       let shapes = footDetail(
         ankle: body.joint(foot), rotation: body.rotation[foot], side: side, size: s.footSize)
-      let points = shapes.boxes.flatMap(\.corners)
-      #expect(abs(points.map(\.y).min()!) < 1e-12)
-      #expect(abs(points.map(\.z).min()! - s.heel[side]!.z) < 1e-12)
-      // 엄지발가락 끝 구의 앞면이 발끝(`toeSole`)과 같은 앞뒤 자리다.
-      let tip = shapes.spheres.first { $0.role == .tip }!
-      #expect(abs(tip.center.z + tip.radius - s.toeSole[side]!.z) < 1e-9)
-      // 엄지발가락은 안쪽(가운데 선 쪽)이다.
-      #expect(abs(tip.center.x) < abs(body.joint(foot).x))
+      let points = shapes.surfaces[0].allPoints
+      // 바닥 면은 발바닥(0)에 놓이고 그 아래로 내려가지 않는다(단면 키 사이를 잇는 곡선 때문에 아주 조금 뜰 수는 있다).
+      #expect(points.map(\.y).min()! > -1e-9)
+      #expect(points.map(\.y).min()! < floorSnap)
+      // 뒤꿈치·엄지발가락 끝이 마네킹의 발바닥 접점(뒤꿈치·발끝)과 같은 앞뒤 자리다.
+      #expect(abs(points.map(\.z).min()! - s.heel[side]!.z) < 1e-9)
+      #expect(abs(points.map(\.z).max()! - s.toeSole[side]!.z) < 1e-9)
+      // 엄지발가락 끝은 안쪽(가운데 선 쪽)이다.
+      let tip = points.max { $0.z < $1.z }!
+      #expect(abs(tip.x) < abs(body.joint(foot).x))
     }
   }
 
   @Test(arguments: [0.0, 20, 45])
-  func 발가락을_젖히면_발끝이_올라가고_길이는_그대로다(bend: Double) {
+  func 발가락을_젖히면_발끝이_올라가고_뒤꿈치는_그대로다(bend: Double) {
     let s = skeleton(7)
     let ankle = Vec3(0, s.footSize.ankleHeight, 0)
     let id = Rotation(diagonal: Vec3(1, 1, 1))
     let flat = footDetail(ankle: ankle, rotation: id, side: .left, size: s.footSize)
     let bent = footDetail(
       ankle: ankle, rotation: id, side: .left, size: s.footSize, toeBend: bend)
-    let tip = { (d: DetailShapes) in d.spheres.first { $0.role == .tip }!.center }
-    if bend > 0 { #expect(tip(bent).y > tip(flat).y) }
-    #expect(
-      zip(flat.cylinders, bent.cylinders).allSatisfy {
-        abs(length($0.to - $0.from) - length($1.to - $1.from)) < 1e-12
-      })
-    // 발 덩어리(뒤꿈치·발등·발볼)는 그대로다.
-    #expect(Array(flat.boxes.prefix(3)) == Array(bent.boxes.prefix(3)))
+    let rows = { (d: DetailShapes) in d.surfaces[0].points }
+    let tip = { (d: DetailShapes) in rows(d)[rows(d).count - 1][0] }
+    if bend > 0 { #expect(tip(bent).y > tip(flat).y) } else { #expect(tip(bent) == tip(flat)) }
+    // 뒤꿈치 쪽 절반은 그대로다.
+    let half = rows(flat).count / 3
+    #expect(Array(rows(flat).prefix(half)) == Array(rows(bent).prefix(half)))
   }
 
   // MARK: 머리
@@ -217,24 +222,26 @@ struct DetailShapeTests {
       #expect(ear.points.allSatisfy { $0.z < 0 })
       #expect(ear.points.allSatisfy { abs($0.x) > size.radius * 0.7 })
     }
-    // 턱 끝은 명세의 턱(머리 끝 − 1) 높이, 얼굴 앞이다.
-    let chin = shapes.curves.flatMap(\.points).min { $0.y < $1.y }!
+    // 턱 끝(얼굴 쐐기의 맨 아래)은 명세의 턱(머리 끝 − 1) 높이, 얼굴 앞이다.
+    let chin = shapes.surfaces[0].allPoints.min { $0.y < $1.y }!
     #expect(abs(chin.y - (heads - 1)) < 1e-9)
     #expect(chin.z > 0)
+    // 머리 구(윤곽을 긋는 덩어리)는 머리 끝에 닿는다.
+    let mass = shapes.spheres.first { $0.role == .mass }!
+    #expect(abs(mass.center.y + mass.radius - heads) < 1e-9)
   }
 
   @Test func 얼굴이_향한_방향은_머리_뼈_회전에서_나온다() {
     let s = skeleton(7)
     let bone = s.rest[.head]
+    let lowest = { (d: DetailShapes) in d.surfaces[0].allPoints.min { $0.y < $1.y }! }
     let turned = headDetail(bone: bone, rotation: rotation(y: 90), size: s.headSize)
-    let chin = turned.curves.flatMap(\.points).min { $0.y < $1.y }!
     // y로 90° 돌면 얼굴(+z)이 캐릭터의 왼쪽(+x)을 본다.
-    #expect(chin.x > 0.2 && abs(chin.z) < 1e-9)
+    #expect(lowest(turned).x > 0.2 && abs(lowest(turned).z) < 1e-9)
     // 고개를 숙이면(x +) 턱이 아래·뒤로 당겨진다.
     let nod = headDetail(bone: bone, rotation: rotation(x: 30), size: s.headSize)
     let still = headDetail(
       bone: bone, rotation: Rotation(diagonal: Vec3(1, 1, 1)), size: s.headSize)
-    let lowest = { (d: DetailShapes) in d.curves.flatMap(\.points).min { $0.y < $1.y }! }
     #expect(lowest(nod).z < lowest(still).z)
   }
 
@@ -261,13 +268,13 @@ struct DetailShapeTests {
             wrist: body.joint(hand), rotation: body.rotation[hand], side: side, size: s.handSize,
             pose: shape.pose)
           let open = Finger.allCases.filter { !shape.pose.isCurled($0) }.count
-          #expect(detail.isFinite && detail.cylinders.count == 3 * open && detail.boxes.count == 1)
+          #expect(detail.isFinite && detail.surfaces.count == 1 + open)
         }
         for bend in [0.0, 30, -10] {
           let detail = footDetail(
             ankle: body.joint(foot), rotation: body.rotation[foot], side: side, size: s.footSize,
             toeBend: bend)
-          #expect(detail.isFinite && detail.boxes.count == 4)
+          #expect(detail.isFinite && detail.surfaces.count == 1)
         }
       }
       let head = headDetail(
