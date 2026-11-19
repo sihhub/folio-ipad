@@ -383,7 +383,7 @@ public func figureJoints(
 
 /// 못 찾은 관절을 채운다: 기본 서기 자세(정면)를 찾은 관절에 위치·크기만 맞춰 놓고 그 자리를 쓴다.
 func completedJoints(_ detected: [PoseJoint: CGPoint], aspect: Double) -> [PoseJoint: CGPoint] {
-  let standing = figureJoints(.stand, direction: 0, aspect: aspect)
+  let standing = figureJoints(.attention, direction: 0, aspect: aspect)
   let common = PoseJoint.allCases.filter { detected[$0] != nil }
   guard common.count >= 2 else {
     return detected.isEmpty ? standing : detected.merging(standing) { a, _ in a }
@@ -412,7 +412,7 @@ func completedJoints(_ detected: [PoseJoint: CGPoint], aspect: Double) -> [PoseJ
 /// 관절에서 등신 표시 점을 짐작한다: 어깨·가랑이(고관절)·무릎은 좌우 관절 높이의 가운데, 머리 끝·턱·발바닥은
 /// 7등신 마네킹에서 코·발목과의 거리 비를 빌려 온다. 점은 몸 왼쪽(화면)에 세로로 줄 세운다 — 관절 손잡이와 겹치지 않게.
 func estimatedMarks(_ joints: [PoseJoint: CGPoint], aspect: Double) -> [HeightMark: CGPoint] {
-  let body = Skeleton(proportions: .defaults(heads: 7)).pose(.stand)
+  let body = Skeleton(proportions: .defaults(heads: 7)).pose(.attention)
   let model = projectedJoints(body, direction: 0, pitch: 0)
   let modelNose = model[.nose]!.y
   let modelAnkle = (model[.leftAnkle]!.y + model[.rightAnkle]!.y) / 2
