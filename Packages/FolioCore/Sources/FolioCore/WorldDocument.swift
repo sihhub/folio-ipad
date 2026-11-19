@@ -1,0 +1,59 @@
+import CoreGraphics
+import Foundation
+
+/// 세계관 스케치 하나(명세 「서재와 책」): 배경·장소·소품을 그리는 자유 캔버스. 형식은 앱 내부용이라 약속에 들지 않는다.
+public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
+  /// 앱 안 폴더 이름. 사용자가 고치는 이름(`name`)과 나눠, 이름을 바꿔도 폴더는 그대로 둔다.
+  public var id: String
+  public var name: String
+  /// 만들 때 고르고 바꾸지 않는다 — 레이어 크기가 여기에 묶여 있다.
+  public var aspect: FrameAspect
+  /// 가이드는 구도선만 깐다.
+  public var composition: CompositionGrid
+  public var layers: [LayerInfo]
+  public var activeLayerID: UUID
+  public var guideVisible: Bool
+  public var guideOpacity: Double
+
+  public init(
+    id: String, name: String, aspect: FrameAspect, composition: CompositionGrid = .thirds,
+    layers: [LayerInfo], activeLayerID: UUID, guideVisible: Bool = true, guideOpacity: Double = 1
+  ) {
+    self.id = id
+    self.name = name
+    self.aspect = aspect
+    self.composition = composition
+    self.layers = layers
+    self.activeLayerID = activeLayerID
+    self.guideVisible = guideVisible
+    self.guideOpacity = guideOpacity
+  }
+
+  public static func new(name: String, aspect: FrameAspect = .wide) -> WorldDocument {
+    let first = LayerInfo(name: "레이어 1")
+    return WorldDocument(
+      id: SceneDocument.makeID(), name: name, aspect: aspect, layers: [first],
+      activeLayerID: first.id)
+  }
+
+  public var canvasSize: (width: Int, height: Int) { aspect.canvasSize }
+
+  /// 폴더 이름 규칙은 장면과 같다.
+  public static func isValidID(_ id: String) -> Bool { SceneDocument.isValidID(id) }
+
+  /// 「세계관 N」에서 지금 있는 가장 큰 N 다음 번호.
+  public static func defaultName(existing names: [String]) -> String {
+    let numbers = names.compactMap { name -> Int? in
+      guard name.hasPrefix("세계관 ") else { return nil }
+      return Int(name.dropFirst(4))
+    }
+    return "세계관 \((numbers.max() ?? 0) + 1)"
+  }
+}
+
+/// 세계관 스케치의 가이드: 고른 구도선만. 장면 가이드와 같은 모양으로 돌려줘 같은 그리기 코드로 깐다.
+public func worldGuide(_ world: WorldDocument) -> SceneGuide {
+  let (w, h) = world.canvasSize
+  let size = CGSize(width: w, height: h)
+  return SceneGuide(canvasSize: size, strokes: compositionStrokes(world.composition, size: size))
+}

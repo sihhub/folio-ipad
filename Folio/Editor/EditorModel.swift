@@ -12,13 +12,15 @@ enum Tool: String, CaseIterable, Identifiable {
 @Observable
 final class EditorModel {
   let renderer: Renderer
-  @ObservationIgnored let store = DocumentStore()
+  @ObservationIgnored let store: DocumentStore
 
-  /// 지금 캐릭터의 설정화. 장면을 열어 둔 동안에도 캐릭터 메뉴와 마네킹 비율에 쓴다.
+  /// 지금 캐릭터의 설정화. 장면을 열어 둔 동안에도 장면 메뉴와 마네킹 비율에 쓴다.
   private(set) var character: CharacterDocument
-  /// 열린 장면. nil이면 설정화가 열려 있다.
+  /// 열린 장면. nil이고 `world`도 nil이면 설정화가 열려 있다.
   private(set) var scene: SceneDocument?
-  /// 지금 캐릭터의 장면들(목록용).
+  /// 열린 세계관 스케치.
+  private(set) var world: WorldDocument?
+  /// 지금 캐릭터의 장면들(설정화의 장면 메뉴용).
   private(set) var scenes: [SceneDocument] = []
   private(set) var brushes: [Brush] = Brush.presets
   private(set) var brushID: UUID = Brush.presets[0].id
@@ -29,7 +31,6 @@ final class EditorModel {
   }
   private(set) var canUndo = false
   private(set) var canRedo = false
-  private(set) var characterIDs: [String] = []
   private(set) var isExporting = false
   private(set) var isSwitching = false
   var message: String?
@@ -59,31 +60,35 @@ final class EditorModel {
   @ObservationIgnored private var pageGeneration = 0
   @ObservationIgnored private var cameraGesture: CameraGesture?
 
-  init(renderer: Renderer) {
+  init(renderer: Renderer, store: DocumentStore) {
     self.renderer = renderer
+    self.store = store
     fingerDrawing = UserDefaults.standard.bool(forKey: "fingerDrawing")
-    character = .new(id: UserDefaults.standard.string(forKey: "characterID") ?? "캐릭터1")
+    // 문서는 갤러리에서 고를 때 연다(`open`). 그 전까지 자리만 채운다.
+    character = .new(id: "캐릭터1")
   }
 
+  /// 문서와 상관없는 것(브러시·프리셋)을 읽는다.
   func load() async {
     brushes = await store.loadBrushes() ?? Brush.presets
     presets = await store.loadPresets() ?? PresetLibrary()
     let saved = UserDefaults.standard.string(forKey: "brushID").flatMap(UUID.init(uuidString:))
     brushID = brushes.first { $0.id == saved }?.id ?? brushes[0].id
     await updateTip()
-    await showSheet(of: character.id)
-    characterIDs = await store.characterIDs()
   }
 
-  /// 캔버스에 열린 문서 — 장면이 열려 있으면 장면, 아니면 설정화.
+  /// 캔버스에 열린 문서 — 장면·세계관이 열려 있으면 그것, 아니면 설정화.
   var page: any LayeredDocument {
     get {
       if let scene { return scene }
+      if let world { return world }
       return character
     }
     set {
       if let s = newValue as? SceneDocument {
         scene = s
+      } else if let w = newValue as? WorldDocument {
+        world = w
       } else if let c = newValue as? CharacterDocument {
         character = c
       }
@@ -91,6 +96,12 @@ final class EditorModel {
   }
 
   var isScene: Bool { scene != nil }
+  var isWorld: Bool { world != nil }
+  /// 캐릭터 설정화(정면·옆·뒤)가 열려 있는지.
+  var isSheet: Bool { scene == nil && world == nil }
+
+  /// 위쪽 줄에 적는 지금 스케치 이름.
+  var pageName: String { scene?.name ?? world?.name ?? character.id }
 
   var content: Renderer.Content {
     Renderer.Content(
@@ -137,12 +148,12 @@ final class EditorModel {
     guard resetCanvas(width: Format.canvasWidth, height: Format.canvasHeight) else { return }
     character = loaded?.0 ?? .new(id: id)
     scene = nil
+    world = nil
     scenes = found
     for layer in character.layers {
       try? renderer.setLayer(layer.id, image: loaded?.1[layer.id].flatMap(PNG.decode))
     }
     documentDirty = loaded == nil
-    UserDefaults.standard.set(id, forKey: "characterID")
     didOpenPage()
   }
 
@@ -161,12 +172,38 @@ final class EditorModel {
       return false
     }
     scene = loaded.0
+    world = nil
     for layer in loaded.0.layers {
       try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
     }
     documentDirty = filledCamera
     didOpenPage()
     return true
+  }
+
+  @discardableResult
+  private func showWorld(_ id: String) async -> Bool {
+    guard let loaded = await store.loadWorld(id) else {
+      message = "세계관 스케치를 열지 못했습니다"
+      return false
+    }
+    let size = loaded.0.canvasSize
+    guard resetCanvas(width: size.width, height: size.height) else { return false }
+    scene = nil
+    world = loaded.0
+    for layer in loaded.0.layers {
+      try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
+    }
+    documentDirty = false
+    didOpenPage()
+    return true
+  }
+
+  /// 장면을 열기 전에 그 캐릭터의 비율과 장면 목록만 읽는다(설정화 그림은 열지 않는다).
+  /// 갤러리에서 이름을 바꿨을 수 있으니 늘 저장된 것을 다시 읽는다.
+  private func selectCharacter(_ id: String) async {
+    character = await store.load(id)?.0 ?? .new(id: id)
+    scenes = await store.scenes(characterID: id)
   }
 
   /// 문서를 바꾸는 동안에는 그리기를 막는다 — 저장한 뒤에 찍힌 획이 텍스처와 함께 사라지지 않게.
@@ -177,29 +214,42 @@ final class EditorModel {
     await open()
   }
 
-  // MARK: 캐릭터
+  // MARK: 갤러리에서 열고 닫기
 
-  /// 잘못된 이름이면 그 까닭을 돌려준다.
-  func newCharacter(_ id: String) async -> String? {
-    guard CharacterDocument.isValidID(id) else {
-      return "이름은 비워 둘 수 없고, 앞뒤 공백·/ : \\ 를 쓸 수 없습니다"
+  /// 갤러리 카드를 연다. 열던 문서는 먼저 저장한다. 열지 못하면 false.
+  @discardableResult
+  func open(_ ref: SketchRef) async -> Bool {
+    var opened = false
+    await switchPage {
+      switch ref {
+      case .character(let id):
+        await showSheet(of: id)
+        opened = true
+      case .scene(let characterID, let id):
+        await selectCharacter(characterID)
+        opened = await showScene(id)
+      case .world(let id):
+        opened = await showWorld(id)
+      }
     }
-    guard !characterIDs.contains(id), id != character.id else { return "이미 있는 캐릭터입니다" }
-    await switchPage { await showSheet(of: id) }
-    await saveNow()
-    return nil
+    return opened
   }
 
-  /// 다른 캐릭터는 그 캐릭터의 설정화로 연다.
-  func switchCharacter(_ id: String) async {
-    guard id != character.id else { return }
-    await switchPage { await showSheet(of: id) }
+  /// 책으로 돌아갈 때 — 저장을 마치고, 큰 레이어 텍스처를 놓는다.
+  func close() async {
+    isSwitching = true
+    defer { isSwitching = false }
+    await saveNow()
+    isEditingProportions = false
+    // 저장에 실패했으면 텍스처를 쥐고 있는다 — 다음에 문서를 열 때 저장을 다시 시도한다.
+    guard !documentDirty, dirtyLayers.isEmpty else { return }
+    _ = resetCanvas(width: Int(renderer.canvasSize.width), height: Int(renderer.canvasSize.height))
   }
 
   // MARK: 장면
 
   func openSheet() async {
-    guard scene != nil else { return }
+    guard !isSheet else { return }
     await switchPage { await showSheet(of: character.id) }
   }
 
@@ -423,7 +473,7 @@ final class EditorModel {
   /// 명세: 등신을 바꾸면 그 등신의 기본값으로 다시 깐다. 고친 비율을 버려도 되는지는 화면이 먼저 묻는다
   /// (`headsChangeDiscardsEdits`).
   func setHeads(_ heads: Double) {
-    guard scene == nil, heads != character.heads else { return }
+    guard isSheet, heads != character.heads else { return }
     var proportions = character.proportions
     proportions.changeHeads(to: heads)
     applyProportions(proportions)
@@ -447,9 +497,19 @@ final class EditorModel {
       var settings = scene.settings
       if let liveCamera { settings.camera = liveCamera }
       requestGuide(.scene(settings, character.proportions, preview: false))
+    } else if let world {
+      requestGuide(.world(world))
     } else {
       requestGuide(.sheet(character.proportions, preview: false))
     }
+  }
+
+  /// 세계관 스케치의 구도선 종류. 그림은 움직이지 않으므로 그리는 중에도 바꾼다.
+  func setWorldComposition(_ grid: CompositionGrid) {
+    guard world != nil, world?.composition != grid else { return }
+    world?.composition = grid
+    refreshGuide()
+    documentChanged()
   }
 
   /// 메인 스레드 밖에서 그릴 기초선·구도 가이드 한 장.
@@ -457,6 +517,7 @@ final class EditorModel {
     /// `preview`면 끄는 동안 깔 작은 그림.
     case sheet(ProportionSet, preview: Bool)
     case scene(SceneSettings, ProportionSet, preview: Bool)
+    case world(WorldDocument)
 
     /// 끄는 동안의 미리보기 배율. 화면에 맞춘 설정화·장면이 기기 픽셀로 이 정도라 맞춘 상태에서는 흐려 보이지 않는다.
     nonisolated static let previewScale = 1.0 / 3
@@ -464,6 +525,7 @@ final class EditorModel {
     nonisolated var isPreview: Bool {
       switch self {
       case .sheet(_, let preview), .scene(_, _, let preview): preview
+      case .world: false
       }
     }
 
@@ -476,6 +538,8 @@ final class EditorModel {
         // 손을 늦게 따라온다. 끄는 동안은 3분의 1 크기(픽셀 수 9분의 1)로 그려 캔버스에 늘려 깔고, 손을 떼면 정식으로 그린다.
         return SceneGuideImage.render(
           sceneGuide(settings, proportions: proportions), scale: preview ? Self.previewScale : 1)
+      case .world(let world):
+        return SceneGuideImage.render(worldGuide(world))
       }
     }
   }
@@ -514,13 +578,13 @@ final class EditorModel {
   // MARK: 비율 (명세 3단계)
 
   /// 장면에서는 손잡이가 없다 — 마네킹은 비율을 따르기만 한다.
-  var editsProportions: Bool { isEditingProportions && scene == nil }
+  var editsProportions: Bool { isEditingProportions && isSheet }
 
   func setEditingProportions(_ on: Bool) {
     settleStroke()
     isEditingProportions = on
     // 기초선을 숨긴 채로는 무엇을 끄는지 보이지 않는다.
-    if on, scene == nil, !character.guideVisible { setGuideVisible(true) }
+    if on, isSheet, !character.guideVisible { setGuideVisible(true) }
     canvasView?.updateHandles()
     redraw()
   }
@@ -947,28 +1011,47 @@ final class EditorModel {
     guard documentDirty || !dirtyLayers.isEmpty else { return }
     // 문서와 레이어 픽셀을 같은 순간에 떠 둔다 — 기다리는 동안 다른 문서가 열려도 섞이지 않게.
     let sceneSnapshot = scene
+    let worldSnapshot = world
     let characterSnapshot = character
     var layers: [UUID: [UInt8]] = [:]
     for id in dirtyLayers { layers[id] = renderer.layerBytes(id) }
+    let thumbnail = thumbnailInput()
     dirtyLayers.removeAll()
     documentDirty = false
     do {
       if let sceneSnapshot {
-        try await store.saveScene(sceneSnapshot, layers: layers)
+        try await store.saveScene(sceneSnapshot, layers: layers, thumbnail: thumbnail)
+      } else if let worldSnapshot {
+        try await store.saveWorld(worldSnapshot, layers: layers, thumbnail: thumbnail)
       } else {
-        try await store.save(characterSnapshot, layers: layers)
+        try await store.save(characterSnapshot, layers: layers, thumbnail: thumbnail)
       }
     } catch {
       message = "저장하지 못했습니다: \(error.localizedDescription)"
       // 고쳐짐 표시를 되살려야 다음 편집이나 앱이 뒤로 갈 때의 저장이 다시 시도한다.
       // 바로 다시 예약하지 않는 건, 디스크가 찬 동안 실패와 알림이 끝없이 되풀이되기 때문이다.
       // 그사이 다른 문서가 열렸으면 그 문서에 붙이지 않는다.
-      if sceneSnapshot?.id == scene?.id, characterSnapshot.id == character.id {
+      if sceneSnapshot?.id == scene?.id, worldSnapshot?.id == world?.id,
+        characterSnapshot.id == character.id
+      {
         dirtyLayers.formUnion(layers.keys)
         documentDirty = true
       }
     }
-    characterIDs = await store.characterIDs()
+  }
+
+  /// 갤러리 썸네일 재료: 보이는 그림 레이어를 줄여 합친 것과, 그림이 없을 때 옅게 깔 가이드.
+  private func thumbnailInput() -> Thumbnailer.Input {
+    let guide: Thumbnailer.Guide
+    if let scene {
+      guide = .scene(scene.settings, character.proportions)
+    } else if let world {
+      guide = .world(world)
+    } else {
+      guide = .sheet(character.proportions)
+    }
+    return Thumbnailer.Input(
+      drawing: renderer.thumbnailDrawing(layers: page.layers, scale: guide.scale), guide: guide)
   }
 
   /// 앱이 뒤로 갈 때 — 저장이 끝날 때까지 iOS가 앱을 멈추지 않게 시간을 받아 둔다.
@@ -981,8 +1064,8 @@ final class EditorModel {
   // MARK: 추출
 
   func export() async {
-    if scene != nil {
-      await shareScene()
+    if !isSheet {
+      await sharePage()
       return
     }
     guard let folder = ExchangeFolder.url else {
@@ -1008,7 +1091,7 @@ final class EditorModel {
   /// 칸별 PNG와 `proportions.json`(명세 3단계)을 `<교환 폴더>/<id>/`에 쓴다.
   func exportPanels(to folder: URL) async throws -> [String] {
     await saveNow()
-    guard scene == nil, let flat = renderer.flattenedBytes(layers: character.layers) else {
+    guard isSheet, let flat = renderer.flattenedBytes(layers: character.layers) else {
       throw CocoaError(.fileWriteUnknown)
     }
     let id = character.id
@@ -1027,17 +1110,17 @@ final class EditorModel {
     }.value
   }
 
-  /// 장면 하나 = 프레임 크기 투명 PNG 한 장. 교환 폴더가 아니라 공유 시트로 내보낸다(명세 4단계 「추출」).
-  private func shareScene() async {
-    guard let scene else { return }
+  /// 장면·세계관 하나 = 프레임 크기 투명 PNG 한 장. 교환 폴더가 아니라 공유 시트로 내보낸다(명세 4단계 「추출」).
+  private func sharePage() async {
+    guard !isSheet else { return }
     isExporting = true
     defer { isExporting = false }
     guard let png = await scenePNG() else {
       message = "추출하지 못했습니다"
       return
     }
-    // 파일 이름이 공유 시트와 파일 앱에 그대로 보이므로 장면 이름을 쓰되, 경로 문자는 바꾼다.
-    let name = scene.name.map { "/:\\".contains($0) ? "-" : $0 }
+    // 파일 이름이 공유 시트와 파일 앱에 그대로 보이므로 스케치 이름을 쓰되, 경로 문자는 바꾼다.
+    let name = pageName.map { "/:\\".contains($0) ? "-" : $0 }
     let dir = FileManager.default.temporaryDirectory.appending(
       path: "SceneExport", directoryHint: .isDirectory)
     do {
@@ -1051,10 +1134,10 @@ final class EditorModel {
     }
   }
 
-  /// 보이는 그림 레이어만 합친다. 구도 가이드는 넣지 않는다.
+  /// 보이는 그림 레이어만 합친다. 구도 가이드·구도선은 넣지 않는다.
   private func scenePNG() async -> Data? {
-    guard let scene, let flat = renderer.flattenedBytes(layers: scene.layers) else { return nil }
-    let (width, height) = scene.canvasSize
+    guard !isSheet, let flat = renderer.flattenedBytes(layers: page.layers) else { return nil }
+    let (width, height) = (Int(renderer.canvasSize.width), Int(renderer.canvasSize.height))
     guard flat.count == width * height * 4 else { return nil }
     return await Task.detached(priority: .userInitiated) {
       PNG.encode(rgba: flat, width: width, height: height)
@@ -1073,7 +1156,6 @@ final class EditorModel {
       try? await store.deleteCharacter(id)
       await showSheet(of: id)
       await saveNow()
-      characterIDs = await store.characterIDs()
     }
 
     /// 한도를 넘을 때 오래된 기록부터 버리는지 작은 한도로 보려고 쓴다(기록은 비운다).

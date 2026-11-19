@@ -13,10 +13,10 @@ struct LayerPopover: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("레이어").font(.headline).foregroundStyle(Theme.ink)
+        Text("레이어").font(.headline).foregroundStyle(Theme.text)
         Spacer()
         Button("레이어 추가", systemImage: "plus") { model.addLayer() }
-          .buttonStyle(BubbleButtonStyle(size: 34))
+          .buttonStyle(IconButtonStyle(size: 34))
       }
       ScrollView {
         VStack(spacing: 4) {
@@ -36,7 +36,6 @@ struct LayerPopover: View {
     }
     .padding(16)
     .frame(width: 340)
-    .tint(Theme.accent)
     .alert(
       "레이어 이름",
       isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
@@ -68,7 +67,7 @@ struct LayerPopover: View {
       }
       Text(layer.name).lineLimit(1)
         .fontWeight(selected ? .semibold : .regular)
-        .foregroundStyle(layer.isVisible ? Theme.ink : .secondary)
+        .foregroundStyle(layer.isVisible ? Theme.text : .secondary)
       Spacer()
       Text("\(Int((layer.opacity * 100).rounded()))%").font(.caption.monospacedDigit())
         .foregroundStyle(.secondary)
@@ -77,7 +76,7 @@ struct LayerPopover: View {
       } label: {
         Label("「\(layer.name)」 더 보기", systemImage: "ellipsis")
           .labelStyle(.iconOnly)
-          .foregroundStyle(Theme.accent)
+          .foregroundStyle(Theme.secondaryText)
           .frame(width: 32, height: 32)
           .contentShape(Rectangle())
       }
@@ -85,13 +84,8 @@ struct LayerPopover: View {
     .padding(.horizontal, 8)
     .frame(height: Self.rowHeight)
     .background(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .fill(selected ? Theme.accent.opacity(0.14) : Color.white.opacity(0.6))
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .strokeBorder(
-          selected ? Theme.accent.opacity(0.5) : Theme.accent.opacity(0.1), lineWidth: 1)
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .fill(selected ? Theme.raised : Color.clear)
     )
     .contentShape(Rectangle())
     .onTapGesture { model.selectLayer(layer.id) }
@@ -111,15 +105,15 @@ struct LayerPopover: View {
       .disabled(model.page.layers.count < 2)
   }
 
-  /// 기초선(설정화)·구도 가이드(장면). 추출에는 넣지 않는다. 장면이면 구도선·바닥 원근선도 여기서 바꾼다 —
-  /// 마네킹을 옮기지 않으므로 그리는 중에도 바꿀 수 있어야 한다.
+  /// 기초선(설정화)·구도 가이드(장면)·구도선(세계관). 추출에는 넣지 않는다. 장면이면 구도선·바닥 원근선도 여기서 바꾼다 —
+  /// 마네킹을 옮기지 않으므로 그리는 중에도 바꿀 수 있어야 한다. 세계관 스케치는 구도선 종류를 고른다.
   @ViewBuilder private var guideSection: some View {
-    let name = model.isScene ? "구도 가이드" : "기초선"
+    let name = model.isScene ? "구도 가이드" : model.isWorld ? "구도선" : "기초선"
     HStack(spacing: 10) {
       eyeButton(model.page.guideVisible, name: name) {
         model.setGuideVisible(!model.page.guideVisible)
       }
-      Text(name).fontWeight(.semibold).foregroundStyle(Theme.ink)
+      Text(name).fontWeight(.semibold).foregroundStyle(Theme.text)
       Spacer()
       Text("추출 안 함").font(.caption).foregroundStyle(.secondary)
     }
@@ -128,6 +122,21 @@ struct LayerPopover: View {
       Binding(get: { model.page.guideOpacity }, set: { model.setGuideOpacity($0) })
     )
     .disabled(!model.page.guideVisible)
+    if let world = model.world {
+      Menu {
+        Picker(
+          "구도선 종류",
+          selection: Binding(
+            get: { world.composition }, set: { model.setWorldComposition($0) })
+        ) {
+          ForEach(CompositionGrid.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+      } label: {
+        ChipLabel(
+          title: "구도선 종류", value: world.composition.label,
+          systemImage: "squareshape.split.3x3")
+      }
+    }
     if model.isScene {
       HStack(spacing: 8) {
         Menu {
@@ -162,7 +171,7 @@ struct LayerPopover: View {
         visible ? "「\(name)」 숨기기" : "「\(name)」 보이기", systemImage: visible ? "eye.fill" : "eye.slash"
       )
     }
-    .buttonStyle(BubbleButtonStyle(selected: visible, size: 34))
+    .buttonStyle(IconButtonStyle(selected: visible, size: 34))
   }
 
   private func percentSlider(_ title: String, _ value: Binding<Double>) -> some View {
@@ -171,7 +180,7 @@ struct LayerPopover: View {
         Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         Spacer()
         Text("\(Int((value.wrappedValue * 100).rounded()))%").font(.caption.monospacedDigit())
-          .foregroundStyle(Theme.ink)
+          .foregroundStyle(Theme.text)
       }
       Slider(value: value, in: 0...1) { Text(title) }
     }

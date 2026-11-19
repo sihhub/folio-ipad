@@ -1,59 +1,117 @@
 import FolioCore
 import Foundation
+import ImageIO
 
-/// 앱 안 저장소: Documents/Characters/<id>/document.json · layers/<레이어 id>.png,
-/// 장면은 Characters/<id>/scenes/<장면 id>/document.json · layers/<레이어 id>.png,
-/// 그리고 Documents/brushes.json · BrushTips/ · proportionPresets.json.
+/// 갤러리에서 여는 스케치 하나를 가리킨다. 캐릭터 id는 앱 전체에서 하나라 책 없이도 가리킬 수 있다.
+nonisolated enum SketchRef: Hashable, Sendable {
+  case character(String)
+  case scene(characterID: String, id: String)
+  case world(String)
+}
+
+/// 갤러리 카드 하나. 썸네일 파일만 가리키고, 레이어 그림은 읽지 않는다.
+nonisolated struct SketchCard: Identifiable, Hashable, Sendable {
+  var ref: SketchRef
+  var name: String
+  /// 이름 아래 작은 글씨(장면이면 캐릭터 이름).
+  var detail: String?
+  var modified: Date
+  var thumbnail: URL?
+  /// 가로 ÷ 세로. 썸네일을 읽기 전에 갤러리 자리를 잡으려고 미리 안다.
+  var aspect: Double
+
+  var id: SketchRef { ref }
+}
+
+/// 책 하나에 담긴 스케치들, 탭별로 최근 고친 것이 먼저.
+nonisolated struct BookContents: Sendable, Equatable {
+  var characters: [SketchCard] = []
+  var worlds: [SketchCard] = []
+  var scenes: [SketchCard] = []
+}
+
+/// 앱 안 저장소(배치는 `LibraryFolder`). 그리고 Documents/brushes.json · BrushTips/ · proportionPresets.json.
 /// 저장은 이 actor 하나로만 해서 같은 파일을 동시에 쓰지 않는다.
 actor DocumentStore {
-  private let root: URL
+  let folder: LibraryFolder
+  private var root: URL { folder.root }
   private let fm = FileManager.default
 
   init(root: URL = URL.documentsDirectory) {
-    self.root = root
+    folder = LibraryFolder(root: root)
   }
 
-  private var charactersDir: URL { root.appending(path: "Characters", directoryHint: .isDirectory) }
   private var tipsDir: URL { root.appending(path: "BrushTips", directoryHint: .isDirectory) }
   private var brushesFile: URL { root.appending(path: "brushes.json") }
   private var presetsFile: URL { root.appending(path: "proportionPresets.json") }
 
-  /// `URL.path()`는 기본으로 퍼센트 인코딩해서, 그대로 넘기면 FileManager가 한글 이름 폴더를 찾지 못한다.
-  private func fsPath(_ url: URL) -> String { url.path(percentEncoded: false) }
+  private func fsPath(_ url: URL) -> String { LibraryFolder.fsPath(url) }
 
-  private func dir(_ id: String) -> URL {
-    charactersDir.appending(path: id, directoryHint: .isDirectory)
+  private func dir(_ id: String) -> URL { folder.characterDir(id) }
+
+  private func exists(_ url: URL) -> Bool { fm.fileExists(atPath: fsPath(url)) }
+
+  // MARK: 서재
+
+  func loadLibrary() throws -> (Library, LibraryFolder.LoadOutcome) {
+    try folder.loadLibrary()
   }
 
-  private func scenesDir(_ characterID: String) -> URL {
-    dir(characterID).appending(path: "scenes", directoryHint: .isDirectory)
+  func saveLibrary(_ library: Library) throws {
+    try folder.saveLibrary(library)
   }
 
-  /// 둘 다 사용자 입력에서 온 이름이라, 캐릭터 폴더 밖으로 나가는 경로가 되지 않게 먼저 확인한다.
-  private func sceneDir(_ characterID: String, _ sceneID: String) -> URL? {
-    guard CharacterDocument.isValidID(characterID), SceneDocument.isValidID(sceneID) else {
-      return nil
-    }
-    return scenesDir(characterID).appending(path: sceneID, directoryHint: .isDirectory)
-  }
+  func characterIDs() -> [String] { folder.characterIDs() }
 
-  func characterIDs() -> [String] {
-    let items = (try? fm.contentsOfDirectory(atPath: fsPath(charactersDir))) ?? []
-    return items.filter { fm.fileExists(atPath: fsPath(dir($0).appending(path: "document.json"))) }
-      .sorted()
+  func characterExists(_ id: String) -> Bool {
+    CharacterDocument.isValidID(id) && exists(dir(id).appending(path: "document.json"))
   }
 
   // MARK: 설정화
 
   /// `layers`에는 바뀐 레이어만 넣는다. 문서에 없는 레이어 파일은 지운다.
-  func save(_ document: CharacterDocument, layers: [UUID: [UInt8]]) throws {
+  func save(
+    _ document: CharacterDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
+  ) throws {
+    guard CharacterDocument.isValidID(document.id) else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
     try write(
       document, layers: layers, keep: document.layers, width: Format.canvasWidth,
-      height: Format.canvasHeight, in: dir(document.id))
+      height: Format.canvasHeight, thumbnail: thumbnail, in: dir(document.id))
   }
 
   func load(_ id: String) -> (CharacterDocument, [UUID: Data])? {
-    read(CharacterDocument.self, in: dir(id))
+    guard CharacterDocument.isValidID(id),
+      var loaded = read(CharacterDocument.self, in: dir(id))
+    else { return nil }
+    // 폴더 이름이 곧 id다 — 이름을 바꾸다 문서 안의 id를 고치지 못했어도 저장이 옛 폴더로 가지 않게.
+    loaded.0.id = id
+    return loaded
+  }
+
+  /// 캐릭터 이름(= id, 교환 폴더 안의 캐릭터 폴더 이름)을 바꾼다. 폴더를 통째로 옮기므로 그림 파일은 다시 쓰지 않는다.
+  func renameCharacter(_ old: String, to new: String) throws {
+    guard CharacterDocument.isValidID(old), CharacterDocument.isValidID(new), old != new else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    guard !exists(dir(new)) else { throw CocoaError(.fileWriteFileExists) }
+    try fm.moveItem(at: dir(old), to: dir(new))
+    // 문서 안의 id는 읽을 때 폴더 이름으로 맞추므로, 여기서 고치지 못해도 그림은 그대로 열린다.
+    if var document = read(CharacterDocument.self, in: dir(new))?.0 {
+      document.id = new
+      try? writeJSON(document, to: dir(new))
+    }
+    for scene in scenes(characterID: new) {
+      guard let base = folder.sceneDir(characterID: new, id: scene.id) else { continue }
+      try? writeJSON(scene, to: base)
+    }
+  }
+
+  func deleteCharacter(_ id: String) throws {
+    guard CharacterDocument.isValidID(id) else { return }
+    let base = dir(id)
+    if exists(base) { try fm.removeItem(at: base) }
   }
 
   // MARK: 장면
@@ -61,13 +119,14 @@ actor DocumentStore {
   /// 그 캐릭터의 장면들, 이름 순.
   func scenes(characterID: String) -> [SceneDocument] {
     guard CharacterDocument.isValidID(characterID) else { return [] }
-    let base = scenesDir(characterID)
+    let base = folder.scenesDir(characterID)
     let items = (try? fm.contentsOfDirectory(atPath: fsPath(base))) ?? []
     return items.compactMap { id -> SceneDocument? in
       guard SceneDocument.isValidID(id),
         let json = try? Data(contentsOf: base.appending(path: "\(id)/document.json")),
-        let scene = try? JSONDecoder().decode(SceneDocument.self, from: json), scene.id == id
+        var scene = try? JSONDecoder().decode(SceneDocument.self, from: json), scene.id == id
       else { return nil }
+      scene.characterID = characterID
       return scene
     }
     .sorted {
@@ -79,39 +138,168 @@ actor DocumentStore {
     }
   }
 
-  func saveScene(_ scene: SceneDocument, layers: [UUID: [UInt8]]) throws {
-    guard let base = sceneDir(scene.characterID, scene.id) else {
+  func saveScene(
+    _ scene: SceneDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
+  ) throws {
+    guard let base = folder.sceneDir(characterID: scene.characterID, id: scene.id) else {
       throw CocoaError(.fileWriteInvalidFileName)
     }
     let size = scene.canvasSize
     try write(
-      scene, layers: layers, keep: scene.layers, width: size.width, height: size.height, in: base)
+      scene, layers: layers, keep: scene.layers, width: size.width, height: size.height,
+      thumbnail: thumbnail, in: base)
   }
 
   func loadScene(characterID: String, id: String) -> (SceneDocument, [UUID: Data])? {
-    guard let base = sceneDir(characterID, id) else { return nil }
-    return read(SceneDocument.self, in: base)
+    guard let base = folder.sceneDir(characterID: characterID, id: id),
+      var loaded = read(SceneDocument.self, in: base)
+    else { return nil }
+    // 캐릭터 이름을 바꾸면 장면 폴더째 옮겨지므로, 장면이 가리키는 캐릭터는 들어 있는 폴더로 맞춘다.
+    loaded.0.characterID = characterID
+    return loaded
   }
 
   /// 열려 있지 않은 장면의 이름만 바꾼다(그림 파일은 건드리지 않는다).
   func renameScene(characterID: String, id: String, to name: String) throws {
-    guard let base = sceneDir(characterID, id) else { return }
+    guard let base = folder.sceneDir(characterID: characterID, id: id) else { return }
     let file = base.appending(path: "document.json")
     var scene = try JSONDecoder().decode(SceneDocument.self, from: Data(contentsOf: file))
     scene.name = name
-    try JSONEncoder().encode(scene).write(to: file, options: .atomic)
+    try writeJSON(scene, to: base)
   }
 
   func deleteScene(characterID: String, id: String) throws {
-    guard let base = sceneDir(characterID, id) else { return }
+    guard let base = folder.sceneDir(characterID: characterID, id: id) else { return }
     try fm.removeItem(at: base)
+  }
+
+  // MARK: 세계관
+
+  func saveWorld(
+    _ world: WorldDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
+  ) throws {
+    guard let base = folder.worldDir(world.id) else { throw CocoaError(.fileWriteInvalidFileName) }
+    let size = world.canvasSize
+    try write(
+      world, layers: layers, keep: world.layers, width: size.width, height: size.height,
+      thumbnail: thumbnail, in: base)
+  }
+
+  func loadWorld(_ id: String) -> (WorldDocument, [UUID: Data])? {
+    guard let base = folder.worldDir(id) else { return nil }
+    return read(WorldDocument.self, in: base)
+  }
+
+  func renameWorld(_ id: String, to name: String) throws {
+    guard let base = folder.worldDir(id) else { return }
+    let file = base.appending(path: "document.json")
+    var world = try JSONDecoder().decode(WorldDocument.self, from: Data(contentsOf: file))
+    world.name = name
+    try writeJSON(world, to: base)
+  }
+
+  func deleteWorld(_ id: String) throws {
+    guard let base = folder.worldDir(id), exists(base) else { return }
+    try fm.removeItem(at: base)
+  }
+
+  // MARK: 갤러리
+
+  /// 책 안의 스케치를 탭별로. 문서가 없는 id(만들다 실패한 것)는 건너뛴다. 레이어 그림은 읽지 않는다.
+  func contents(of book: Book) -> BookContents {
+    var contents = BookContents()
+    for id in book.characterIDs where characterExists(id) {
+      let base = dir(id)
+      let front = Thumbnail.sheetRect(painted: [])
+      contents.characters.append(
+        card(.character(id), name: id, detail: nil, base: base, aspect: front.width / front.height))
+      for scene in scenes(characterID: id) {
+        guard let sceneBase = folder.sceneDir(characterID: id, id: scene.id) else { continue }
+        let (w, h) = scene.canvasSize
+        contents.scenes.append(
+          card(
+            .scene(characterID: id, id: scene.id), name: scene.name, detail: id, base: sceneBase,
+            aspect: Double(w) / Double(h)))
+      }
+    }
+    for id in book.worldIDs {
+      guard let base = folder.worldDir(id),
+        let json = try? Data(contentsOf: base.appending(path: "document.json")),
+        let world = try? JSONDecoder().decode(WorldDocument.self, from: json)
+      else { continue }
+      let (w, h) = world.canvasSize
+      contents.worlds.append(
+        card(.world(id), name: world.name, detail: nil, base: base, aspect: Double(w) / Double(h)))
+    }
+    let recentFirst = { (a: SketchCard, b: SketchCard) in a.modified > b.modified }
+    contents.characters.sort(by: recentFirst)
+    contents.worlds.sort(by: recentFirst)
+    contents.scenes.sort(by: recentFirst)
+    return contents
+  }
+
+  /// 썸네일이 생기기 전에 저장한 문서의 썸네일을 저장된 레이어 그림으로 한 번 만든다. 그림 파일은 읽기만 한다.
+  func makeMissingThumbnail(_ ref: SketchRef) -> URL? {
+    let base: URL
+    let layers: [LayerInfo]
+    let guide: Thumbnailer.Guide
+    switch ref {
+    case .character(let id):
+      guard let document = load(id)?.0 else { return nil }
+      (base, layers, guide) = (dir(id), document.layers, .sheet(document.proportions))
+    case .scene(let characterID, let id):
+      guard let sceneBase = folder.sceneDir(characterID: characterID, id: id),
+        let scene = loadScene(characterID: characterID, id: id)?.0
+      else { return nil }
+      let proportions = load(characterID)?.0.proportions ?? .defaults(heads: Format.headsDefault)
+      (base, layers, guide) = (sceneBase, scene.layers, .scene(scene.settings, proportions))
+    case .world(let id):
+      guard let worldBase = folder.worldDir(id), let world = loadWorld(id)?.0 else { return nil }
+      (base, layers, guide) = (worldBase, world.layers, .world(world))
+    }
+    let drawing = Thumbnailer.drawing(layers: layers, in: base, guide: guide)
+    guard let png = Thumbnailer.png(Thumbnailer.Input(drawing: drawing, guide: guide)) else {
+      return nil
+    }
+    let url = base.appending(path: Thumbnail.fileName)
+    do {
+      try png.write(to: url, options: .atomic)
+      return url
+    } catch {
+      return nil
+    }
+  }
+
+  /// 썸네일이 있으면 그 크기(파일 머리만 읽는다)로, 없으면 문서 모양으로 자리를 잡는다.
+  private func card(
+    _ ref: SketchRef, name: String, detail: String?, base: URL, aspect fallback: Double
+  ) -> SketchCard {
+    let url = base.appending(path: Thumbnail.fileName)
+    let thumbnail = exists(url) ? url : nil
+    var aspect = fallback
+    if let thumbnail, let source = CGImageSourceCreateWithURL(thumbnail as CFURL, nil),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let w = properties[kCGImagePropertyPixelWidth] as? Double,
+      let h = properties[kCGImagePropertyPixelHeight] as? Double, w > 0, h > 0
+    {
+      aspect = w / h
+    }
+    return SketchCard(
+      ref: ref, name: name, detail: detail, modified: modified(base), thumbnail: thumbnail,
+      aspect: aspect)
+  }
+
+  /// 마지막으로 저장한 때. 저장할 때마다 document.json을 새로 쓴다.
+  private func modified(_ base: URL) -> Date {
+    let attributes = try? fm.attributesOfItem(atPath: fsPath(base.appending(path: "document.json")))
+    return attributes?[.modificationDate] as? Date ?? .distantPast
   }
 
   // MARK: 공통
 
   private func write(
     _ document: some Encodable, layers: [UUID: [UInt8]], keep: [LayerInfo], width: Int, height: Int,
-    in base: URL
+    thumbnail: Thumbnailer.Input?, in base: URL
   ) throws {
     let layerDir = base.appending(path: "layers", directoryHint: .isDirectory)
     try fm.createDirectory(at: layerDir, withIntermediateDirectories: true)
@@ -122,14 +310,22 @@ actor DocumentStore {
       else { continue }
       try data.write(to: layerDir.appending(path: "\(id.uuidString).png"), options: .atomic)
     }
-    let json = try JSONEncoder().encode(document)
-    try json.write(to: base.appending(path: "document.json"), options: .atomic)
+    try writeJSON(document, to: base)
     // 목록에서 빠진 레이어 그림은 새 document.json이 써진 뒤에만 지운다 — 그 전에 실패하면 옛 문서가 그 그림을 아직 가리킨다.
     let names = Set(keep.map { "\($0.id.uuidString).png" })
     for name in (try? fm.contentsOfDirectory(atPath: fsPath(layerDir))) ?? []
     where !names.contains(name) {
       try? fm.removeItem(at: layerDir.appending(path: name))
     }
+    // 썸네일은 갤러리 미리보기일 뿐이라, 만들지 못해도 저장은 실패로 치지 않는다.
+    if let thumbnail, let png = Thumbnailer.png(thumbnail) {
+      try? png.write(to: base.appending(path: Thumbnail.fileName), options: .atomic)
+    }
+  }
+
+  private func writeJSON(_ document: some Encodable, to base: URL) throws {
+    let json = try JSONEncoder().encode(document)
+    try json.write(to: base.appending(path: "document.json"), options: .atomic)
   }
 
   private func read<D: LayeredDocument & Decodable>(_ type: D.Type, in base: URL) -> (
@@ -182,13 +378,6 @@ actor DocumentStore {
   }
 
   #if DEBUG
-    /// 시연을 늘 같은 빈 문서에서 시작하려고 쓴다.
-    func deleteCharacter(_ id: String) throws {
-      guard CharacterDocument.isValidID(id) else { return }
-      let base = dir(id)
-      if fm.fileExists(atPath: fsPath(base)) { try fm.removeItem(at: base) }
-    }
-
     /// 저장된 레이어 PNG 그대로(저장이 되돌리기를 따라갔는지 파일로 확인하려고).
     func savedLayerPNG(characterID: String, layerID: UUID) -> Data? {
       try? Data(contentsOf: dir(characterID).appending(path: "layers/\(layerID.uuidString).png"))
