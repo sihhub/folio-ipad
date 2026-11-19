@@ -490,11 +490,6 @@ private struct GuideBuilder {
   }
 }
 
-func smoothstep(_ a: Double, _ b: Double, _ x: Double) -> Double {
-  let t = clampValue((x - a) / (b - a), 0...1)
-  return t * t * (3 - 2 * t)
-}
-
 /// Liang–Barsky: 선분 a→b 가운데 사각형 안에 드는 구간 [t0, t1].
 func clipToRect(_ a: CGPoint, _ b: CGPoint, _ rect: CGRect) -> (Double, Double)? {
   let (dx, dy) = (b.x - a.x, b.y - a.y)
