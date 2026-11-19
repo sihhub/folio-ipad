@@ -31,7 +31,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
   private var viewTransform = ViewTransform(zoom: 0.2, offset: .zero)
   private var fitted = false
   private var strokeTouch: UITouch?
-  /// 「비율 고치기」 손잡이. 화면 좌표로 그려 확대해도 크기가 같다.
+  /// 비율 상태의 손잡이. 화면 좌표로 그려 확대해도 크기가 같다.
   private let handleView = ProportionHandleView(frame: .zero)
   private struct HandleDrag {
     let touch: UITouch?
@@ -135,11 +135,19 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     requestRedraw()
   }
 
-  private var fitZoom: CGFloat {
+  /// 화면에 맞출 자리 — 캔버스 위에 떠 있는 조절(왼쪽 슬라이더·아래 막대·위 안내 줄)이 덮는 곳을 뺀다.
+  private var fitRect: CGRect {
     let margin: CGFloat = 24
+    let rect = bounds.inset(by: EditorLayout.canvasInsets).insetBy(dx: margin, dy: margin)
+    // 화면이 아주 작아 덮는 곳을 빼면 남지 않을 때는 전체에 맞춘다.
+    guard rect.width > 0, rect.height > 0 else { return bounds }
+    return rect
+  }
+
+  private var fitZoom: CGFloat {
     let canvas = model.renderer.canvasSize
-    return min(
-      (bounds.width - margin * 2) / canvas.width, (bounds.height - margin * 2) / canvas.height)
+    let rect = fitRect
+    return min(rect.width / canvas.width, rect.height / canvas.height)
   }
 
   /// 문서를 바꾸면 캔버스 크기도 바뀌므로 그때마다 다시 맞춘다.
@@ -147,15 +155,17 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     guard bounds.width > 0, bounds.height > 0 else { return }
     let zoom = fitZoom
     let canvas = model.renderer.canvasSize
+    let rect = fitRect
     viewTransform = ViewTransform(
       zoom: zoom,
       offset: CGPoint(
-        x: (bounds.width - canvas.width * zoom) / 2, y: (bounds.height - canvas.height * zoom) / 2))
+        x: rect.minX + (rect.width - canvas.width * zoom) / 2,
+        y: rect.minY + (rect.height - canvas.height * zoom) / 2))
     requestRedraw()
     updateHandles()
   }
 
-  /// 손잡이를 지금 비율·확대에 맞춰 다시 놓는다. 「비율 고치기」가 꺼져 있거나 장면이면 숨긴다.
+  /// 손잡이를 지금 비율·확대에 맞춰 다시 놓는다. 비율 상태가 아니거나 장면이면 숨긴다.
   func updateHandles() {
     handleView.update(
       proportions: model.editsProportions ? model.character.proportions : nil,
@@ -290,7 +300,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     super.touchesBegan(touches, with: event)
     // 구도 잡기 중에는 손동작이 모두 카메라로 간다.
     if model.isFramingScene { return }
-    // 「비율 고치기」가 켜져 있으면 그리는 입력으로 손잡이만 끈다 — 획은 만들지 않는다.
+    // 비율 상태이면 그리는 입력으로 손잡이만 끈다 — 획은 만들지 않는다.
     if model.editsProportions {
       guard handleDrag == nil, strokeTouch == nil, let touch = touches.first(where: canDraw)
       else { return }

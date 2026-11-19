@@ -513,8 +513,9 @@ final class Renderer {
     encodePendingStamps(cb)
     encodePrediction(cb)
     passDescriptor.colorAttachments[0].loadAction = .clear
+    // 화면 바탕(`Theme.paper`)과 같은 색 — 문서 밖이 바탕과 이어져 보이게.
     passDescriptor.colorAttachments[0].clearColor = MTLClearColor(
-      red: 0.957, green: 0.945, blue: 0.918, alpha: 1)
+      red: 0.961, green: 0.945, blue: 0.984, alpha: 1)
     guard let enc = cb.makeRenderCommandEncoder(descriptor: passDescriptor) else {
       // 위에서 찍은 획 점은 화면에 못 그려도 획 버퍼에는 남아야 한다.
       cb.commit()
