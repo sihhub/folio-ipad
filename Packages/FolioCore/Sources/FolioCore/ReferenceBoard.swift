@@ -5,10 +5,12 @@ import Foundation
 
 /// 참고 보드에 담은 그림 하나. 그 책 폴더 안에만 둔다:
 ///
-///     <root>/Books/<책 id>/References/<그림 id>/reference.json · original.<확장자> · thumbnail.jpg · reading.json
+///     <root>/Books/<책 id>/References/<그림 id>/reference.json · original.<확장자> · thumbnail.jpg · reading.json · pose.json
 public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
   public static let metadataFileName = "reference.json"
   public static let readingFileName = "reading.json"
+  /// 인물 읽기(명세 「캐릭터 그림 읽기」).
+  public static let poseFileName = "pose.json"
   public static let thumbnailFileName = "thumbnail.jpg"
   /// 파일 앱의 「Folio › 가져오기」 폴더.
   public static let importFolderName = "가져오기"

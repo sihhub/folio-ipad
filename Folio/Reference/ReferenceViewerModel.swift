@@ -15,6 +15,12 @@ final class ReferenceViewerModel: Identifiable {
   private(set) var isReading = false
   private(set) var failure: String?
   @ObservationIgnored private var saveTask: Task<Void, Never>?
+  /// 인물 읽기(명세 「캐릭터 그림 읽기」). 「인물」로 처음 바꿀 때 읽는다.
+  private(set) var pose: PoseReading?
+  private(set) var isReadingPose = false
+  /// 지금 관절에 가장 가까운 모션. 끌기를 마칠 때마다 다시 고른다 — 모션마다 마네킹을 세워 보므로 끄는 동안에는 쉰다.
+  private(set) var motionMatch: MotionMatch?
+  @ObservationIgnored private var poseSaveTask: Task<Void, Never>?
 
   /// 보기 화면에 띄울 그림의 긴 변(px). 13인치 화면을 채우고도 남는다.
   static let displaySide = 2732
@@ -106,12 +112,112 @@ final class ReferenceViewerModel: Identifiable {
   /// 닫을 때도 부른다 — 끌던 값을 잃지 않게.
   func saveNow() async {
     saveTask?.cancel()
+    if poseSaveTask != nil { await savePoseNow() }
     guard let reading else { return }
     do {
       try await store.saveReading(reading, bookID: bookID, id: image.id)
     } catch {
       failure = "읽은 구도를 저장하지 못했습니다"
     }
+  }
+
+  // MARK: 캐릭터 그림 읽기
+
+  func loadPose() async {
+    guard pose == nil, !isReadingPose else { return }
+    if let saved = await store.pose(bookID: bookID, id: image.id) {
+      pose = saved
+      rematch()
+      return
+    }
+    guard let url = await store.originalURL(bookID: bookID, id: image.id) else { return }
+    isReadingPose = true
+    let read = await Task.detached(priority: .userInitiated) { PoseReader.read(imageAt: url) }
+      .value
+    isReadingPose = false
+    guard let read else {
+      failure = "인물을 읽지 못했습니다"
+      return
+    }
+    pose = read
+    rematch()
+    savePoseSoon(delay: .zero)
+  }
+
+  /// 끄는 동안 — 화면만 바꾸고, 손을 떼면 `commitPose`로 저장한다.
+  func updatePose(_ change: (inout PoseReading) -> Void) {
+    guard var current = pose else { return }
+    change(&current)
+    guard current != pose else { return }
+    pose = current
+  }
+
+  func commitPose() {
+    rematch()
+    savePoseSoon()
+  }
+
+  func toggle(_ overlay: FigureOverlay) {
+    guard pose != nil else { return }
+    if pose!.hiddenOverlays.contains(overlay) {
+      pose!.hiddenOverlays.remove(overlay)
+    } else {
+      pose!.hiddenOverlays.insert(overlay)
+    }
+    savePoseSoon()
+  }
+
+  func resetPose() {
+    pose?.reset()
+    commitPose()
+  }
+
+  /// 구도 읽기가 짐작한 카메라 높이각·기울기로 마네킹을 보고, 잰 등신의 마네킹과 견준다.
+  private func rematch() {
+    guard let pose else {
+      motionMatch = nil
+      return
+    }
+    let c = reading?.current
+    let pitch = c.flatMap { c in c.horizon.map { cameraPitch(horizon: $0, lens: c.lens) } } ?? 0
+    let proportions =
+      pose.measurement.map { ProportionSet.measured($0).proportions }
+      ?? .defaults(heads: Format.headsDefault)
+    motionMatch =
+      motionMatches(
+        pose.joints, aspect: pose.aspect, pitch: pitch, roll: c?.horizon?.tilt ?? 0,
+        proportions: proportions
+      ).first
+  }
+
+  private func savePoseSoon(delay: Duration = .milliseconds(400)) {
+    poseSaveTask?.cancel()
+    poseSaveTask = Task {
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled else { return }
+      await savePoseNow()
+    }
+  }
+
+  private func savePoseNow() async {
+    poseSaveTask?.cancel()
+    guard let pose else { return }
+    do {
+      try await store.savePose(pose, bookID: bookID, id: image.id)
+    } catch {
+      failure = "읽은 인물을 저장하지 못했습니다"
+    }
+  }
+
+  /// 「이 자세로 시작하기」의 참고 구도: 읽은 구도에서 주인공 자리만 그림 속 사람 자리(머리 끝과 골반의 가운데 —
+  /// 마네킹을 바라보는 점과 같은 곳)로 바꾼다. 그래야 마네킹이 그림 속 사람이 선 자리에 선다.
+  var poseGuide: ReferenceGuide? {
+    guard var guide, let pose else { return nil }
+    let top = pose.marks[.headTop] ?? pose.joints[.nose]
+    if let top, let root = pose.joints[.root] {
+      guide.composition.subject = CGPoint(x: (top.x + root.x) / 2, y: (top.y + root.y) / 2)
+    }
+    return guide
   }
 
   // MARK: 이 구도로 시작하기
