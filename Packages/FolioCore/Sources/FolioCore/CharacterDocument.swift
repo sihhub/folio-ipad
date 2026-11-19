@@ -15,9 +15,10 @@ public struct LayerInfo: Codable, Identifiable, Equatable, Sendable {
 }
 
 /// 앱 안에 저장하는 작업 하나(캐릭터 하나). 형식은 앱 내부용이라 약속에 들지 않는다.
-public struct CharacterDocument: Codable, Equatable, Sendable {
+public struct CharacterDocument: Equatable, Sendable {
   public var id: String
-  public var heads: Double
+  /// 등신도 여기에만 둔다 — 등신과 비율을 따로 들고 있으면 둘이 어긋날 수 있다.
+  public var proportions: ProportionSet
   public var guideVisible: Bool
   public var guideOpacity: Double
   /// 아래 → 위 순서.
@@ -27,9 +28,11 @@ public struct CharacterDocument: Codable, Equatable, Sendable {
   public static func new(id: String) -> CharacterDocument {
     let first = LayerInfo(name: "레이어 1")
     return CharacterDocument(
-      id: id, heads: Format.headsDefault, guideVisible: true, guideOpacity: 1,
-      layers: [first], activeLayerID: first.id)
+      id: id, proportions: .defaults(heads: Format.headsDefault), guideVisible: true,
+      guideOpacity: 1, layers: [first], activeLayerID: first.id)
   }
+
+  public var heads: Double { proportions.heads }
 
   public var activeIndex: Int? { layers.firstIndex { $0.id == activeLayerID } }
 
@@ -65,5 +68,39 @@ public struct CharacterDocument: Codable, Equatable, Sendable {
     let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
     return !trimmed.isEmpty && trimmed == id && id.count <= 64 && !id.hasPrefix(".")
       && id.rangeOfCharacter(from: CharacterSet(charactersIn: "/:\\")) == nil
+  }
+}
+
+extension CharacterDocument: Codable {
+  private enum CodingKeys: String, CodingKey {
+    case id, heads, proportions, guideVisible, guideOpacity, layers, activeLayerID
+  }
+
+  /// 비율이 들어오기 전에 저장한 문서에는 `proportions`가 없다 — 그 등신의 기본값으로 열고 그림·레이어는 그대로 둔다.
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    if let saved = try c.decodeIfPresent(ProportionSet.self, forKey: .proportions) {
+      proportions = saved
+    } else {
+      proportions = .defaults(heads: try c.decode(Double.self, forKey: .heads))
+    }
+    guideVisible = try c.decode(Bool.self, forKey: .guideVisible)
+    guideOpacity = try c.decode(Double.self, forKey: .guideOpacity)
+    layers = try c.decode([LayerInfo].self, forKey: .layers)
+    activeLayerID = try c.decode(UUID.self, forKey: .activeLayerID)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(id, forKey: .id)
+    // `heads`만 읽는 이전 빌드로 열어도 문서를 못 읽어 빈 문서로 덮어쓰지 않게 함께 쓴다.
+    // 읽을 때는 `proportions`가 있으면 그것만 본다.
+    try c.encode(heads, forKey: .heads)
+    try c.encode(proportions, forKey: .proportions)
+    try c.encode(guideVisible, forKey: .guideVisible)
+    try c.encode(guideOpacity, forKey: .guideOpacity)
+    try c.encode(layers, forKey: .layers)
+    try c.encode(activeLayerID, forKey: .activeLayerID)
   }
 }

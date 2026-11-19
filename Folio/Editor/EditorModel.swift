@@ -14,7 +14,7 @@ final class EditorModel {
   let renderer: Renderer
   @ObservationIgnored let store = DocumentStore()
 
-  /// 지금 캐릭터의 설정화. 장면을 열어 둔 동안에도 캐릭터 메뉴와 마네킹 비율(등신)에 쓴다.
+  /// 지금 캐릭터의 설정화. 장면을 열어 둔 동안에도 캐릭터 메뉴와 마네킹 비율에 쓴다.
   private(set) var character: CharacterDocument
   /// 열린 장면. nil이면 설정화가 열려 있다.
   private(set) var scene: SceneDocument?
@@ -36,6 +36,9 @@ final class EditorModel {
   var needsExchangeFolder = false
   /// 공유 시트로 내보낼 파일. 값이 생기면 화면이 공유 시트를 띄우고, 닫히면 nil로 돌린다.
   var shareURL: URL?
+  /// 「비율 고치기」. 켜져 있으면 설정화에서 그리는 입력이 손잡이만 끈다.
+  private(set) var isEditingProportions = false
+  private(set) var presets = PresetLibrary()
 
   @ObservationIgnored weak var canvasView: CanvasMTKView?
   @ObservationIgnored private var history = EditHistory()
@@ -46,7 +49,9 @@ final class EditorModel {
   @ObservationIgnored private var saveTask: Task<Void, Never>?
   @ObservationIgnored private var brushSaveTask: Task<Void, Never>?
   @ObservationIgnored private var guideWorker: Task<Void, Never>?
-  @ObservationIgnored private var pendingGuide: SceneSettings?
+  @ObservationIgnored private var pendingGuide: GuideJob?
+  /// 끄는 동안 기초선 대신 미리보기를 깔았는지 — 손을 떼면 정식으로 다시 그려야 한다.
+  @ObservationIgnored private var guideIsPreview = false
   /// 문서를 열 때마다 올린다 — 이전 문서를 위해 그리던 가이드가 늦게 끝나면 버리기 위해.
   @ObservationIgnored private var pageGeneration = 0
 
@@ -58,6 +63,7 @@ final class EditorModel {
 
   func load() async {
     brushes = await store.loadBrushes() ?? Brush.presets
+    presets = await store.loadPresets() ?? PresetLibrary()
     let saved = UserDefaults.standard.string(forKey: "brushID").flatMap(UUID.init(uuidString:))
     brushID = brushes.first { $0.id == saved }?.id ?? brushes[0].id
     await updateTip()
@@ -110,9 +116,11 @@ final class EditorModel {
   }
 
   private func didOpenPage() {
+    guideIsPreview = false
     refreshGuide()
     refreshUndo()
     canvasView?.fit()
+    canvasView?.updateHandles()
     redraw()
   }
 
@@ -266,12 +274,17 @@ final class EditorModel {
 
   // MARK: 기초선 · 구도 가이드
 
+  /// 명세: 등신을 바꾸면 그 등신의 기본값으로 다시 깐다. 고친 비율을 버려도 되는지는 화면이 먼저 묻는다
+  /// (`headsChangeDiscardsEdits`).
   func setHeads(_ heads: Double) {
-    guard scene == nil else { return }
-    character.heads = heads
-    refreshGuide()
-    documentChanged()
+    guard scene == nil, heads != character.heads else { return }
+    var proportions = character.proportions
+    proportions.changeHeads(to: heads)
+    applyProportions(proportions)
   }
+
+  /// 등신을 바꾸면 고친 비율이 기본값으로 돌아가는지.
+  var headsChangeDiscardsEdits: Bool { !character.proportions.isDefault }
 
   func setGuideVisible(_ visible: Bool) {
     page.guideVisible = visible
@@ -280,33 +293,187 @@ final class EditorModel {
 
   private func refreshGuide() {
     if let scene {
-      requestSceneGuide(scene.settings)
+      requestGuide(.scene(scene.settings, character.proportions))
     } else {
-      try? renderer.setGuide(
-        rgba: GuideImage.render(heads: character.heads), width: Format.canvasWidth,
-        height: Format.canvasHeight)
+      requestGuide(.sheet(character.proportions, preview: false))
     }
   }
 
-  /// 슬라이더를 끄는 동안 값이 쉬지 않고 바뀌어도 메인 스레드 밖에서 한 번에 하나만 그리고,
-  /// 그동안 들어온 값 중 마지막 것으로 한 번 더 그린다 — 화면이 끊기지 않고 늦게 따라가지도 않게.
-  private func requestSceneGuide(_ settings: SceneSettings) {
-    pendingGuide = settings
+  /// 메인 스레드 밖에서 그릴 기초선·구도 가이드 한 장.
+  private enum GuideJob: Sendable {
+    /// `preview`면 끄는 동안 깔 작은 그림.
+    case sheet(ProportionSet, preview: Bool)
+    case scene(SceneSettings, ProportionSet)
+
+    /// 끄는 동안의 미리보기 배율. 화면에 맞춘 설정화가 기기 픽셀로 이 정도라 맞춘 상태에서는 흐려 보이지 않는다.
+    nonisolated static let previewScale = 1.0 / 3
+
+    nonisolated var isPreview: Bool {
+      if case .sheet(_, preview: true) = self { return true }
+      return false
+    }
+
+    nonisolated func render() -> (rgba: [UInt8], width: Int, height: Int) {
+      switch self {
+      case .sheet(let proportions, let preview):
+        return GuideImage.render(proportions: proportions, scale: preview ? Self.previewScale : 1)
+      case .scene(let settings, let proportions):
+        let size = settings.aspect.canvasSize
+        let rgba = SceneGuideImage.render(sceneGuide(settings, proportions: proportions))
+        return (rgba, size.width, size.height)
+      }
+    }
+  }
+
+  /// 슬라이더나 손잡이를 끄는 동안 값이 쉬지 않고 바뀌어도 메인 스레드 밖에서 한 번에 하나만 그리고,
+  /// 그동안 들어온 것 중 마지막 것으로 한 번 더 그린다 — 화면이 끊기지 않고 늦게 따라가지도 않게.
+  private func requestGuide(_ job: GuideJob) {
+    pendingGuide = job
     guard guideWorker == nil else { return }
     guideWorker = Task {
-      while let settings = pendingGuide {
+      while let job = pendingGuide {
         pendingGuide = nil
         let generation = pageGeneration
-        let lines = HeightLines.defaults(heads: character.heads)
-        let size = settings.aspect.canvasSize
-        let rgba = await Task.detached(priority: .userInitiated) {
-          SceneGuideImage.render(sceneGuide(settings, lines: lines))
-        }.value
+        #if DEBUG
+          let started = ContinuousClock.now
+        #endif
+        let image = await Task.detached(priority: .userInitiated) { job.render() }.value
+        #if DEBUG
+          guideTimingsForDemo.append((job.isPreview, ContinuousClock.now - started))
+        #endif
         guard generation == pageGeneration else { continue }
-        try? renderer.setGuide(rgba: rgba, width: size.width, height: size.height)
+        if job.isPreview {
+          try? renderer.setGuidePreview(rgba: image.rgba, width: image.width, height: image.height)
+        } else {
+          try? renderer.setGuide(rgba: image.rgba, width: image.width, height: image.height)
+          // 그사이 새로 끌기 시작했으면 걷지 않는다 — 걷으면 다음 미리보기까지 옛 기초선이 한 번 비친다.
+          if pendingGuide == nil { renderer.clearGuidePreview() }
+        }
         redraw()
       }
       guideWorker = nil
+    }
+  }
+
+  // MARK: 비율 (명세 3단계)
+
+  /// 장면에서는 손잡이가 없다 — 마네킹은 비율을 따르기만 한다.
+  var editsProportions: Bool { isEditingProportions && scene == nil }
+
+  func setEditingProportions(_ on: Bool) {
+    settleStroke()
+    isEditingProportions = on
+    // 기초선을 숨긴 채로는 무엇을 끄는지 보이지 않는다.
+    if on, scene == nil, !character.guideVisible { setGuideVisible(true) }
+    canvasView?.updateHandles()
+    redraw()
+  }
+
+  /// 손잡이·슬라이더를 끄는 동안. 값은 `ProportionSet.set`으로만 바꿔 범위·순서를 지키고,
+  /// 기초선은 가벼운 미리보기로 따라온다. 되돌리기 기록에는 넣지 않는다(명세 1단계: 획·레이어 단위).
+  func dragProportion(_ measure: ProportionSet.Measure, to value: Double) {
+    var proportions = character.proportions
+    proportions.set(measure, to: value)
+    guard proportions != character.proportions else { return }
+    character.proportions = proportions
+    if let scene {
+      requestGuide(.scene(scene.settings, proportions))
+    } else {
+      guideIsPreview = true
+      requestGuide(.sheet(proportions, preview: true))
+    }
+    proportionsChanged()
+  }
+
+  /// 손을 뗐을 때 — 끄는 동안 미리보기를 깔았으면 정식 기초선으로 다시 그린다.
+  func endProportionDrag() {
+    guard guideIsPreview else { return }
+    guideIsPreview = false
+    refreshGuide()
+  }
+
+  /// 숫자 칸·버튼처럼 한 번에 바뀌는 값.
+  func setProportion(_ measure: ProportionSet.Measure, to value: Double) {
+    dragProportion(measure, to: value)
+    endProportionDrag()
+  }
+
+  /// 비율 전체를 바꾼다(프리셋 입히기, 파일 불러오기, 기본값으로, 등신 바꾸기).
+  func applyProportions(_ proportions: ProportionSet) {
+    guideIsPreview = false
+    guard proportions != character.proportions else {
+      refreshGuide()
+      return
+    }
+    character.proportions = proportions
+    refreshGuide()
+    proportionsChanged()
+  }
+
+  func resetProportions() {
+    var proportions = character.proportions
+    proportions.resetToDefaults()
+    applyProportions(proportions)
+  }
+
+  private func proportionsChanged() {
+    documentDirty = true
+    scheduleSave()
+    canvasView?.updateHandles()
+  }
+
+  /// 실패하면 그 까닭을 돌려주고 아무것도 바꾸지 않는다.
+  func savePreset(named name: String) async -> String? {
+    guard presets.add(name: name, proportions: character.proportions) != nil else {
+      return "프리셋 이름을 적어 주세요"
+    }
+    await savePresets()
+    return nil
+  }
+
+  /// 값을 복사해 입힌다 — 나중에 프리셋을 고치거나 지워도 이 캐릭터는 그대로다.
+  func applyPreset(_ id: UUID) {
+    guard let preset = presets.preset(id), let proportions = presets.apply(id) else { return }
+    applyProportions(proportions)
+    message = "「\(preset.name)」 비율을 입혔습니다"
+  }
+
+  func renamePreset(_ id: UUID, to name: String) async -> String? {
+    guard presets.rename(id, to: name) != nil else { return "프리셋 이름을 적어 주세요" }
+    await savePresets()
+    return nil
+  }
+
+  func deletePreset(_ id: UUID) async {
+    presets.remove(id)
+    await savePresets()
+  }
+
+  private func savePresets() async {
+    do {
+      try await store.savePresets(presets)
+    } catch {
+      message = "프리셋을 저장하지 못했습니다: \(error.localizedDescription)"
+    }
+  }
+
+  /// 「비율 불러오기」. 남이 쓴 파일이라 규칙을 어기면 고쳐 읽지 않고, 그 까닭을 돌려주며 아무것도 바꾸지 않는다.
+  func importProportions(from url: URL) -> String? {
+    let access = url.startAccessingSecurityScopedResource()
+    defer { if access { url.stopAccessingSecurityScopedResource() } }
+    guard let data = try? Data(contentsOf: url) else { return "파일을 읽지 못했습니다" }
+    return importProportions(data)
+  }
+
+  func importProportions(_ data: Data) -> String? {
+    do {
+      let (id, proportions) = try ProportionsFile.decode(data)
+      applyProportions(proportions)
+      message =
+        id == character.id ? "비율을 불러왔습니다" : "「\(id)」의 비율을 불러왔습니다"
+      return nil
+    } catch {
+      return error.message
     }
   }
 
@@ -681,14 +848,16 @@ final class EditorModel {
     await export()
   }
 
-  private func exportPanels(to folder: URL) async throws -> [String] {
+  /// 칸별 PNG와 `proportions.json`(명세 3단계)을 `<교환 폴더>/<id>/`에 쓴다.
+  func exportPanels(to folder: URL) async throws -> [String] {
     await saveNow()
     guard scene == nil, let flat = renderer.flattenedBytes(layers: character.layers) else {
       throw CocoaError(.fileWriteUnknown)
     }
     let id = character.id
+    let proportions = try ProportionsFile.encode(id: id, character.proportions)
     return try await Task.detached(priority: .userInitiated) {
-      let panels = Format.panels.compactMap { panel -> (fileName: String, png: Data)? in
+      let panels = Format.panels.compactMap { panel -> (fileName: String, data: Data)? in
         let bytes = cropRGBA(flat, width: Format.canvasWidth, rect: panel.rect)
         guard
           let png = PNG.encode(
@@ -696,7 +865,8 @@ final class EditorModel {
         else { return nil }
         return (panel.fileName, png)
       }
-      return try ExchangeFolder.write(panels: panels, characterID: id, to: folder)
+      return try ExchangeFolder.write(
+        files: panels + [(ProportionsFile.fileName, proportions)], characterID: id, to: folder)
     }.value
   }
 
@@ -735,6 +905,11 @@ final class EditorModel {
   }
 
   #if DEBUG
+    /// 기초선을 그리는 데 걸린 시간(미리보기인지, 걸린 시간). 끄는 동안 미리보기가 값어치 있는지 재려고 쓴다.
+    @ObservationIgnored var guideTimingsForDemo: [(preview: Bool, duration: Duration)] = []
+
+    var isRenderingGuideForDemo: Bool { guideWorker != nil }
+
     /// 저장된 것을 지우고 빈 설정화로 연다 — 시연을 늘 같은 상태에서 시작하려고.
     func openFreshDemoCharacter(_ id: String) async {
       await saveNow()

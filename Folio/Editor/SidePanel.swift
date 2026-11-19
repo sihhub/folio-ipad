@@ -3,12 +3,21 @@ import SwiftUI
 
 struct SidePanel: View {
   @Bindable var model: EditorModel
+  let importProportions: () -> Void
   @State private var renaming: LayerInfo?
   @State private var renameText = ""
   @State private var deleting: LayerInfo?
   @State private var editingBrush = false
 
   var body: some View {
+    if model.editsProportions {
+      ProportionPanel(model: model, importFile: importProportions)
+    } else {
+      drawingPanel
+    }
+  }
+
+  private var drawingPanel: some View {
     VStack(spacing: 0) {
       header("레이어") {
         Button("레이어 추가", systemImage: "plus") { model.addLayer() }.labelStyle(.iconOnly)

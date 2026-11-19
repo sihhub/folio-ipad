@@ -1,7 +1,8 @@
 import CoreGraphics
 import Foundation
 
-// 명세 4단계 「장면 구도 가이드」의 공개 API. 앱과 계산 쪽이 이 모양을 같이 보고 만든다 — 바꿀 때는 명세부터 고친다.
+// 명세 4단계 「장면 구도 가이드」의 공개 API. 마네킹은 캐릭터의 비율(명세 3단계 「비율 고치기」 — 높이선·폭·팔·손·발)을
+// 따른다. 앱과 계산 쪽이 이 모양을 같이 보고 만든다 — 바꿀 때는 명세부터 고친다.
 
 /// 장면의 화면 비율. 캔버스는 긴 변 3840 px이고, 장면을 만들 때 정하면 바꾸지 않는다.
 public enum FrameAspect: String, CaseIterable, Codable, Sendable {
@@ -145,11 +146,11 @@ public struct SceneGuide: Equatable, Sendable {
   }
 }
 
-/// 장면 설정과 캐릭터 높이선으로 구도 가이드(구도선·지평선·바닥·마네킹)를 만든다.
-public func sceneGuide(_ settings: SceneSettings, lines: HeightLines) -> SceneGuide {
+/// 장면 설정과 캐릭터 비율로 구도 가이드(구도선·지평선·바닥·마네킹)를 만든다.
+public func sceneGuide(_ settings: SceneSettings, proportions: ProportionSet) -> SceneGuide {
   let (w, h) = settings.aspect.canvasSize
   let size = CGSize(width: w, height: h)
-  let body = Skeleton(lines: lines).pose(settings.motion).turned(yaw: settings.yaw)
+  let body = Skeleton(proportions: proportions).pose(settings.motion).turned(yaw: settings.yaw)
   let camera = SceneCamera.framing(body, settings: settings, size: size)
   // 프레임 밖으로 조금 넘친 선은 남겨 가장자리에서 선이 뚝 끊겨 보이지 않게 하고, 그보다 먼 것은 버린다.
   let margin = max(size.width, size.height) * 0.1

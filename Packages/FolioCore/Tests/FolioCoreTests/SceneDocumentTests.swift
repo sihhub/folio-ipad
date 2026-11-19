@@ -104,8 +104,11 @@ struct SceneDocumentTests {
     #expect(document.id == "leader" && document.heads == 6.5 && !document.guideVisible)
     let keys =
       try JSONSerialization.jsonObject(with: JSONEncoder().encode(document)) as? [String: Any]
+    // 비율(3단계)이 더해졌다. heads는 이전 빌드가 읽을 수 있게 함께 쓴다.
     #expect(
       Set((keys ?? [:]).keys)
-        == ["id", "heads", "guideVisible", "guideOpacity", "layers", "activeLayerID"])
+        == [
+          "id", "heads", "proportions", "guideVisible", "guideOpacity", "layers", "activeLayerID",
+        ])
   }
 }

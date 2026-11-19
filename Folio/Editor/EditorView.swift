@@ -26,7 +26,15 @@ struct EditorView: View {
         #if DEBUG
           let args = CommandLine.arguments
           let demoFolder = URL.documentsDirectory.appending(path: "DemoExport")
-          if args.contains("-demoScene") {
+          if args.contains("-demoProportions") {
+            await m.runProportionsDemo(reportTo: demoFolder)
+          } else if args.contains("-demoProportionsHandles") {
+            await m.showProportionHandlesForDemo()
+          } else if args.contains("-demoProportionsDrag") {
+            await m.holdProportionDragForDemo()
+          } else if args.contains("-demoProportionsScene") {
+            await m.showProportionSceneForDemo(edited: !args.contains("-demoDefaultCharacter"))
+          } else if args.contains("-demoScene") {
             await m.runSceneDemo(exportTo: args.contains("-demoSceneExport") ? demoFolder : nil)
             if args.contains("-demoSceneShare") { await m.export() }
           } else if args.contains("-demoUndo") {
@@ -49,7 +57,17 @@ private struct EditorScreen: View {
   @Environment(\.scenePhase) private var scenePhase
   @State private var showNewCharacter = false
   @State private var newCharacterName = ""
-  @State private var showFolderPicker = false
+  /// 파일 고르기는 한 곳에서만 띄운다 — 한 화면에 여러 개를 달면 SwiftUI가 하나만 띄우는 일이 있어서.
+  @State private var picking = false
+  /// 고르기가 닫힌 뒤에 결과가 오므로 `picking`과 따로 둔다.
+  @State private var pickTarget = PickTarget.exchangeFolder
+  @State private var importError: String?
+  /// 고친 비율을 버리게 되는 등신 바꾸기 — 확인을 받을 때까지 들고 있는다.
+  @State private var pendingHeads: Double?
+
+  private enum PickTarget {
+    case exchangeFolder, proportions
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -64,19 +82,45 @@ private struct EditorScreen: View {
       HStack(spacing: 0) {
         CanvasView(model: model)
         Divider()
-        SidePanel(model: model).frame(width: 300)
+        SidePanel(model: model) { pick(.proportions) }.frame(width: 300)
       }
     }
     .background(paper)
     .overlay(alignment: .bottom) { toast }
-    .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder]) { result in
-      if case .success(let url) = result { Task { await model.setExchangeFolder(url) } }
+    .fileImporter(
+      isPresented: $picking,
+      allowedContentTypes: pickTarget == .proportions ? [.json] : [.folder]
+    ) { result in
+      guard case .success(let url) = result else { return }
+      switch pickTarget {
+      case .proportions: importError = model.importProportions(from: url)
+      case .exchangeFolder: Task { await model.setExchangeFolder(url) }
+      }
+    }
+    .alert(
+      "비율을 불러오지 못했습니다",
+      isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })
+    ) {
+      Button("확인", role: .cancel) {}
+    } message: {
+      Text(importError ?? "")
+    }
+    .alert(
+      "고친 비율이 기본값으로 돌아갑니다",
+      isPresented: Binding(get: { pendingHeads != nil }, set: { if !$0 { pendingHeads = nil } })
+    ) {
+      Button("\(formatHeight(pendingHeads ?? 0))등신으로 바꾸기", role: .destructive) {
+        if let heads = pendingHeads { model.setHeads(heads) }
+      }
+      Button("취소", role: .cancel) {}
+    } message: {
+      Text("등신을 바꾸면 그 등신의 기본 비율로 다시 깝니다. 비율은 되돌리기로 돌아오지 않습니다.")
     }
     .onChange(of: model.needsExchangeFolder) {
       guard model.needsExchangeFolder else { return }
       model.needsExchangeFolder = false
       model.message = "추출할 교환 폴더를 고르세요"
-      showFolderPicker = true
+      pick(.exchangeFolder)
     }
     .onChange(of: scenePhase) { _, phase in
       if phase != .active { Task { await model.saveInBackground() } }
@@ -122,7 +166,7 @@ private struct EditorScreen: View {
         Menu {
           Picker(
             "등신",
-            selection: Binding(get: { model.character.heads }, set: { model.setHeads($0) })
+            selection: Binding(get: { model.character.heads }, set: { requestHeads($0) })
           ) {
             ForEach(Format.headsOptions, id: \.self) { Text("\(formatHeight($0))등신").tag($0) }
           }
@@ -133,6 +177,13 @@ private struct EditorScreen: View {
         Toggle(
           "기초선",
           isOn: Binding(get: { model.page.guideVisible }, set: { model.setGuideVisible($0) })
+        )
+        .toggleStyle(.button)
+
+        Toggle(
+          "비율 고치기",
+          isOn: Binding(
+            get: { model.isEditingProportions }, set: { model.setEditingProportions($0) })
         )
         .toggleStyle(.button)
       }
@@ -151,7 +202,7 @@ private struct EditorScreen: View {
       .labelStyle(.iconOnly)
       Menu {
         Toggle("손가락으로 그리기", isOn: $model.fingerDrawing)
-        Button("교환 폴더 바꾸기…", systemImage: "folder") { showFolderPicker = true }
+        Button("교환 폴더 바꾸기…", systemImage: "folder") { pick(.exchangeFolder) }
       } label: {
         Label("설정", systemImage: "gearshape").labelStyle(.iconOnly)
       }
@@ -166,6 +217,20 @@ private struct EditorScreen: View {
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 8)
+  }
+
+  private func pick(_ target: PickTarget) {
+    pickTarget = target
+    picking = true
+  }
+
+  private func requestHeads(_ heads: Double) {
+    guard heads != model.character.heads else { return }
+    if model.headsChangeDiscardsEdits {
+      pendingHeads = heads
+    } else {
+      model.setHeads(heads)
+    }
   }
 
   private var toolBar: some View {

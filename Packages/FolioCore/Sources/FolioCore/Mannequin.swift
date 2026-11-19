@@ -104,12 +104,14 @@ struct LimbChain: Sendable, Equatable {
   var core: Bone { kind == .arm ? .chest : .hips }
 }
 
-/// 쉬는 자세(VRM 기본처럼 팔을 옆으로 편 T자)의 뼈대. 높이선(등신·턱·어깨·가랑이·무릎)과 폭으로 뼈 길이가 정해진다.
+/// 쉬는 자세(VRM 기본처럼 팔을 옆으로 편 T자)의 뼈대. 캐릭터 비율(높이선·폭·팔·손·발)로 뼈 길이가 정해진다.
 struct Skeleton: Sendable {
   let lines: HeightLines
   /// 뼈마다 시작점(관절 중심)의 쉬는 자세 위치.
   let rest: BoneMap<Vec3>
   let width: Double
+  /// 몸통 덩어리를 어깨·고관절과 함께 넓히고 좁히려고 둔다.
+  let shift: JointShift
   let headRadius: Double
   /// 손끝·발끝·뒤꿈치 — 끝 뼈에는 자식이 없어서 따로 둔다(쉬는 자세 위치).
   let handTip: [Side: Vec3]
@@ -120,24 +122,26 @@ struct Skeleton: Sendable {
   let heel: [Side: Vec3]
   let toeSole: [Side: Vec3]
 
-  /// - Parameters:
-  ///   - shoulderWidth: 어깨 관절 중심 사이 거리(머리 배수). 명세 3단계 기본값 1.5 × w.
-  ///   - hipWidth: 고관절 중심 사이 거리(머리 배수). 명세 3단계 기본값 0.7 × w.
-  init(lines l: HeightLines, shoulderWidth: Double? = nil, hipWidth: Double? = nil) {
+  /// 어깨·고관절은 `widths`(좌우 관절 중심 사이 거리)의 절반, 팔은 어깨~손목이 `armReach`, 손끝·발끝은 `hand`·`foot`.
+  /// 팔다리 굵기는 등신의 폭 비율을 따른다(명세에서 고치는 값이 아니다).
+  init(proportions p: ProportionSet) {
+    let l = p.lines
     let w = widthScale(l.heads)
-    let limbs = Limbs(l)
     let torso = l.shoulder - l.crotch
-    let shoulderX = (shoulderWidth ?? 1.5 * w) / 2
-    let hipX = (hipWidth ?? 0.7 * w) / 2
+    let shoulderX = p.shoulderWidth / 2
+    let hipX = p.hipWidth / 2
+    let (reach, hand) = (p.armReach, p.hand)
+    let upperArm = reach * Limbs.upperArmShare
     lines = l
     width = w
+    shift = JointShift(p)
     // 머리 높이가 1이라 지름도 1에 가깝게 잡되, 머리 폭(0.8)보다 너무 넓지 않게 조금 줄인다 — 머리 끝은 그대로 등신에 닿는다.
     headRadius = 0.46
 
     // 발목 높이와 발 길이는 설정화 실루엣과 같은 식이라 두 그림의 발이 같은 크기로 보인다.
     let ankleY = l.knee * 0.16
     let heelBack = 0.2 * w
-    let toeForward = limbs.foot - heelBack
+    let toeForward = p.foot - heelBack
     let (heelRadius, toeRadius) = (Self.footRadii.heel * w, Self.footRadii.toe * w)
 
     var rest = BoneMap(repeating: Vec3(0, 0, 0))
@@ -156,9 +160,9 @@ struct Skeleton: Sendable {
       let s = side.sign
       let arm = LimbChain(kind: .arm, side: side).bones
       rest[arm[0]] = Vec3(s * shoulderX, l.shoulder, 0)
-      rest[arm[1]] = Vec3(s * (shoulderX + limbs.upperArm), l.shoulder, 0)
-      rest[arm[2]] = Vec3(s * (shoulderX + limbs.reach), l.shoulder, 0)
-      handTip[side] = Vec3(s * (shoulderX + limbs.reach + limbs.hand), l.shoulder, 0)
+      rest[arm[1]] = Vec3(s * (shoulderX + upperArm), l.shoulder, 0)
+      rest[arm[2]] = Vec3(s * (shoulderX + reach), l.shoulder, 0)
+      handTip[side] = Vec3(s * (shoulderX + reach + hand), l.shoulder, 0)
       // 서 있을 때 다리가 무릎·발목 쪽으로 조금 모이게 둔다.
       let leg = LimbChain(kind: .leg, side: side).bones
       rest[leg[0]] = Vec3(s * hipX, l.crotch, 0)
@@ -221,6 +225,7 @@ struct Skeleton: Sendable {
     let topHalf: (x: Double, z: Double)
   }
 
+  /// 가로 폭은 설정화 실루엣처럼 어깨·고관절이 옮겨 간 만큼 높이에 따라 섞어 옮긴다.
   var blocks: [Block] {
     let l = lines
     let w = width
@@ -228,10 +233,13 @@ struct Skeleton: Sendable {
     return [
       Block(
         bone: .chest, bottom: l.crotch + torso * 0.42, top: l.shoulder + 0.04,
-        bottomHalf: (0.5 * w, 0.34 * w), topHalf: (0.64 * w, 0.38 * w)),
+        bottomHalf: (0.5 * w + shift.torso(at: 0.42), 0.34 * w),
+        topHalf: (0.64 * w + shift.shoulder, 0.38 * w)),
       Block(
         bone: .hips, bottom: l.crotch - (l.crotch - l.knee) * 0.08, top: l.crotch + torso * 0.3,
-        bottomHalf: (0.6 * w, 0.34 * w), topHalf: (0.5 * w, 0.32 * w)),
+        bottomHalf: (0.6 * w + shift.hip, 0.34 * w),
+        topHalf: (0.5 * w + shift.torso(at: 0.3), 0.32 * w)
+      ),
     ]
   }
 }
