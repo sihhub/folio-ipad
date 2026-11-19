@@ -40,6 +40,8 @@ final class AppModel {
   /// 책마다 담긴 스케치 수(서재 화면의 작은 글씨).
   private(set) var counts: [String: (characters: Int, worlds: Int, stories: Int)] = [:]
   private(set) var thumbnails: [SketchRef: (modified: Date, image: UIImage)] = [:]
+  /// 포즈 라이브러리 카드 그림. 탭을 오가도 다시 그리지 않게 앱이 쥔다.
+  let poseImages = PoseImages()
   var message: String?
   /// 지금 책의 참고 보드(명세 6단계).
   let references = ReferenceBoardModel()
@@ -257,10 +259,12 @@ final class AppModel {
 
   /// 스토리 스케치는 고른 캐릭터의 장면으로 저장한다(장면 구조는 그대로).
   /// `motion`·`direction`은 참고 그림 속 자세로 시작할 때(명세 6단계 「이 자세로 시작하기」).
+  /// `startingPose`는 포즈 라이브러리 카드에서 시작할 때 — 그 자세와 시작 카메라로 열고, 카메라는 그 캐릭터의
+  /// 비율·체형·과장에 맞춘다.
   func createStory(
     named name: String, aspect: FrameAspect, characterID: String,
     reference: ReferenceGuide? = nil, underlay: UnderlayFile? = nil, motion: Motion? = nil,
-    direction: Double? = nil
+    direction: Double? = nil, startingPose: Motion? = nil
   ) async -> String? {
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
     guard currentBook?.characterIDs.contains(characterID) == true else {
@@ -269,6 +273,11 @@ final class AppModel {
     var scene = SceneDocument.new(name: name, characterID: characterID, aspect: aspect)
     if let motion { scene.settings.motion = motion }
     if let direction { scene.settings.direction = normalizedDegrees(direction) }
+    if let startingPose {
+      let proportions =
+        await store.load(characterID)?.0.proportions ?? .defaults(heads: Format.headsDefault)
+      scene.settings = .starting(startingPose, aspect: aspect, proportions: proportions)
+    }
     if let reference {
       // 마네킹 크기에 맞춰 카메라를 물리므로 그 캐릭터의 비율이 있어야 한다.
       let proportions =

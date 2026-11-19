@@ -30,20 +30,64 @@ public enum FrameAspect: String, CaseIterable, Codable, Sendable {
   }
 }
 
+/// 장면의 모션 — 포즈 라이브러리(명세 6단계)의 포즈 40개. 분류(`category`)별로 명세 표의 순서대로 둔다.
+/// 저장된 장면은 rawValue로 읽으므로, 포즈 라이브러리 전에 있던 모션 아홉(stand·walk·run·jumpReady·jump·sit·swing·
+/// lookBack·point)은 그 이름 그대로 해당 포즈에 쓴다.
 public enum Motion: String, CaseIterable, Codable, Sendable {
-  case stand, walk, run, jumpReady, jump, sit, swing, lookBack, point
+  // 기본
+  case attention, stand, handsOnHips, walk, run, runPassing, runFlight, jumpReady, takeoff, jump
+  case heroLanding
+  // 싸움
+  case fightingStance, punchWindup, straightPunch, energyCharge, frontKick, sideKick
+  case roundhouseKick, swordMiddle, swordHigh, swordShoulder, headStrike, swing, thrust
+  case highGuard, overheadBlock
+  // 일상
+  case sit, hugKnees, squat, leanOnWall, crossArms, wave, lookBack, point
+  // 감정
+  case joy, despair, surprise, think, anger, shy
 
   public var label: String {
     switch self {
-    case .stand: "서기"
-    case .walk: "걷기"
-    case .run: "달리기"
+    case .attention: "정면 차렷"
+    case .stand: "콘트라포스토 서기"
+    case .handsOnHips: "허리에 손"
+    case .walk: "걷기 접지"
+    case .run: "달리기 접지"
+    case .runPassing: "달리기 패싱"
+    case .runFlight: "달리기 체공"
     case .jumpReady: "점프 준비"
-    case .jump: "점프"
-    case .sit: "앉기"
-    case .swing: "휘두르기"
-    case .lookBack: "돌아보기"
+    case .takeoff: "도약"
+    case .jump: "점프 정점"
+    case .heroLanding: "히어로 착지"
+    case .fightingStance: "파이팅 준비"
+    case .punchWindup: "펀치 예비동작"
+    case .straightPunch: "스트레이트"
+    case .energyCharge: "두 손 기 모으기"
+    case .frontKick: "앞차기"
+    case .sideKick: "옆차기"
+    case .roundhouseKick: "돌려차기"
+    case .swordMiddle: "칼 중단 겨눔"
+    case .swordHigh: "칼 상단"
+    case .swordShoulder: "칼 팔상"
+    case .headStrike: "머리치기"
+    case .swing: "사선베기"
+    case .thrust: "찌르기"
+    case .highGuard: "하이 가드"
+    case .overheadBlock: "칼 머리 위 막기"
+    case .sit: "다리 꼬고 앉기"
+    case .hugKnees: "무릎 안고 앉기"
+    case .squat: "쪼그려 앉기"
+    case .leanOnWall: "벽에 기대기"
+    case .crossArms: "팔짱"
+    case .wave: "손 흔들기"
+    case .lookBack: "뒤돌아보기"
     case .point: "가리키기"
+    case .joy: "기쁨"
+    case .despair: "좌절"
+    case .surprise: "놀람"
+    case .think: "생각"
+    case .anger: "분노"
+    case .shy: "수줍음"
     }
   }
 }

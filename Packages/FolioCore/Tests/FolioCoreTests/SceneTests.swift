@@ -91,24 +91,10 @@ struct SceneSkeletonTests {
   }
 
   @Test(arguments: Motion.allCases)
-  func 디딤발은_바닥에_닿고_점프만_뜬다(motion: Motion) {
+  func 디딤발은_바닥에_닿고_점프와_체공만_뜬다(motion: Motion) {
     for heads in headsSamples {
-      let l = HeightLines.defaults(heads: heads)
-      let body = Skeleton(proportions: .defaults(heads: heads)).pose(motion)
-      let (left, right) = (body.lowestSole(.left), body.lowestSole(.right))
-      switch motion {
-      case .jump:
-        #expect(min(left, right) > 0.25 * l.crotch)
-      case .run:
-        #expect(abs(right) < 1e-9)
-        #expect(left > 0.3 * l.knee)
-      case .stand, .walk, .jumpReady, .sit, .swing, .lookBack, .point:
-        // 무릎 굽힘을 이분 탐색으로 맞추므로 두 발 모두 사실상 정확히 0이다.
-        #expect(abs(left) < 1e-6 && abs(right) < 1e-6)
-      }
-      // 몸 어느 관절도 바닥을 뚫지 않는다.
-      for bone in Bone.allCases { #expect(body.joint(bone).y > 0) }
-      for side in Side.allCases { #expect(body.handTip(side).y > 0) }
+      expectGrounded(
+        motion, Skeleton(proportions: .defaults(heads: heads)).pose(motion), "\(heads)")
     }
   }
 
@@ -126,8 +112,8 @@ struct SceneSkeletonTests {
 
   @Test func 방향_90도는_화면_왼쪽을_본다() {
     let skeleton = Skeleton(proportions: .defaults(heads: 7))
-    let front = skeleton.pose(.stand).turned(yaw: 0)
-    let side = skeleton.pose(.stand).turned(yaw: 90)
+    let front = skeleton.pose(.attention).turned(yaw: 0)
+    let side = skeleton.pose(.attention).turned(yaw: 90)
     let face = { (b: PosedBody) in b.rotation[.head] * Vec3(0, 0, 1) }
     #expect(face(front).z > 0.99)  // 카메라(+z)를 본다
     #expect(face(side).x < -0.99)  // 화면 왼쪽(−x)을 본다
@@ -163,7 +149,12 @@ struct SceneCameraTests {
   @Test(arguments: FrameAspect.allCases)
   func 전신_눈높이에서_머리_끝은_위_8퍼센트_발바닥은_아래_8퍼센트(aspect: FrameAspect) {
     let h = canvas(aspect).height
-    for motion in Motion.allCases {
+    // 그린 몸의 아래 끝은 발바닥만 바닥에 닿는 포즈에서 본다 — 무릎·엉덩이·손이 바닥에 닿으면 원근으로 그쪽이 더 아래에 그려진다.
+    for motion in Motion.allCases
+    where (touching[motion] ?? []).allSatisfy({
+      if case .sole = $0 { return true }
+      return false
+    }) {
       for heads in [3.0, 5.5, 7, 9] {
         let settings = SceneSettings(aspect: aspect, motion: motion, shot: .full, angle: .eye)
         let (body, camera) = scene(settings, heads: heads)
@@ -174,8 +165,8 @@ struct SceneCameraTests {
         let guide = sceneGuide(settings, proportions: .defaults(heads: heads))
         let drawnTop = points(guide, [.head]).map(\.y).min()!
         let drawnBottom = points(guide, [.limb, .joint, .torso, .foot]).map(\.y).max()!
-        #expect(abs(drawnTop / h - 0.08) < 1e-6)
-        #expect(abs(drawnBottom / h - 0.92) < 0.01)
+        #expect(abs(drawnTop / h - 0.08) < 1e-6, "\(motion) \(heads)")
+        #expect(abs(drawnBottom / h - 0.92) < 0.01, "\(motion) \(heads)")
       }
     }
   }
@@ -200,9 +191,9 @@ struct SceneCameraTests {
     let (body, eye) = scene(SceneSettings(angle: .eye), heads: 7)
     let (_, low) = scene(SceneSettings(angle: .low), heads: 7)
     let (_, high) = scene(SceneSettings(angle: .high), heads: 7)
-    // 눈높이 = 자세 잡은 머리 끝 − 머리 0.5. 서기는 고개를 조금 숙여 머리 끝이 등신보다 아주 조금 낮다.
+    // 눈높이 = 자세 잡은 머리 끝 − 머리 0.5. 서기(콘트라포스토)는 골반·어깨가 기울어 머리 끝이 등신보다 조금 낮다.
     #expect(abs(eye.eye.y - (body.headCenter.y + body.skeleton.headRadius - 0.5)) < 1e-9)
-    #expect(abs(eye.eye.y - 6.5) < 0.01)
+    #expect(abs(eye.eye.y - 6.5) < 0.15)
     #expect(eye.pitch == 0)
     #expect(abs(low.pitch * 180 / .pi - 20) < 1e-9)
     #expect(abs(high.pitch * 180 / .pi + 30) < 1e-9)
@@ -445,8 +436,9 @@ struct SceneMannequinStrokeTests {
     #expect(preset(.point).hands[.right] == .point)
     #expect(preset(.run).hands[.left] == .fist && preset(.run).hands[.right] == .fist)
     #expect(preset(.jump).hands[.left] == .open)
-    #expect(preset(.stand).hands.isEmpty && preset(.stand).toeBend.isEmpty)
-    #expect((preset(.run).toeBend[.right] ?? 0) > 0)
+    #expect(preset(.attention).hands.isEmpty && preset(.attention).toeBend.isEmpty)
+    #expect((preset(.stand).toeBend[.right] ?? 0) > 0)
+    #expect((preset(.takeoff).toeBend[.left] ?? 0) > 0)
     // 가리키기의 오른손은 검지만 편다 — 손가락 관절 표시가 엄지·검지 다섯 개뿐이고(왼손은 느슨히 굽혀 열넷),
     // 말아 쥔 손가락 묶음이 있다.
     let d = drawing(SceneSettings(motion: .point, direction: 30))
@@ -541,7 +533,7 @@ struct SceneProportionTests {
       #expect(abs(distance(ls, rest.joint(.leftHand)) - p.armReach) < 1e-12)
       #expect(abs(distance(rest.joint(.leftHand), rest.handTip(.left)) - p.hand) < 1e-12)
       let sole = rest.soles(.left)
-      #expect(abs(sole[1].z - sole[0].z - p.foot) < 1e-12)
+      #expect(abs(sole[2].z - sole[0].z - p.foot) < 1e-12)
       #expect(abs(rest.headTop.y - heads) < 1e-12)
     }
   }
@@ -563,14 +555,7 @@ struct SceneProportionTests {
   func 고친_비율에서도_디딤발이_바닥에_닿고_선이_유한하다(motion: Motion) {
     for heads in headsSamples {
       let p = edited(heads)
-      let body = Skeleton(proportions: p).pose(motion)
-      let (left, right) = (body.lowestSole(.left), body.lowestSole(.right))
-      switch motion {
-      case .jump: #expect(min(left, right) > 0)
-      case .run: #expect(abs(right) < 1e-9)
-      case .stand, .walk, .jumpReady, .sit, .swing, .lookBack, .point:
-        #expect(abs(left) < 1e-6 && abs(right) < 1e-6)
-      }
+      expectGrounded(motion, Skeleton(proportions: p).pose(motion), "고친 \(heads)")
       for yaw in [0.0, 90, 210] {
         let guide = sceneGuide(SceneSettings(motion: motion, direction: yaw), proportions: p)
         #expect(!strokes(guide, [.head]).isEmpty)

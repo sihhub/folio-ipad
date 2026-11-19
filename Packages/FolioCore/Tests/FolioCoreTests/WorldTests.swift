@@ -150,6 +150,18 @@ private func boxWorld(_ shapes: [WorldShape]) -> World {
     #expect(gesture.camera.roll == 45)
   }
 
+  // 명세: 10° 미만의 더치는 실수로 읽히므로 두 손가락으로 돌릴 때 ±5° 안은 0°로 붙인다 — 장면 카메라와 같다.
+  @Test func rollSnapsWithinFiveDegreesLikeTheSceneCamera() {
+    #expect(WorldControl.rollSnap == 5 && WorldControl.rollSnap == CameraControl.rollSnap)
+    var gesture = WorldOrbitGesture(control: empty, start: camera(0, 1.6, 0))
+    gesture.add(rotation: 4.9)
+    #expect(gesture.camera.roll == 0)
+    gesture.add(rotation: -9.8)
+    #expect(gesture.camera.roll == 0)
+    gesture.add(rotation: 10.4)
+    #expect(abs(gesture.camera.roll - 5.5) < 1e-9)
+  }
+
   @Test func transitionsEaseFromOneShotToTheNext() {
     let a = WorldCameraState(
       position: WorldPoint(x: 0, y: 1.6, z: 0), yaw: 350, pitch: 0, lens: .wide)

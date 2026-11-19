@@ -9,12 +9,19 @@ struct BookView: View {
   @State private var renameText = ""
   @State private var deleting: SketchCard?
   @State private var pending: SketchRef?
+  /// 참고 탭 안에서 앱에 들어 있는 포즈 모음(명세 6단계 「포즈 라이브러리」)을 보는지.
+  @State private var showsPoses = false
 
   var body: some View {
     VStack(spacing: 0) {
       topBar
       if app.tab == .references {
-        ReferenceBoardView(app: app)
+        ReferenceShelfPicker(showsPoses: $showsPoses)
+        if showsPoses {
+          PoseLibraryView(app: app)
+        } else {
+          ReferenceBoardView(app: app)
+        }
       } else {
         gallery
       }
@@ -105,6 +112,8 @@ struct BookView: View {
       tabs
       if app.tab == .references {
         ReferenceAddMenu(app: app)
+          .opacity(showsPoses ? 0 : 1)
+          .disabled(showsPoses)
       } else {
         Button("새로 만들기", systemImage: "plus") { creating = app.tab }
           .buttonStyle(PillButtonStyle(prominent: true))

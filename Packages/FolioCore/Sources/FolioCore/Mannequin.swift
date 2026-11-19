@@ -142,10 +142,8 @@ struct Skeleton: Sendable {
     shift = JointShift(p)
     volume = BodyVolume(p.build, exaggeration: p.exaggeration)
     torsoSize = TorsoSize(lines: l, width: w, shift: shift, volume: volume)
-    detailHeads = min(l.heads, 7 - 4 * volume.deform)
-    // 애니메이션식 머리: 머리 원(두개골)은 머리 끝에서 코 밑쯤까지만 덮고 그 아래로 턱이 매달린다.
-    // 데포르메일수록 원이 커져 턱 끝 가까이까지 덮는다. 머리 끝은 그대로 등신에 닿는다.
-    headRadius = 0.4 + 0.07 * stylization(heads: detailHeads)
+    detailHeads = Self.detailHeads(heads: l.heads, volume: volume)
+    headRadius = Self.headRadius(heads: l.heads, volume: volume)
 
     // 발목 높이와 발 길이는 설정화 실루엣과 같은 식이라 두 그림의 발이 같은 크기로 보인다.
     let ankleY = l.knee * 0.16
@@ -192,8 +190,24 @@ struct Skeleton: Sendable {
 
   func restPosition(_ bone: Bone) -> Vec3 { rest[bone] }
 
+  static func detailHeads(heads: Double, volume: BodyVolume) -> Double {
+    min(heads, 7 - 4 * volume.deform)
+  }
+
+  /// 애니메이션식 머리: 머리 원(두개골)은 머리 끝에서 코 밑쯤까지만 덮고 그 아래로 턱이 매달린다.
+  /// 데포르메일수록 원이 커져 턱 끝 가까이까지 덮는다. 머리 끝은 그대로 등신에 닿는다.
+  static func headRadius(heads: Double, volume: BodyVolume) -> Double {
+    0.4 + 0.07 * stylization(heads: detailHeads(heads: heads, volume: volume))
+  }
+
+  /// 어깨세모근이 어깨 관절 중심에서 옆으로 나온 거리(폭 비율 w × 굵기의 배수). 설정화 정면 실루엣에서 잰 값이다.
+  static let deltoidReach = 0.232
+
   /// 발 원통의 뒤꿈치·발끝 반지름(폭 비율 w의 배수). 원통 바닥이 발바닥 접점에 닿도록 축 높이도 이 값으로 정한다.
   static let footRadii = (heel: 0.09, toe: 0.055)
+
+  /// 발볼(엄지발가락 밑동)의 자리 — 뒤꿈치에서 잰 발 길이의 몫(`FootAnatomy.toeTable`의 엄지 밑동과 같다).
+  static let ballFraction = 0.73
 
   /// 마디 굵기(시작, 끝 반지름). 그린 팔다리 면(`ConstructionBody`)의 굵은 쪽을 따라, 카메라가 그 안으로 들어가지 않게 한다.
   func radii(_ bone: Bone) -> (Double, Double) {
@@ -254,6 +268,8 @@ struct PosedBody: Sendable {
   var origin: BoneMap<Vec3>
   /// 쉬는 자세 축에서 지금 자세 축으로 가는 회전.
   var rotation: BoneMap<Rotation>
+  /// 발가락을 위로 젖힌 각(도, `PosePreset.toeBend`). 발바닥 접점이 젖힌 발가락을 따라간다.
+  var toeBend: [Side: Double] = [:]
 
   /// 쉬는 자세의 한 점을 그 뼈에 붙여 함께 움직인 위치.
   func attached(_ restPoint: Vec3, to bone: Bone) -> Vec3 {
@@ -285,12 +301,16 @@ struct PosedBody: Sendable {
     attached(skeleton.heelCenter[side]!, to: LimbChain(kind: .leg, side: side).bones[2])
   }
 
-  /// 발바닥이 바닥에 닿는 두 점(뒤꿈치·발끝 아래).
+  /// 발바닥이 바닥에 닿는 세 점: 뒤꿈치, 발볼(발가락 밑동 아래), 발끝. 발끝은 젖힌 발가락(`toeBend`)을 따라 들린다 —
+  /// 뒤꿈치를 들고 발가락을 젖혀 발볼로 디딜 때 발끝을 바닥에 맞추면 그린 발이 뜨기 때문이다.
   func soles(_ side: Side) -> [Vec3] {
     let foot = LimbChain(kind: .leg, side: side).bones[2]
-    return [
-      attached(skeleton.heel[side]!, to: foot), attached(skeleton.toeSole[side]!, to: foot),
-    ]
+    let heel = skeleton.heel[side]!
+    let tip = skeleton.toeSole[side]!
+    let ball = heel + (tip - heel) * Skeleton.ballFraction
+    let bend = (toeBend[side] ?? 0) * .pi / 180
+    let toes = ball + rotationX(-bend) * (tip - ball)
+    return [heel, ball, toes].map { attached($0, to: foot) }
   }
 
   func lowestSole(_ side: Side) -> Double { soles(side).map(\.y).min()! }

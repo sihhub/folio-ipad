@@ -57,13 +57,20 @@ struct FramingBar: View {
       compact: density != .full)
   }
 
+  /// 포즈 라이브러리와 같은 네 분류(명세 6단계). 포즈를 바꿔도 카메라(구도)는 그대로 둔다 — 시작 카메라는 포즈 카드에서만 쓴다.
   private func motionMenu(_ density: Density) -> some View {
     Menu {
-      ForEach(Motion.allCases, id: \.self) { motion in
-        Button {
-          model.setSceneMotion(motion)
+      ForEach(MotionCategory.allCases) { category in
+        Menu {
+          ForEach(category.motions, id: \.self) { motion in
+            Button {
+              model.setSceneMotion(motion)
+            } label: {
+              checkLabel(motion.label, motion == settings.motion)
+            }
+          }
         } label: {
-          checkLabel(motion.label, motion == settings.motion)
+          checkLabel(category.label, category == settings.motion.category)
         }
       }
     } label: {

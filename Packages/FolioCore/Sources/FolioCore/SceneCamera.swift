@@ -256,26 +256,44 @@ struct ShotRange {
   let bottom: [Vec3]
   /// 프레임 아래 끝에서 얼마나 위에 두는지(프레임 높이 비율).
   let bottomMargin: Double
+  /// 머리보다 높이 올라간 몸통 관절(무릎 꿇고 손 짚기의 골반 같은). 서 있는 포즈에서는 늘 비어 있다.
+  let raised: [Vec3]
 
   init(_ shot: ShotSize, body: PosedBody) {
+    let top = body.headTop.y
+    raised = [Bone.hips, .spine, .chest, .neck, .leftUpperLeg, .rightUpperLeg].map(body.joint)
+      .filter { $0.y > top }
     func middle(_ a: Bone, _ b: Bone) -> Vec3 { (body.joint(a) + body.joint(b)) / 2 }
+    let l = body.skeleton.lines
+    var points: [Vec3]
+    let standing: Double
     switch shot {
     case .full:
-      bottom = body.soles(.left) + body.soles(.right)
+      points = body.soles(.left) + body.soles(.right)
       bottomMargin = 0.08
+      standing = l.heads
     case .knee:
-      bottom = [middle(.leftLowerLeg, .rightLowerLeg)]
+      points = [middle(.leftLowerLeg, .rightLowerLeg)]
       bottomMargin = 0
+      standing = l.heads - l.knee
     case .waist:
-      bottom = [middle(.leftUpperLeg, .rightUpperLeg)]
+      points = [middle(.leftUpperLeg, .rightUpperLeg)]
       bottomMargin = 0
+      standing = l.heads - l.crotch
     case .bust:
-      bottom = [body.chestLine]
+      points = [body.chestLine]
       bottomMargin = 0
+      standing = l.heads - l.guide.chest
     case .face:
-      bottom = [middle(.leftUpperArm, .rightUpperArm)]
+      points = [middle(.leftUpperArm, .rightUpperArm)]
       bottomMargin = 0
+      standing = l.heads - l.shoulder
     }
+    // 몸을 눕히듯 숙인 포즈(무릎 꿇고 손 짚기)는 머리와 골반 높이가 거의 같아 범위가 사라지고 카메라가 몸 속까지 다가간다 —
+    // 범위가 서 있을 때의 0.4배보다 짧으면 아래 끝을 그만큼 내린다. 서거나 웅크린 포즈는 늘 이보다 길어 그대로다.
+    let short = 0.4 * standing - (top - points.map(\.y).min()!)
+    if short > 0 { points = points.map { $0 - Vec3(0, short, 0) } }
+    bottom = points
   }
 
   var bottomCenter: Vec3 { bottom.reduce(Vec3(0, 0, 0), +) / Double(bottom.count) }
@@ -305,28 +323,72 @@ extension SceneCameraState {
     shot: ShotSize, angle: CameraAngle, direction: Double, lens: Lens, roll: Double,
     body: PosedBody, size: CGSize
   ) -> SceneCameraState {
+    quick(
+      shot: shot, pitch: .angle(angle), direction: direction, lens: lens, roll: roll, body: body,
+      size: size)
+  }
+
+  /// 빠른 구도의 높이각. 메뉴의 세 앵글은 명세 값이고, 포즈의 시작 카메라는 그 밖의 높이각(로우 +40°, 하이 −45° 같은)도 쓴다.
+  enum QuickPitch {
+    case angle(CameraAngle)
+    case degrees(Double)
+
+    /// 메뉴 앵글과 같은 높이각은 그 앵글로 읽는다 — 같은 카메라가 나와야 손대지 않은 빠른 구도로 알아본다.
+    var menuAngle: CameraAngle? {
+      switch self {
+      case .angle(let angle): return angle
+      case .degrees(let d):
+        if d == 0 { return .eye }
+        if d == 20 { return .low }
+        if d == -30 { return .high }
+        return nil
+      }
+    }
+
+    var degrees: Double {
+      switch self {
+      case .angle(.eye): 0
+      case .angle(.low): 20
+      case .angle(.high): -30
+      case .degrees(let d): d
+      }
+    }
+  }
+
+  static func quick(
+    shot: ShotSize, pitch: QuickPitch, direction: Double, lens: Lens, roll: Double,
+    body: PosedBody, size: CGSize
+  ) -> SceneCameraState {
     let range = ShotRange(shot, body: body)
     let head = body.headCenter
     let radius = body.skeleton.headRadius
-    let top = body.headTop
-    let topHeight = head.y + radius
+    // 프레임 위 8%에 맞추는 것은 머리 끝이다. 머리보다 높이 올라간 몸통(무릎 꿇고 손 짚기)이 있으면 그 꼭대기까지 함께 담는다.
+    let top = range.raised.max { $0.y < $1.y } ?? body.headTop
+    let topHeight = max(head.y + radius, top.y)
     let bottomHeight = range.bottomHeight
     let span = max(topHeight - bottomHeight, 0.1)
 
     // 로우는 범위 아래쪽에서 조금 위에 둔다 — 바닥에 붙이면 바닥 격자가 한 줄로 눌린다.
     // 하이는 머리 위로 범위의 3분의 1쯤 띄워야 30° 숙였을 때 정수리와 어깨가 함께 보인다.
+    // 메뉴에 없는 높이각은 같은 쪽 규칙을 쓰고, 더 숙일수록 그만큼 더 높이 띄운다.
     let pitchDegrees: Double
     let height: Double
-    switch angle {
+    let low = max(bottomHeight + span * 0.15, body.skeleton.lines.heads * 0.1)
+    switch pitch.menuAngle {
     case .eye:
       pitchDegrees = 0
       height = topHeight - 0.5
     case .low:
       pitchDegrees = 20
-      height = max(bottomHeight + span * 0.15, body.skeleton.lines.heads * 0.1)
+      height = low
     case .high:
       pitchDegrees = -30
       height = topHeight + span * 0.35
+    case nil:
+      pitchDegrees = pitch.degrees
+      height =
+        pitchDegrees > 0
+        ? low : topHeight + span * 0.35 * tan(-pitchDegrees * .pi / 180) / tan(30 * .pi / 180)
     }
 
     let turn = normalizedDegrees(direction)
@@ -348,15 +410,16 @@ extension SceneCameraState {
     func measure(_ cam: SceneCamera) -> (top: Double, bottom: Double)? {
       let outline = sphereOutline(
         center: head, radius: radius, eye: cam.eye, count: headOutlineCount)
-      let points = outline + range.bottom
       guard !outline.isEmpty else { return nil }
+      let tops = outline + range.raised
+      let points = tops + range.bottom
       var topY = Double.infinity
       var bottomY = -Double.infinity
       for (i, p) in points.enumerated() {
         let v = cam.view(p)
         guard v.z > SceneCamera.near, v.z > 0.4 * length(v) else { return nil }
         let y = cam.image(view: v).y
-        if i < outline.count { topY = min(topY, y) } else { bottomY = max(bottomY, y) }
+        if i < tops.count { topY = min(topY, y) } else { bottomY = max(bottomY, y) }
       }
       return (topY, bottomY)
     }
@@ -370,7 +433,12 @@ extension SceneCameraState {
     }
     var farther = span * 4
     while farther < 1e4, excess(farther) > 0 { farther *= 2 }
-    let distance = findRoot(excess, between: 0, and: farther, tolerance: target * 1e-12)
+    // 몸이 낮고 넓게 퍼진 포즈(무릎 꿇고 손 짚기)는 범위가 짧아 카메라가 몸 안까지 다가갈 수 있다 — 몸 밖에서 멈춘다.
+    // 서 있는 포즈는 맞춘 거리가 늘 이보다 멀어서 그대로다.
+    let clear = BodyVolumes(body).exit(
+      from: Vec3(anchor.x, height, anchor.z), along: back, padding: CameraControl.clearance)
+    let distance = max(
+      findRoot(excess, between: 0, and: farther, tolerance: target * 1e-12), clear)
 
     let cam = camera(distance: distance)
     let measured = measure(cam) ?? (0, 0)
@@ -386,11 +454,97 @@ extension SceneCameraState {
     let (dx, dy) = (seen.x - pivot.x, seen.y - pivot.y)
     let placed = CGPoint(
       x: pivot.x + dx * cos(r) - dy * sin(r), y: pivot.y + dx * sin(r) + dy * cos(r))
-    return SceneCameraState(
+    let state = SceneCameraState(
       direction: turn, pitch: pitchDegrees, distance: length(anchor - cam.eye),
       target: ScenePoint(x: anchor.x, y: anchor.y, z: anchor.z),
       frame: CGPoint(x: placed.x / size.width, y: placed.y / size.height), roll: roll, lens: lens,
       axisOffset: CGPoint(x: v.x / v.z, y: v.y / v.z))
+    // 머리 끝과 범위 아래 끝으로 맞추는 규칙은 선 몸을 전제로 한다. 몸을 바닥 가까이 눕힌 포즈를 위에서 보면 그 규칙으로는
+    // 머리가 프레임 밖으로 나가므로, 그때만 몸 전체를 프레임에 담는다(선 포즈는 늘 머리가 프레임 안이라 그대로다).
+    let check = SceneCamera(state, size: size)
+    let inside = check.project(head).map {
+      $0.x > 0 && $0.x < size.width && $0.y > 0 && $0.y < size.height
+    }
+    guard inside != true else { return state }
+    return state.fitting(
+      body, size: size, margin: 0.06, centerX: true, centerY: true, tighten: true)
+  }
+}
+
+extension SceneCameraState {
+  /// 몸 전체(손끝·발끝까지)가 프레임 가장자리에서 `margin`(짧은 변의 몫) 안쪽에 들어오게 맞춘다. 빠른 구도는 머리 끝으로
+  /// 크기를 맞추므로 팔을 든 자세나 머리가 골반보다 낮은 자세(무릎 꿇고 손 짚기)에서 몸이 잘린다 — 포즈 카드와 전신 시작
+  /// 카메라는 몸 전체를 보여야 해서 이것을 더한다. `centerX`·`centerY`면 그 방향으로 몸을 프레임 가운데에 옮기고,
+  /// 아니면 바라보는 점의 자리(리드 룸)를 지킨 채 멀어진다. `tighten`이면 넉넉할 때 가까이도 간다.
+  func fitting(
+    _ body: PosedBody, size: CGSize, margin: Double, centerX: Bool, centerY: Bool, tighten: Bool
+  ) -> SceneCameraState {
+    fitting(
+      { camera in
+        var points = Bone.allCases.map(body.joint)
+        for side in Side.allCases {
+          points += [body.handTip(side), body.toe(side), body.heelCenter(side)] + body.soles(side)
+        }
+        return points + Self.headOutline(body, camera)
+      }, size: size, margin: margin, centerX: centerX, centerY: centerY, tighten: tighten)
+  }
+
+  /// 그 카메라에서 본 머리 윤곽(머리 구에 접하는 원).
+  static func headOutline(_ body: PosedBody, _ camera: SceneCamera) -> [Vec3] {
+    sphereOutline(
+      center: body.headCenter, radius: body.skeleton.headRadius, eye: camera.eye,
+      count: headOutlineCount)
+  }
+
+  /// `points`(그 카메라에서 정한 점들)가 프레임 안에 들어오게 맞춘다.
+  func fitting(
+    _ points: (SceneCamera) -> [Vec3], size: CGSize, margin: Double, centerX: Bool,
+    centerY: Bool, tighten: Bool
+  ) -> SceneCameraState {
+    var state = self
+    let inset = margin * min(size.width, size.height)
+    let room = (width: size.width - 2 * inset, height: size.height - 2 * inset)
+    for _ in 0..<24 {
+      let camera = SceneCamera(state, size: size)
+      let points = points(camera)
+      let projected = points.compactMap(camera.project)
+      guard !points.isEmpty, projected.count == points.count else {
+        state.distance *= 1.3
+        continue
+      }
+      let xs = projected.map { Double($0.x) }
+      let ys = projected.map { Double($0.y) }
+      var (minX, maxX, minY, maxY) = (xs.min()!, xs.max()!, ys.min()!, ys.max()!)
+      if centerX {
+        let shift = size.width / 2 - (minX + maxX) / 2
+        state.frame.x += shift / size.width
+        (minX, maxX) = (minX + shift, maxX + shift)
+      }
+      if centerY {
+        let shift = size.height / 2 - (minY + maxY) / 2
+        state.frame.y += shift / size.height
+        (minY, maxY) = (minY + shift, maxY + shift)
+      }
+      // 거리를 바꾸면 바라보는 점은 화면에서 그대로이고 나머지가 그 점 쪽으로 모이므로, 그 점에서 잰 거리의 비로 맞춘다.
+      let anchor = CGPoint(x: state.frame.x * size.width, y: state.frame.y * size.height)
+      func ratio(_ low: Double, _ high: Double, _ center: Double, _ length: Double, _ fit: Double)
+        -> Double
+      {
+        var k = 0.0
+        if low < center, center - inset > 0 { k = max(k, (center - low) / (center - inset)) }
+        if high > center, length - inset - center > 0 {
+          k = max(k, (high - center) / (length - inset - center))
+        }
+        return k > 0 ? k : (high - low) / fit
+      }
+      var k = max(
+        ratio(minX, maxX, anchor.x, size.width, room.width),
+        ratio(minY, maxY, anchor.y, size.height, room.height))
+      if !tighten { k = max(k, 1) }
+      if abs(k - 1) < 1e-3 { break }
+      state.distance *= k
+    }
+    return state
   }
 }
 
@@ -443,8 +597,8 @@ func leadRoomX(yaw: Double, width: Double) -> Double {
 public struct CameraControl: Sendable {
   /// 프레임 짧은 변만큼 끌면 도는 각도(방향·높이각).
   public static let degreesPerFrame = 120.0
-  /// 기울기를 0으로 붙이는 범위, 도 — 손가락으로 정확히 0에 돌려놓기 어려워서.
-  public static let rollSnap = 2.0
+  /// 기울기를 0으로 붙이는 범위, 도(명세: ±5°). 10° 미만의 더치는 실수로 읽히고, 손가락으로 정확히 0에 돌려놓기도 어려워서.
+  public static let rollSnap = 5.0
   /// 카메라와 몸 겉면 사이에 남기는 틈, 머리 배수.
   public static let clearance = 0.2
 
