@@ -129,8 +129,36 @@ struct DetailShapeTests {
     let fist = handDetail(
       wrist: body.joint(.leftHand), rotation: body.rotation[.leftHand], side: .left,
       size: s.handSize, pose: HandShape.fist.pose)
-    let tips = fist.spheres.filter { $0.role == .tip }.dropFirst()
-    #expect(tips.allSatisfy { $0.center.y < body.joint(.leftHand).y })
+    // 손바닥이 아래라 말아 쥔 손가락 덩어리는 손목 아래로 내려온다.
+    let bundle = fist.curves.flatMap(\.points)
+    #expect(bundle.reduce(0) { $0 + $1.y } / Double(bundle.count) < body.joint(.leftHand).y)
+  }
+
+  @Test(arguments: [3.0, 7, 9])
+  func 주먹은_네_손가락을_한_덩어리로_묶는다(heads: Double) {
+    let s = skeleton(heads)
+    let id = Rotation(diagonal: Vec3(1, 1, 1))
+    let fist = handDetail(
+      wrist: Vec3(0, 0, 0), rotation: id, side: .left, size: s.handSize, pose: HandShape.fist.pose)
+    // 엄지만 마디 원통·관절 구·끝 구가 있다.
+    #expect(fist.cylinders.count == 3)
+    #expect(fist.joints.count == 2)
+    #expect(fist.spheres.filter { $0.role == .tip }.count == 1)
+    // 덩어리: 바깥 두 옆면(닫힌 곡선) + 모서리 가로선 넷 + 손가락 사이 선 셋. 모든 점에 겉면 방향이 있다.
+    #expect(fist.curves.count == 2 + 4 + 3)
+    #expect(fist.curves.filter(\.closed).count == 2)
+    #expect(fist.curves.allSatisfy { $0.normals?.count == $0.points.count })
+    // 손가락 뿌리 관절 선(A)은 손등 쪽, 앞면 모서리(B)는 손바닥 앞쪽이다.
+    let knuckles = fist.curves[2].points
+    let front = fist.curves[3].points
+    #expect(knuckles.allSatisfy { $0.y > -0.05 * s.handSize.length })
+    #expect(front.allSatisfy { $0.y < -0.1 * s.handSize.length })
+    // 검지만 편 손: 검지는 원통, 나머지 셋은 덩어리(손가락 사이 선 둘).
+    let point = handDetail(
+      wrist: Vec3(0, 0, 0), rotation: id, side: .left, size: s.handSize,
+      pose: HandShape.point.pose)
+    #expect(point.cylinders.count == 6)
+    #expect(point.curves.count == 2 + 4 + 2)
   }
 
   // MARK: 발
@@ -232,7 +260,8 @@ struct DetailShapeTests {
           let detail = handDetail(
             wrist: body.joint(hand), rotation: body.rotation[hand], side: side, size: s.handSize,
             pose: shape.pose)
-          #expect(detail.isFinite && detail.cylinders.count == 15 && detail.boxes.count == 1)
+          let open = Finger.allCases.filter { !shape.pose.isCurled($0) }.count
+          #expect(detail.isFinite && detail.cylinders.count == 3 * open && detail.boxes.count == 1)
         }
         for bend in [0.0, 30, -10] {
           let detail = footDetail(

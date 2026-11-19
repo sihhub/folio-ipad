@@ -33,6 +33,15 @@ struct DetailBox: Sendable, Equatable {
 struct DetailCurve: Sendable, Equatable {
   let points: [Vec3]
   let closed: Bool
+  /// 점마다 그 점이 놓인 겉면의 바깥 방향(월드). 카메라 반대쪽을 보는 점은 가려진 선으로 그린다 —
+  /// 귀·턱선·주먹 앞면 선처럼 덩어리 겉에 붙은 선이 몸 뒤로 돌아가도 실선으로 엉키지 않게. nil이면 줄기 단위로만 판정한다.
+  let normals: [Vec3]?
+
+  init(points: [Vec3], closed: Bool, normals: [Vec3]? = nil) {
+    self.points = points
+    self.closed = closed
+    self.normals = normals
+  }
 }
 
 struct DetailShapes: Sendable, Equatable {
@@ -57,7 +66,9 @@ struct DetailShapes: Sendable, Equatable {
   }
 
   var isFinite: Bool {
-    allPoints.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }
+    (allPoints + curves.flatMap { $0.normals ?? [] }).allSatisfy {
+      $0.x.isFinite && $0.y.isFinite && $0.z.isFinite
+    }
       && cylinders.allSatisfy { $0.fromRadius.isFinite && $0.toRadius.isFinite }
       && spheres.allSatisfy { $0.radius.isFinite }
   }
@@ -71,13 +82,24 @@ struct DetailFrame: Sendable {
   let axes: (Vec3, Vec3, Vec3)
 
   func point(_ local: Vec3) -> Vec3 {
-    origin + rotation * (axes.0 * local.x + axes.1 * local.y + axes.2 * local.z)
+    origin + direction(local)
+  }
+
+  /// 방향(옮기지 않고 돌리기만).
+  func direction(_ local: Vec3) -> Vec3 {
+    rotation * (axes.0 * local.x + axes.1 * local.y + axes.2 * local.z)
   }
 
   func box(_ local: [Vec3]) -> DetailBox { DetailBox(corners: local.map(point)) }
 
-  func curve(_ local: [Vec3], closed: Bool = false) -> DetailCurve {
-    DetailCurve(points: local.map(point), closed: closed)
+  /// `normals`는 점마다의 겉면 바깥 방향(로컬). 하나만 주면 모든 점에 같이 쓴다.
+  func curve(_ local: [Vec3], closed: Bool = false, normals: [Vec3]? = nil) -> DetailCurve {
+    let world = normals.map { n in
+      (n.count == 1 ? Array(repeating: n[0], count: local.count) : n).map {
+        normalize(direction($0))
+      }
+    }
+    return DetailCurve(points: local.map(point), closed: closed, normals: world)
   }
 }
 

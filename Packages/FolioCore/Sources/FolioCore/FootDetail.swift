@@ -146,6 +146,9 @@ func footDetail(
     guard toeBend != 0 else { return p }
     return pivotA + rotate(p - pivotA, around: axis, by: -degrees(toeBend))
   }
+  // 발등·발가락 위에 그은 선은 위를 본다(발가락은 젖힌 만큼 함께 돈다) — 발바닥 쪽에서 보면 가려진 선이 된다.
+  let up = Vec3(0, 0, 1)
+  let toeUp = rotate(up, around: axis, by: -degrees(toeBend))
 
   // 엄지발가락: MTP → IP → 끝. 끝 구의 앞면이 발 길이 끝에 닿는다.
   let bigRadius = anatomy.bigToeHeight / 2
@@ -186,7 +189,7 @@ func footDetail(
   let jointLine = toes.map { toe in
     Vec3(f(toe.joint), toe.center * b, sole + anatomy.jointHeight * (toe.number == 1 ? 1 : 0.9))
   }
-  shapes.curves.append(frame.curve(jointLine))
+  shapes.curves.append(frame.curve(jointLine, normals: [up]))
   shapes.curves.append(
     frame.curve(
       [-0.45, 0, 0.45].map { s in
@@ -194,12 +197,12 @@ func footDetail(
           Vec3(
             f(big.joint + span * 0.55), big.center * b + s * big.width * b,
             sole + bigRadius * 2.05))
-      }))
+      }, normals: [toeUp]))
   shapes.curves.append(
     frame.curve(
       toes.dropFirst().map { toe in
         bent(Vec3(f(toe.joint + (toe.tip - toe.joint) * 0.5), toe.center * b, sole + th * 1.1))
-      }))
+      }, normals: [toeUp]))
   // 묶음 위의 발가락 사이 선 — 넷을 한 덩어리로 두어도 몇 개인지 읽히게.
   for (a, c) in zip(toes.dropFirst(), toes.dropFirst(2)) {
     let l = (a.center + a.width / 2 + c.center - c.width / 2) / 2
@@ -208,7 +211,7 @@ func footDetail(
     shapes.curves.append(
       frame.curve(
         [Vec3(f(back), l * b, sole + th * 1.15), Vec3(f(front), l * b, sole + th * 0.85)].map(
-          bent)))
+          bent), normals: [toeUp]))
   }
   return shapes
 }
