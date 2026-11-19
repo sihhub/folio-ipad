@@ -206,7 +206,8 @@ public struct WorldSketchState: Codable, Equatable, Sendable {
     savedShots[i].name = trimmed
   }
 
-  var defaultShotName: String {
+  /// 「구도 저장」에서 이름 칸에 미리 넣는 이름.
+  public var defaultShotName: String {
     let numbers = savedShots.compactMap { shot -> Int? in
       guard shot.name.hasPrefix("구도 ") else { return nil }
       return Int(shot.name.dropFirst(3))

@@ -203,10 +203,13 @@ final class AppModel {
     return nil
   }
 
-  func createWorld(named name: String, aspect: FrameAspect) async -> String? {
+  /// `world`(기본 세계)를 고르면 그 세계에서 구도 잡기로 시작한다.
+  func createWorld(named name: String, aspect: FrameAspect, world base: World? = nil) async
+    -> String?
+  {
     guard let book = currentBook else { return nil }
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
-    let world = WorldDocument.new(name: name, aspect: aspect)
+    let world = WorldDocument.new(name: name, aspect: aspect, world: base)
     var next = library
     next.addWorld(world.id, to: book.id)
     guard await saveLibrary(next) else { return "세계관 스케치를 만들지 못했습니다" }

@@ -9,6 +9,7 @@ enum EditorMode: Hashable {
 extension EditorModel {
   var mode: EditorMode {
     if isScene { return isFramingScene ? .framing : .drawing }
+    if isWorld { return isFramingWorld ? .framing : .drawing }
     return editsProportions ? .proportions : .drawing
   }
 }
@@ -73,7 +74,7 @@ struct EditorScreen: View {
       Text("등신을 바꾸면 그 등신의 기본 비율로 다시 깝니다. 비율은 되돌리기로 돌아오지 않습니다.")
     }
     .alert("구도를 다시 잡을까요?", isPresented: $confirmingReframe) {
-      Button("구도 다시 잡기", role: .destructive) { model.reframeScene() }
+      Button("구도 다시 잡기", role: .destructive) { reframe() }
       Button("취소", role: .cancel) {}
     } message: {
       Text("이미 그린 그림은 움직이지 않아 새 구도와 어긋날 수 있습니다.")
@@ -90,15 +91,10 @@ struct EditorScreen: View {
   }
 
   /// 위쪽 한 줄: 책으로 돌아가기와 스케치 이름 · 상태 전환(가운데) · 도구.
-  /// 세계관 스케치는 상태가 그리기 하나뿐이라 상태 전환을 두지 않는다.
   private func topBar(compact: Bool) -> some View {
     CenteredBarLayout(spacing: compact ? 8 : 12) {
       SketchTitle(model: model, backTitle: backTitle, onBack: onBack)
-      if model.isWorld {
-        Color.clear.frame(width: 0, height: 0)
-      } else {
-        ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
-      }
+      ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
       TopBarTools(model: model, compact: compact) { pick(.exchangeFolder) }
     }
     .padding(.horizontal, EditorLayout.edge)
@@ -113,6 +109,16 @@ struct EditorScreen: View {
   private var canvasArea: some View {
     let mode = model.mode
     return CanvasView(model: model)
+      // 세계관 스케치의 구도 상태는 캔버스 대신 3D 세계를 보인다(명세 5단계).
+      .overlay {
+        if let framing = model.worldFraming, model.isFramingWorld {
+          WorldFramingView(
+            model: framing, insets: EditorLayout.canvasInsets,
+            overlay: model.world.map { worldGuide($0).strokes } ?? []
+          )
+          .id(ObjectIdentifier(framing))
+        }
+      }
       // 그리기가 아닐 때는 테두리를 강조색으로 둘러 「지금은 그리지 않는다」를 알린다.
       .overlay {
         RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -135,7 +141,7 @@ struct EditorScreen: View {
         Group {
           switch mode {
           case .framing:
-            FramingBar(model: model)
+            if model.isWorld { WorldFramingBar(model: model) } else { FramingBar(model: model) }
           case .proportions:
             ProportionBar(model: model, requestHeads: requestHeads) { pick(.proportions) }
           case .drawing:
@@ -162,13 +168,17 @@ struct EditorScreen: View {
     }
   }
 
-  /// 장면에서 그리기 → 구도. 그린 그림은 움직이지 않으므로, 그림이 있으면 먼저 묻는다.
+  /// 장면·세계관에서 그리기 → 구도. 그린 그림은 움직이지 않으므로, 그림이 있으면 먼저 묻는다.
   private func requestFraming() {
     if model.sceneHasDrawing() {
       confirmingReframe = true
     } else {
-      model.reframeScene()
+      reframe()
     }
+  }
+
+  private func reframe() {
+    if model.isWorld { model.reframeWorld() } else { model.reframeScene() }
   }
 
   private var toast: some View {
@@ -179,7 +189,7 @@ struct EditorScreen: View {
   }
 }
 
-/// 상태 전환 하나. 설정화는 「그리기 | 비율」, 장면은 「구도 | 그리기」.
+/// 상태 전환 하나. 설정화는 「그리기 | 비율」, 장면·세계관은 「구도 | 그리기」.
 private struct ModeSwitch: View {
   @Bindable var model: EditorModel
   let compact: Bool
@@ -187,7 +197,7 @@ private struct ModeSwitch: View {
   @Namespace private var selection
 
   private var options: [(mode: EditorMode, title: String, icon: String)] {
-    model.isScene
+    model.isScene || model.isWorld
       ? [(.framing, "구도", "camera.viewfinder"), (.drawing, "그리기", "pencil.tip")]
       : [(.drawing, "그리기", "pencil.tip"), (.proportions, "비율", "ruler")]
   }
@@ -231,7 +241,13 @@ private struct ModeSwitch: View {
     guard mode != model.mode else { return }
     switch mode {
     case .drawing:
-      if model.isScene { model.startDrawingScene() } else { model.setEditingProportions(false) }
+      if model.isScene {
+        model.startDrawingScene()
+      } else if model.isWorld {
+        model.startDrawingWorld()
+      } else {
+        model.setEditingProportions(false)
+      }
     case .proportions:
       model.setEditingProportions(true)
     case .framing:
@@ -250,13 +266,23 @@ private struct PencilLine: View {
     case .proportions:
       return ("선을 끌어 비율을 고칩니다", "ruler")
     case .framing:
+      if let framing = model.worldFraming, model.isWorld {
+        return (framing.navigation.line, framing.navigation.icon)
+      }
       return ("끌어서 카메라를 돌립니다", "rotate.3d")
     case .drawing:
       let erasing = model.tool == .eraser
       let who = model.fingerDrawing ? "펜슬·손가락으로" : "펜슬로"
-      let text = "\(who) \(erasing ? "지웁니다" : "그립니다")" + (model.isScene ? " · 카메라 고정" : "")
+      let text =
+        "\(who) \(erasing ? "지웁니다" : "그립니다")"
+        + (model.isScene || model.world?.blockWorld != nil ? " · 카메라 고정" : "")
       return (text, erasing ? "eraser" : "pencil.tip")
     }
+  }
+
+  private var gestureHint: String {
+    if let framing = model.worldFraming, model.isWorld { return framing.navigation.gestureHint }
+    return "두 손가락으로 가까이·옮기기·기울이기"
   }
 
   var body: some View {
@@ -271,7 +297,7 @@ private struct PencilLine: View {
         .background(Capsule().fill(drawing ? Theme.surface.opacity(0.92) : Theme.signal))
         .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
       if mode == .framing, showsGestureHint {
-        Text("두 손가락으로 가까이·옮기기·기울이기")
+        Text(gestureHint)
           .font(.caption.weight(.medium))
           .foregroundStyle(Theme.text)
           .padding(.horizontal, 12)

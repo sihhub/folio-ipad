@@ -105,10 +105,10 @@ struct LayerPopover: View {
       .disabled(model.page.layers.count < 2)
   }
 
-  /// 기초선(설정화)·구도 가이드(장면)·구도선(세계관). 추출에는 넣지 않는다. 장면이면 구도선·바닥 원근선도 여기서 바꾼다 —
+  /// 기초선(설정화)·구도 가이드(장면·세계관). 추출에는 넣지 않는다. 장면이면 구도선·바닥 원근선도 여기서 바꾼다 —
   /// 마네킹을 옮기지 않으므로 그리는 중에도 바꿀 수 있어야 한다. 세계관 스케치는 구도선 종류를 고른다.
   @ViewBuilder private var guideSection: some View {
-    let name = model.isScene ? "구도 가이드" : model.isWorld ? "구도선" : "기초선"
+    let name = model.isSheet ? "기초선" : "구도 가이드"
     HStack(spacing: 10) {
       eyeButton(model.page.guideVisible, name: name) {
         model.setGuideVisible(!model.page.guideVisible)
