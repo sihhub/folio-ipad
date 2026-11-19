@@ -34,6 +34,12 @@ struct EditorView: View {
             await m.holdProportionDragForDemo()
           } else if args.contains("-demoProportionsScene") {
             await m.showProportionSceneForDemo(edited: !args.contains("-demoDefaultCharacter"))
+          } else if args.contains("-demoSceneFraming") {
+            await m.runSceneFramingDemo(
+              reportTo: demoFolder, pose: args.contains("-demoJumpReady"),
+              draw: args.contains("-demoSceneDraw"))
+          } else if args.contains("-demoEmptyScenes") {
+            await m.openFreshDemoCharacter("시연-빈목록")
           } else if args.contains("-demoScene") {
             await m.runSceneDemo(exportTo: args.contains("-demoSceneExport") ? demoFolder : nil)
             if args.contains("-demoSceneShare") { await m.export() }
@@ -81,6 +87,7 @@ private struct EditorScreen: View {
       Divider()
       HStack(spacing: 0) {
         CanvasView(model: model)
+          .overlay(alignment: .top) { framingHint }
         Divider()
         SidePanel(model: model) { pick(.proportions) }.frame(width: 300)
       }
@@ -233,23 +240,39 @@ private struct EditorScreen: View {
     }
   }
 
+  /// 좁은 화면(11인치 세로)에서도 잘리지 않게 이름 칸과 슬라이더가 줄어든다. 넓으면 원래 크기로 둔다.
   private var toolBar: some View {
-    HStack(spacing: 20) {
+    HStack(spacing: 14) {
       Picker("도구", selection: $model.tool) {
         ForEach(Tool.allCases) { Text($0.label).tag($0) }
       }
       .pickerStyle(.segmented)
-      .frame(width: 180)
-      Text(model.currentBrush.name).font(.headline).lineLimit(1).frame(
-        width: 120, alignment: .leading)
+      .frame(minWidth: 130, maxWidth: 180)
+      .fixedSize(horizontal: true, vertical: false)
+      Text(model.currentBrush.name).font(.headline).lineLimit(1)
+        .frame(minWidth: 48, maxWidth: 120, alignment: .leading)
       sliderRow("크기", brushValue(\.size), Brush.sizeRange) { "\(Int($0.rounded())) px" }
       sliderRow("불투명도", brushValue(\.opacity), 0.01...1) { "\(Int(($0 * 100).rounded()))%" }
       ColorPicker("색", selection: $model.color, supportsOpacity: false)
         .labelsHidden()
-      Spacer()
+        .fixedSize()
+      Spacer(minLength: 0)
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 6)
+  }
+
+  /// 구도 잡기 중에는 캔버스 위에 조작을 짧게 띄운다 — 펜슬로 그리려다 카메라가 돌아 놀라지 않게.
+  @ViewBuilder private var framingHint: some View {
+    if model.isFramingScene {
+      Text("구도 잡기 — 끌어서 돌기 · 두 손가락으로 가까이·옮기기·기울이기")
+        .font(.caption)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.regularMaterial, in: Capsule())
+        .padding(.top, 10)
+        .allowsHitTesting(false)
+    }
   }
 
   private func brushValue(_ key: WritableKeyPath<Brush, Double>) -> Binding<Double> {
@@ -283,8 +306,8 @@ func sliderRow(
   format: @escaping (Double) -> String
 ) -> some View {
   HStack(spacing: 8) {
-    Text(label).font(.caption)
-    Slider(value: value, in: range).frame(width: 150)
+    Text(label).font(.caption).fixedSize()
+    Slider(value: value, in: range).frame(minWidth: 70, maxWidth: 150)
     Text(format(value.wrappedValue)).font(.caption.monospacedDigit()).frame(
       width: 52, alignment: .trailing)
   }

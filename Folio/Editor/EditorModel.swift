@@ -38,6 +38,9 @@ final class EditorModel {
   var shareURL: URL?
   /// 「비율 고치기」. 켜져 있으면 설정화에서 그리는 입력이 손잡이만 끈다.
   private(set) var isEditingProportions = false
+  /// 손으로 끄는 동안의 장면 카메라. 손을 떼면 장면에 넣는다 — 끄는 동안 `scene`을 고치면 장면을 읽는 화면
+  /// (레이어 패널·위쪽 줄 등) 전체가 프레임마다 다시 계산되어서, 끄는 동안 바뀌는 값은 따로 둔다.
+  private(set) var liveCamera: SceneCameraState?
   private(set) var presets = PresetLibrary()
 
   @ObservationIgnored weak var canvasView: CanvasMTKView?
@@ -54,6 +57,7 @@ final class EditorModel {
   @ObservationIgnored private var guideIsPreview = false
   /// 문서를 열 때마다 올린다 — 이전 문서를 위해 그리던 가이드가 늦게 끝나면 버리기 위해.
   @ObservationIgnored private var pageGeneration = 0
+  @ObservationIgnored private var cameraGesture: CameraGesture?
 
   init(renderer: Renderer) {
     self.renderer = renderer
@@ -117,6 +121,9 @@ final class EditorModel {
 
   private func didOpenPage() {
     guideIsPreview = false
+    cameraGesture = nil
+    liveCamera = nil
+    canvasView?.updateInputMode()
     refreshGuide()
     refreshUndo()
     canvasView?.fit()
@@ -141,10 +148,12 @@ final class EditorModel {
 
   @discardableResult
   private func showScene(_ id: String) async -> Bool {
-    guard let loaded = await store.loadScene(characterID: character.id, id: id) else {
+    guard var loaded = await store.loadScene(characterID: character.id, id: id) else {
       message = "장면을 열지 못했습니다"
       return false
     }
+    // 처음 여는 새 장면과 카메라 값이 들어오기 전 장면은 빠른 구도로 카메라를 잡아 둔다 — 손동작이 그 값에서 시작한다.
+    let filledCamera = loaded.0.fillCamera(proportions: character.proportions)
     let size = loaded.0.canvasSize
     guard resetCanvas(width: size.width, height: size.height) else {
       // 설정화 텍스처는 이미 놓았으므로 설정화를 다시 연다.
@@ -155,7 +164,7 @@ final class EditorModel {
     for layer in loaded.0.layers {
       try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
     }
-    documentDirty = false
+    documentDirty = filledCamera
     didOpenPage()
     return true
   }
@@ -260,6 +269,7 @@ final class EditorModel {
 
   var sceneSettings: SceneSettings { scene?.settings ?? SceneSettings() }
 
+  /// 구도선·바닥 원근선처럼 마네킹과 카메라를 옮기지 않는 설정.
   func updateSceneSettings(_ change: (inout SceneSettings) -> Void) {
     guard var settings = scene?.settings else { return }
     let aspect = settings.aspect
@@ -270,6 +280,142 @@ final class EditorModel {
     scene?.settings = settings
     refreshGuide()
     documentChanged()
+  }
+
+  // MARK: 장면 카메라 (명세 「구도 잡기와 그리기」)
+
+  /// 구도 잡기 상태의 장면이 열려 있는지. 이때 캔버스 위 손동작은 카메라를 움직이고 그림은 그려지지 않는다.
+  var isFramingScene: Bool { scene?.mode == .framing }
+
+  /// 지금 카메라 — 끄는 중이면 끄는 값.
+  var sceneCamera: SceneCameraState? {
+    liveCamera ?? scene.map { $0.settings.resolvedCamera(proportions: character.proportions) }
+  }
+
+  /// 모션·빠른 구도·렌즈는 구도 잡기에서만 바꾼다 — 그리기에서 바꾸면 이미 그린 그림 아래에서 가이드가 움직인다.
+  private func changeCamera(_ change: (inout SceneSettings, ProportionSet) -> Void) {
+    guard isFramingScene else { return }
+    endCameraGesture()
+    updateSceneSettings { change(&$0, character.proportions) }
+  }
+
+  func setSceneMotion(_ motion: Motion) {
+    changeCamera { $0.setMotion(motion, proportions: $1) }
+  }
+
+  /// 빠른 구도. 주지 않은 값은 지금 것을 쓴다 — 방향은 손으로 돌려 둔 지금 카메라 방향.
+  func applyQuickFraming(
+    shot: ShotSize? = nil, angle: CameraAngle? = nil, direction: Double? = nil
+  ) {
+    let current = sceneCamera?.direction
+    changeCamera { settings, proportions in
+      settings.applyQuick(
+        shot: shot ?? settings.shot, angle: angle ?? settings.angle,
+        direction: direction ?? current ?? settings.direction, proportions: proportions)
+    }
+  }
+
+  func setSceneLens(_ lens: Lens) {
+    changeCamera { $0.setLens(lens, proportions: $1) }
+  }
+
+  /// 캔버스 위 손동작 하나(손가락을 대고 뗄 때까지). 손동작 함수가 시작 카메라와 쌓인 양을 받으므로 여기서 쌓는다.
+  private struct CameraGesture {
+    let control: CameraControl
+    var start: SceneCameraState
+    var orbit = CGVector.zero
+    var pan = CGVector.zero
+    var scale = 1.0
+    var rotation = 0.0
+
+    var camera: SceneCameraState {
+      let turned = control.orbit(start, by: orbit)
+      return control.pan(control.roll(control.zoom(turned, by: scale), by: rotation), by: pan)
+    }
+
+    mutating func rebase() {
+      start = camera
+      (orbit, pan, scale, rotation) = (.zero, .zero, 1, 0)
+    }
+  }
+
+  func beginCameraGesture() {
+    guard isFramingScene, cameraGesture == nil, let scene,
+      let camera = scene.settings.camera
+    else { return }
+    cameraGesture = CameraGesture(
+      control: CameraControl(settings: scene.settings, proportions: character.proportions),
+      start: camera)
+  }
+
+  /// 끄는 양을 더한다. 이동량은 화면에 보이는 프레임의 짧은 변에 대한 비율, 배율은 곱, 돌림은 도(시계 방향 +).
+  func moveCamera(
+    orbit: CGVector = .zero, pan: CGVector = .zero, scale: Double = 1, rotation: Double = 0
+  ) {
+    guard var gesture = cameraGesture, var settings = scene?.settings else { return }
+    gesture.orbit.dx += orbit.dx
+    gesture.orbit.dy += orbit.dy
+    gesture.pan.dx += pan.dx
+    gesture.pan.dy += pan.dy
+    gesture.scale *= scale
+    gesture.rotation += rotation
+    cameraGesture = gesture
+    let camera = gesture.camera
+    guard camera != liveCamera else { return }
+    liveCamera = camera
+    settings.camera = camera
+    guideIsPreview = true
+    requestGuide(.scene(settings, character.proportions, preview: true))
+  }
+
+  /// 손가락 수가 바뀌면(한 손가락 돌기 → 두 손가락 옮기기) 쌓인 양을 지금 카메라에 굳히고 새로 쌓는다.
+  func rebaseCameraGesture() {
+    cameraGesture?.rebase()
+  }
+
+  /// 손을 뗐을 때 — 끄던 값을 장면에 넣고 가이드를 정식 해상도로 다시 그린다.
+  func endCameraGesture() {
+    guard let gesture = cameraGesture else { return }
+    cameraGesture = nil
+    liveCamera = nil
+    let camera = gesture.camera
+    if scene?.settings.camera != camera {
+      scene?.settings.camera = camera
+      documentChanged()
+    }
+    guideIsPreview = false
+    refreshGuide()
+  }
+
+  /// 「이 구도로 그리기」 — 카메라를 고정하고 펜슬로 그린다.
+  func startDrawingScene() {
+    guard isFramingScene else { return }
+    endCameraGesture()
+    scene?.mode = .drawing
+    documentChanged()
+    canvasView?.updateInputMode()
+  }
+
+  /// 「구도 다시 잡기」. 그린 그림이 있으면 화면이 먼저 묻는다(`sceneHasDrawing()`).
+  func reframeScene() {
+    guard let scene, scene.mode == .drawing else { return }
+    settleStroke()
+    self.scene?.mode = .framing
+    documentChanged()
+    canvasView?.updateInputMode()
+  }
+
+  /// 그림 레이어(숨긴 것 포함)에 칠한 픽셀이 하나라도 있는지.
+  func sceneHasDrawing() -> Bool {
+    settleStroke()
+    guard let scene else { return false }
+    return scene.layers.contains { layer in
+      guard let bytes = renderer.layerBytes(layer.id) else { return false }
+      // RGBA 바이트를 네 개씩 묶어 읽으면 알파는 맨 위 바이트다(리틀 엔디언).
+      return bytes.withUnsafeBytes { raw in
+        raw.bindMemory(to: UInt32.self).contains { $0 >> 24 != 0 }
+      }
+    }
   }
 
   // MARK: 기초선 · 구도 가이드
@@ -293,7 +439,9 @@ final class EditorModel {
 
   private func refreshGuide() {
     if let scene {
-      requestGuide(.scene(scene.settings, character.proportions))
+      var settings = scene.settings
+      if let liveCamera { settings.camera = liveCamera }
+      requestGuide(.scene(settings, character.proportions, preview: false))
     } else {
       requestGuide(.sheet(character.proportions, preview: false))
     }
@@ -303,24 +451,26 @@ final class EditorModel {
   private enum GuideJob: Sendable {
     /// `preview`면 끄는 동안 깔 작은 그림.
     case sheet(ProportionSet, preview: Bool)
-    case scene(SceneSettings, ProportionSet)
+    case scene(SceneSettings, ProportionSet, preview: Bool)
 
-    /// 끄는 동안의 미리보기 배율. 화면에 맞춘 설정화가 기기 픽셀로 이 정도라 맞춘 상태에서는 흐려 보이지 않는다.
+    /// 끄는 동안의 미리보기 배율. 화면에 맞춘 설정화·장면이 기기 픽셀로 이 정도라 맞춘 상태에서는 흐려 보이지 않는다.
     nonisolated static let previewScale = 1.0 / 3
 
     nonisolated var isPreview: Bool {
-      if case .sheet(_, preview: true) = self { return true }
-      return false
+      switch self {
+      case .sheet(_, let preview), .scene(_, _, let preview): preview
+      }
     }
 
     nonisolated func render() -> (rgba: [UInt8], width: Int, height: Int) {
       switch self {
       case .sheet(let proportions, let preview):
         return GuideImage.render(proportions: proportions, scale: preview ? Self.previewScale : 1)
-      case .scene(let settings, let proportions):
-        let size = settings.aspect.canvasSize
-        let rgba = SceneGuideImage.render(sceneGuide(settings, proportions: proportions))
-        return (rgba, size.width, size.height)
+      case .scene(let settings, let proportions, let preview):
+        // 카메라를 끄는 동안 3840 px 전체를 매번 CoreGraphics로 그리고 텍스처에 올리면 한 장에 수십 ms가 걸려
+        // 손을 늦게 따라온다. 끄는 동안은 3분의 1 크기(픽셀 수 9분의 1)로 그려 캔버스에 늘려 깔고, 손을 떼면 정식으로 그린다.
+        return SceneGuideImage.render(
+          sceneGuide(settings, proportions: proportions), scale: preview ? Self.previewScale : 1)
       }
     }
   }
@@ -338,9 +488,6 @@ final class EditorModel {
           let started = ContinuousClock.now
         #endif
         let image = await Task.detached(priority: .userInitiated) { job.render() }.value
-        #if DEBUG
-          guideTimingsForDemo.append((job.isPreview, ContinuousClock.now - started))
-        #endif
         guard generation == pageGeneration else { continue }
         if job.isPreview {
           try? renderer.setGuidePreview(rgba: image.rgba, width: image.width, height: image.height)
@@ -349,6 +496,10 @@ final class EditorModel {
           // 그사이 새로 끌기 시작했으면 걷지 않는다 — 걷으면 다음 미리보기까지 옛 기초선이 한 번 비친다.
           if pendingGuide == nil { renderer.clearGuidePreview() }
         }
+        #if DEBUG
+          // 텍스처에 올리는 데까지 잰다 — 화면에 보이기까지 손을 따라오는 데 드는 시간이라서.
+          guideTimingsForDemo.append((job.isPreview, ContinuousClock.now - started))
+        #endif
         redraw()
       }
       guideWorker = nil
@@ -377,7 +528,7 @@ final class EditorModel {
     guard proportions != character.proportions else { return }
     character.proportions = proportions
     if let scene {
-      requestGuide(.scene(scene.settings, proportions))
+      requestGuide(.scene(scene.settings, proportions, preview: false))
     } else {
       guideIsPreview = true
       requestGuide(.sheet(proportions, preview: true))
@@ -486,7 +637,8 @@ final class EditorModel {
 
   func beginStroke() -> Bool {
     settleStroke()
-    guard !isSwitching, let layer = activeLayer else { return false }
+    // 구도 잡기 중에는 그리지 않는다 — 그린 그림은 카메라를 따라 움직이지 않으므로.
+    guard !isSwitching, !isFramingScene, let layer = activeLayer else { return false }
     guard layer.isVisible else {
       message = "숨긴 레이어에는 그릴 수 없습니다"
       return false
@@ -987,6 +1139,8 @@ final class EditorModel {
         message = error
         return
       }
+      // 새 장면은 구도 잡기로 열린다. 빠른 구도 그대로 그리기로 넘어간다.
+      startDrawingScene()
       let arc = (0...200).map { i -> StrokeInput in
         let t = Double(i) / 200
         return StrokeInput(

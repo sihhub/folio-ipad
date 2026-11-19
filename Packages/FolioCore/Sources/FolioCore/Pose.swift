@@ -65,6 +65,18 @@ func preset(_ motion: Motion) -> PosePreset {
         .leftUpperArm: l(x: 50, z: -78), .leftLowerArm: l(y: -85),
         .rightUpperArm: r(x: -55, z: -78), .rightLowerArm: r(y: -95),
       ], support: .right)
+  case .jumpReady:
+    // 뛰기 직전: 엉덩이·무릎을 깊이 접어 웅크리고 상체를 앞으로 숙이며, 두 팔을 몸 뒤로 크게 젖힌다. 얼굴은 뛸 쪽(앞)을 본다.
+    // 두 발은 바닥에 평평하게 딛는다 — 발목을 정강이가 기운 만큼 되돌린다(−70 + 115 − 45 = 0).
+    return PosePreset(
+      turns: [
+        .spine: l(x: 22), .chest: l(x: 18), .neck: l(x: -18), .head: l(x: -20),
+        .leftUpperLeg: l(x: -70, z: 4), .rightUpperLeg: r(x: -70, z: 4),
+        .leftLowerLeg: l(x: 115), .rightLowerLeg: r(x: 115),
+        .leftFoot: l(x: -45, y: 6), .rightFoot: r(x: -45, y: 6),
+        .leftUpperArm: l(x: 60, z: -78), .rightUpperArm: r(x: 60, z: -78),
+        .leftLowerArm: l(y: -14), .rightLowerArm: r(y: -14),
+      ], support: .both)
   case .jump:
     // 두 팔을 비스듬히 벌려 올리고 무릎을 접은 채 떠 있다. 손이 머리 끝 높이쯤이라 전신 샷에서 잘리지 않는다.
     return PosePreset(

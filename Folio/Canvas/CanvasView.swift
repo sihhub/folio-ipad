@@ -9,6 +9,7 @@ struct CanvasView: UIViewRepresentable {
   func makeUIView(context: Context) -> CanvasMTKView {
     let view = CanvasMTKView(model: model)
     model.canvasView = view
+    view.updateInputMode()
     return view
   }
 
@@ -19,6 +20,8 @@ struct CanvasView: UIViewRepresentable {
 }
 
 /// 펜슬은 그리기, 손가락 두 개는 확대·이동. 손가락으로 그리기는 설정에서 켠다(명세 1단계).
+/// 장면이 구도 잡기 상태이면 캔버스 위 손동작이 모두 카메라를 움직인다(명세 4단계 조작 표): 펜슬·한 손가락 끌기는 돌기,
+/// 두 손가락은 벌리기(거리)·끌기(프레임 안 위치)·돌리기(기울기). 그동안 캔버스 확대·이동과 그리기는 쉰다.
 ///
 /// 펜슬 지연을 줄이려고 MTKView를 직접 그리기 방식(`draw()`)으로 쓴다. 터치가 오면 그 자리에서 그리고,
 /// 그 밖의 변경은 다음 화면 갱신(display link)에 한 번 그린다. 어느 쪽이든 한 프레임에 한 번만 그린다.
@@ -38,6 +41,17 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     let before: ProportionSet
   }
   private var handleDrag: HandleDrag?
+  private var zoomPinch: UIPinchGestureRecognizer!
+  private var zoomPan: UIPanGestureRecognizer!
+  private let cameraPan = UIPanGestureRecognizer()
+  private let cameraPinch = UIPinchGestureRecognizer()
+  private let cameraRotation = UIRotationGestureRecognizer()
+  /// 카메라 손동작 가운데 지금 진행 중인 것들. 모두 끝나야 손동작 하나가 끝난다.
+  private var activeCameraRecognizers: Set<ObjectIdentifier> = []
+  /// 카메라 끌기에 지금 닿아 있는 손가락 수, 그리고 두 손가락을 쓴 적이 있는지 — 두 손가락을 뗄 때 먼저 뗀 손가락 탓에
+  /// 남은 한 손가락이 카메라를 돌리지 않게 한다.
+  private var cameraTouches = 0
+  private var cameraUsedTwoFingers = false
   /// 손잡이를 잡는 거리(화면 pt). 손가락 끝보다 조금 작게 둔다 — 선이 붙어 있어도 원하는 선을 고를 수 있게.
   private static let grabRadius: CGFloat = 22
 
@@ -61,9 +75,27 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch))
     let pan = UIPanGestureRecognizer(target: self, action: #selector(onPan))
     pan.minimumNumberOfTouches = 2
+    zoomPinch = pinch
+    zoomPan = pan
     for g in [pinch, pan] as [UIGestureRecognizer] {
       g.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
       g.delegate = self
+      addGestureRecognizer(g)
+    }
+    cameraPan.addTarget(self, action: #selector(onCameraPan))
+    cameraPan.maximumNumberOfTouches = 2
+    cameraPan.allowedTouchTypes = [
+      NSNumber(value: UITouch.TouchType.direct.rawValue),
+      NSNumber(value: UITouch.TouchType.pencil.rawValue),
+    ]
+    cameraPinch.addTarget(self, action: #selector(onCameraPinch))
+    cameraRotation.addTarget(self, action: #selector(onCameraRotation))
+    for g in [cameraPinch, cameraRotation] as [UIGestureRecognizer] {
+      g.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    }
+    for g in [cameraPan, cameraPinch, cameraRotation] as [UIGestureRecognizer] {
+      g.delegate = self
+      g.isEnabled = false
       addGestureRecognizer(g)
     }
     addSubview(handleView)
@@ -163,6 +195,91 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     updateHandles()
   }
 
+  // MARK: 구도 잡기 (장면 카메라)
+
+  /// 장면 상태가 바뀌면 손동작을 바꿔 단다. 구도 잡기로 들어가면 프레임 전체가 보이게 화면에 맞춘다.
+  func updateInputMode() {
+    let framing = model.isFramingScene
+    guard cameraPan.isEnabled != framing else { return }
+    zoomPinch.isEnabled = !framing
+    zoomPan.isEnabled = !framing
+    for g in [cameraPan, cameraPinch, cameraRotation] as [UIGestureRecognizer] {
+      g.isEnabled = framing
+    }
+    if framing {
+      if strokeTouch != nil {
+        strokeTouch = nil
+        model.cancelStroke()
+      }
+      fit()
+    }
+  }
+
+  /// 화면 pt 이동을 「보이는 프레임의 짧은 변에 대한 비율」로 바꾼다(FolioCore `CameraControl`의 단위).
+  private func frameFraction(_ t: CGPoint) -> CGVector {
+    let canvas = model.renderer.canvasSize
+    let short = min(canvas.width, canvas.height) * viewTransform.zoom
+    guard short > 0 else { return .zero }
+    return CGVector(dx: t.x / short, dy: t.y / short)
+  }
+
+  /// 손동작 셋(끌기·벌리기·돌리기)을 손동작 하나로 묶는다 — 처음 시작한 것이 시작, 마지막으로 끝난 것이 끝.
+  private func trackCamera(_ g: UIGestureRecognizer) {
+    let id = ObjectIdentifier(g)
+    switch g.state {
+    case .began:
+      if activeCameraRecognizers.isEmpty { model.beginCameraGesture() }
+      activeCameraRecognizers.insert(id)
+    case .ended, .cancelled, .failed:
+      guard activeCameraRecognizers.remove(id) != nil else { return }
+      if activeCameraRecognizers.isEmpty {
+        model.endCameraGesture()
+        cameraTouches = 0
+        cameraUsedTwoFingers = false
+      }
+    default:
+      break
+    }
+  }
+
+  @objc private func onCameraPan(_ g: UIPanGestureRecognizer) {
+    trackCamera(g)
+    guard g.state == .began || g.state == .changed else { return }
+    let touches = g.numberOfTouches
+    if touches != cameraTouches {
+      // 손가락 수가 바뀐 순간의 이동은 버린다 — 한 손가락 돌기가 두 손가락 옮기기로 이어지며 튀지 않게.
+      if cameraTouches != 0 { model.rebaseCameraGesture() }
+      cameraTouches = touches
+      cameraUsedTwoFingers = cameraUsedTwoFingers || touches >= 2
+      if g.state == .changed {
+        g.setTranslation(.zero, in: self)
+        return
+      }
+    }
+    let t = frameFraction(g.translation(in: self))
+    g.setTranslation(.zero, in: self)
+    if touches >= 2 {
+      model.moveCamera(pan: t)
+    } else if !cameraUsedTwoFingers {
+      model.moveCamera(orbit: t)
+    }
+  }
+
+  @objc private func onCameraPinch(_ g: UIPinchGestureRecognizer) {
+    trackCamera(g)
+    guard g.state == .began || g.state == .changed else { return }
+    model.moveCamera(scale: Double(g.scale))
+    g.scale = 1
+  }
+
+  @objc private func onCameraRotation(_ g: UIRotationGestureRecognizer) {
+    trackCamera(g)
+    guard g.state == .began || g.state == .changed else { return }
+    // UIKit의 돌림은 y가 아래로 +인 화면에서 시계 방향이 +라 기울기 부호와 같다.
+    model.moveCamera(rotation: Double(g.rotation) * 180 / .pi)
+    g.rotation = 0
+  }
+
   // MARK: 그리기 입력
 
   private func canDraw(_ touch: UITouch) -> Bool {
@@ -171,6 +288,8 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesBegan(touches, with: event)
+    // 구도 잡기 중에는 손동작이 모두 카메라로 간다.
+    if model.isFramingScene { return }
     // 「비율 고치기」가 켜져 있으면 그리는 입력으로 손잡이만 끈다 — 획은 만들지 않는다.
     if model.editsProportions {
       guard handleDrag == nil, strokeTouch == nil, let touch = touches.first(where: canDraw)
