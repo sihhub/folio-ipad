@@ -7,8 +7,11 @@ import UIKit
 /// 카메라를 움직인다. 편집 화면의 구도 상태에 이 뷰를 캔버스 대신 깔고, 아래 막대는 `WorldFramingModel`을 부른다.
 struct WorldFramingView: UIViewRepresentable {
   let model: WorldFramingModel
-  /// 떠 있는 조절(위 안내 줄·아래 막대)이 덮는 자리. 프레임은 이 안쪽에 맞춘다.
+  /// 떠 있는 조절(위 안내 줄·아래 막대)이 덮는 자리. 프레임은 이 안쪽에 캔버스와 같은 여백으로 맞춘다 —
+  /// 「이 구도로 그리기」로 캔버스가 나타나도 그림이 같은 자리에 있게.
   var insets: UIEdgeInsets = .zero
+  /// 프레임 위에 얹을 구도선(캔버스 px).
+  var overlay: [GuideStroke] = []
 
   func makeUIView(context: Context) -> WorldFramingUIView {
     WorldFramingUIView(model: model)
@@ -16,6 +19,7 @@ struct WorldFramingView: UIViewRepresentable {
 
   func updateUIView(_ view: WorldFramingUIView, context: Context) {
     view.frameInsets = insets
+    view.overlay = overlay
     view.navigationChanged()
   }
 }
@@ -30,11 +34,17 @@ final class WorldFramingUIView: UIView, MTKViewDelegate, UIGestureRecognizerDele
   var frameInsets: UIEdgeInsets = .zero {
     didSet { if frameInsets != oldValue { setNeedsLayout() } }
   }
+  var overlay: [GuideStroke] = [] {
+    didSet { if overlay != oldValue { setNeedsLayout() } }
+  }
+  /// 캔버스 화면 맞추기(`CanvasMTKView.fitRect`)와 같은 여백.
+  static let frameMargin: CGFloat = 24
 
   private let metalView: MTKView
   private var renderer: WorldRenderer?
   private let joystick = WorldJoystickView()
   private let heightLabel = UILabel()
+  private let overlayLayer = CAShapeLayer()
   private var displayLink: CADisplayLink?
   private var lastTick: CFTimeInterval?
   /// 걷기 손동작(고개·눈높이)과 돌기 손동작. 손가락을 대고 뗄 때까지 하나다.
@@ -75,6 +85,14 @@ final class WorldFramingUIView: UIView, MTKViewDelegate, UIGestureRecognizerDele
     metalView.delegate = self
     metalView.isUserInteractionEnabled = false
     addSubview(metalView)
+    overlayLayer.fillColor = nil
+    overlayLayer.strokeColor =
+      UIColor(
+        red: WorldGuideRaster.color.r, green: WorldGuideRaster.color.g,
+        blue: WorldGuideRaster.color.b, alpha: 0.45
+      ).cgColor
+    overlayLayer.lineWidth = 1
+    layer.addSublayer(overlayLayer)
 
     joystick.onChange = { [weak self] _ in self?.startTicking() }
     addSubview(joystick)
@@ -127,7 +145,8 @@ final class WorldFramingUIView: UIView, MTKViewDelegate, UIGestureRecognizerDele
 
   /// 캔버스(고른 화면 비율)가 놓이는 자리(뷰 pt). 떠 있는 조절을 피해 가운데에 맞춘다.
   var frameRect: CGRect {
-    let area = bounds.inset(by: frameInsets).insetBy(dx: 16, dy: 16)
+    let margin = Self.frameMargin
+    let area = bounds.inset(by: frameInsets).insetBy(dx: margin, dy: margin)
     guard area.width > 0, area.height > 0 else { return bounds }
     let aspect = model.canvasSize.width / max(model.canvasSize.height, 1)
     var size = CGSize(width: area.width, height: area.width / aspect)
@@ -140,8 +159,10 @@ final class WorldFramingUIView: UIView, MTKViewDelegate, UIGestureRecognizerDele
   override func layoutSubviews() {
     super.layoutSubviews()
     metalView.frame = bounds
+    layoutOverlay()
     let size = WorldJoystickView.size
-    let left = max(frameInsets.left, 0) + 28
+    // 구도 상태에는 왼쪽 막대가 없으므로 조이스틱은 화면 왼쪽 끝 가까이에 둔다.
+    let left: CGFloat = 28
     let bottom = bounds.maxY - max(frameInsets.bottom, 0) - 28
     joystick.frame = CGRect(x: left, y: bottom - size, width: size, height: size)
     heightLabel.frame = CGRect(x: left, y: bottom - size - 26, width: 200, height: 20)
@@ -166,6 +187,22 @@ final class WorldFramingUIView: UIView, MTKViewDelegate, UIGestureRecognizerDele
     requestRender()
   }
 
+  /// 구도선을 프레임에 맞춰 놓는다.
+  private func layoutOverlay() {
+    let rect = frameRect
+    let k = rect.width / max(model.canvasSize.width, 1)
+    let path = CGMutablePath()
+    for stroke in overlay where stroke.points.count >= 2 {
+      path.addLines(
+        between: stroke.points.map { CGPoint(x: rect.minX + $0.x * k, y: rect.minY + $0.y * k) })
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    overlayLayer.frame = bounds
+    overlayLayer.path = path
+    CATransaction.commit()
+  }
+
   /// 걷기·돌기가 바뀌면 조이스틱과 손동작을 바꿔 끼운다.
   func navigationChanged() {
     let walking = model.navigation == .walk
@@ -182,6 +219,8 @@ final class WorldFramingUIView: UIView, MTKViewDelegate, UIGestureRecognizerDele
   }
 
   private func liveChanged() {
+    // 막대에서 걷기·돌기를 바꿔도 여기로 온다.
+    if lookPan.isEnabled != (model.navigation == .walk) { navigationChanged() }
     if renderer?.world?.id != model.world.id { renderer?.setWorld(model.world) }
     updateHeightLabel()
     if model.isMoving { startTicking() } else { requestRender() }

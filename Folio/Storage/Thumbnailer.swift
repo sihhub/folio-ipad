@@ -74,7 +74,7 @@ nonisolated enum Thumbnailer {
     case .scene(let settings, let proportions):
       image = SceneGuideImage.render(sceneGuide(settings, proportions: proportions), scale: scale)
     case .world(let world):
-      image = SceneGuideImage.render(worldGuide(world), scale: scale)
+      image = WorldGuideImage.render(world, scale: scale)
     }
     return encode(
       image.rgba, image.width, image.height, crop: nil,
