@@ -148,11 +148,12 @@ struct SilhouetteProportionTests {
     var p = ProportionSet.defaults(heads: 7)
     p.set(.hand, to: 0.9)
     let arm = armLine(view: .front, proportions: p)
-    // 팔 다각형의 5번째 마디(손끝) 양쪽 점의 가운데.
-    let points = polygons(.front, p)[1]
-    let tip = FigurePoint(x: (points[4].x + points[5].x) / 2, y: (points[4].y + points[5].y) / 2)
+    // 손의 긴 축은 가운뎃손가락을 지나므로 그 끝이 팔 줄의 연장선 위, 손목에서 손 크기만큼이다.
+    let tip = SheetHand(view: .front, proportions: p).tip(.middle)
     let length = hypot(tip.x - arm.shoulder.x, tip.y - arm.shoulder.y)
     #expect(abs(length - (p.armReach + 0.9)) < 1e-12)
+    // 그 점이 팔 윤곽(팔과 손을 한 줄로 이은 다각형)에 들어 있다.
+    #expect(polygons(.front, p)[1].contains { hypot($0.x - tip.x, $0.y - tip.y) < 1e-12 })
   }
 
   @Test(arguments: [3.0, 5, 7, 9])
@@ -160,9 +161,11 @@ struct SilhouetteProportionTests {
     var p = ProportionSet.defaults(heads: heads)
     p.set(.foot, to: p.foot * 1.4)
     let w = widthScale(heads)
-    let sole = polygons(.side, p)[0].filter { $0.y <= 0.04 + 1e-12 }
+    let ankle = p.knee * 0.16
+    let foot = polygons(.side, p)[0].filter { $0.y < ankle }
     // 발끝은 뒤꿈치(0.24 × 폭 비율)에서 발 크기만큼 앞(화면 왼쪽)이다.
-    #expect(abs(sole.map(\.x).min()! - (0.24 * w - p.foot)) < 1e-12)
+    #expect(abs(foot.map(\.x).min()! - (0.24 * w - p.foot)) < 1e-12)
+    #expect(abs(foot.map(\.x).max()! - 0.24 * w) < 1e-12)
   }
 
   @Test(arguments: [3.0, 5, 7, 9])

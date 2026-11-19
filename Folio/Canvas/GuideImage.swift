@@ -13,6 +13,9 @@ nonisolated enum GuideImage {
   private static var panelLine: CGColor { color(blue, 0.22) }
   private static var figureFill: CGColor { color((0.588, 0.549, 0.49), 0.16) }
   private static var figureLine: CGColor { color((0.412, 0.373, 0.333), 0.7) }
+  private static var figureDetail: CGColor { color((0.412, 0.373, 0.333), 0.55) }
+  /// 관절 표시는 윤곽과 다른 따뜻한 색으로 — 마디가 많은 손에서도 윤곽선과 섞이지 않게.
+  private static var jointMark: CGColor { color((0.663, 0.388, 0.275), 0.8) }
 
   private static func color(_ c: (Double, Double, Double), _ alpha: Double) -> CGColor {
     CGColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: alpha)
@@ -36,6 +39,9 @@ nonisolated enum GuideImage {
       ctx.translateBy(x: 0, y: CGFloat(h))
       ctx.scaleBy(
         x: Double(w) / Double(Format.canvasWidth), y: -Double(h) / Double(Format.canvasHeight))
+      #if DEBUG
+        zoomForDemo(ctx)
+      #endif
       for panel in Format.panels { drawFigure(ctx, panel: panel, proportions: proportions) }
       drawPanels(ctx)
       drawHeightLines(ctx, lines: proportions.lines)
@@ -123,6 +129,8 @@ nonisolated enum GuideImage {
     let shapes = silhouette(view: panel.view, proportions: proportions)
     let head = CGMutablePath()
     let body = CGMutablePath()
+    let details = CGMutablePath()
+    let joints = CGMutablePath()
     for shape in shapes {
       switch shape {
       case .ellipse(let c, let rx, let ry):
@@ -133,6 +141,18 @@ nonisolated enum GuideImage {
             height: ry * 2 * unit))
       case .polygon(let points):
         addSmoothClosed(body, clockwise(points.map(toPx)))
+      case .detail(let points, let closed):
+        if closed {
+          addSmoothClosed(details, points.map(toPx))
+        } else {
+          addSmoothOpen(details, points.map(toPx))
+        }
+      case .joint(let c, let r):
+        let center = toPx(c)
+        joints.addEllipse(
+          in: CGRect(
+            x: center.x - r * unit, y: center.y - r * unit, width: 2 * r * unit,
+            height: 2 * r * unit))
       }
     }
     ctx.saveGState()
@@ -142,8 +162,10 @@ nonisolated enum GuideImage {
     ctx.setStrokeColor(figureLine)
     ctx.setLineWidth(4)
     ctx.setLineJoin(.round)
+    ctx.setLineCap(.round)
     ctx.addPath(head)
     ctx.drawPath(using: .fillStroke)
+    ctx.saveGState()
     // 목 윗부분이 얼굴 안에서 겹쳐 진해지거나 윤곽이 보이지 않게 머리 바깥만 칠한다.
     let outside = CGMutablePath()
     outside.addRect(Format.canvasRect)
@@ -156,7 +178,49 @@ nonisolated enum GuideImage {
     ctx.addPath(body)
     ctx.strokePath()
     ctx.restoreGState()
+    // 세부 선은 머리 위에도 긋는다 — 옆 칸의 귀는 머리 윤곽 안에 있다.
+    ctx.setLineWidth(2.5)
+    ctx.setStrokeColor(figureDetail)
+    ctx.addPath(details)
+    ctx.strokePath()
+    ctx.setStrokeColor(jointMark)
+    ctx.addPath(joints)
+    ctx.strokePath()
+    ctx.restoreGState()
   }
+
+  /// 열린 선도 닫힌 윤곽과 같은 2차 곡선으로 — 처음과 끝 점은 그대로 지난다.
+  private static func addSmoothOpen(_ path: CGMutablePath, _ points: [CGPoint]) {
+    guard let first = points.first, points.count > 1 else { return }
+    path.move(to: first)
+    if points.count > 2 {
+      for i in 1..<(points.count - 1) {
+        let next = points[i + 1]
+        let end =
+          i == points.count - 2
+          ? next : CGPoint(x: (points[i].x + next.x) / 2, y: (points[i].y + next.y) / 2)
+        path.addQuadCurve(to: end, control: points[i])
+      }
+    } else {
+      path.addLine(to: points[1])
+    }
+  }
+
+  #if DEBUG
+    /// 시뮬레이터에서 손·발·머리를 크게 보려고: 실행 인자 `-guideZoom x,y,w,h`(캔버스 px)의 사각형을 캔버스에 꽉 채운다.
+    private static func zoomForDemo(_ ctx: CGContext) {
+      guard
+        let text = UserDefaults.standard.string(forKey: "guideZoom"),
+        case let v = text.split(separator: ",").compactMap({ Double($0) }), v.count == 4,
+        v[2] > 0, v[3] > 0
+      else { return }
+      let (cw, ch) = (Double(Format.canvasWidth), Double(Format.canvasHeight))
+      let s = min(cw / v[2], ch / v[3])
+      ctx.translateBy(x: cw / 2, y: ch / 2)
+      ctx.scaleBy(x: s, y: s)
+      ctx.translateBy(x: -(v[0] + v[2] / 2), y: -(v[1] + v[3] / 2))
+    }
+  #endif
 
   /// 몸과 팔 다각형의 감는 방향을 하나로 맞춘다 — 방향이 다르면 겹친 곳이 구멍으로 남는다.
   private static func clockwise(_ points: [CGPoint]) -> [CGPoint] {

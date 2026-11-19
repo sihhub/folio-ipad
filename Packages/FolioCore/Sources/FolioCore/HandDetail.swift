@@ -1,0 +1,246 @@
+import Foundation
+import simd
+
+// 손 로컬 축(이 파일의 관례):
+//   a = 손목 → 손끝(손의 긴 축), t = 엄지 쪽, n = 손바닥이 향하는 쪽. 원점은 손목 관절 중심(`leftHand`·`rightHand` 뼈의 시작점).
+// 쉬는 자세(`Skeleton`, VRM처럼 팔을 옆으로 편 T자)에서 손바닥은 아래, 엄지는 앞이다:
+//   왼손 a = +x, 오른손 a = −x, 두 손 모두 t = +z, n = −y.
+// 자세를 잡은 손은 이 축에 손 뼈의 월드 회전(`PosedBody.rotation[.leftHand]`)을 씌운 것이다 — `attached`와 같은 규칙.
+// 손가락 굽힘은 손바닥 쪽(+n)이 +, 벌림은 엄지 쪽(+t)이 +다. 왼손·오른손이 같은 숫자로 같은 모양이 된다.
+
+enum Finger: Int, CaseIterable, Sendable {
+  case thumb, index, middle, ring, little
+}
+
+/// 손가락마다의 마디 굽힘과 벌림. 모션마다 손 모양을 고를 수 있게 숫자로 둔다(그리기 보조라 약속에 들지 않는다).
+struct HandPose: Sendable, Equatable {
+  /// 마디 굽힘(도, + = 손바닥 쪽). 손가락은 [MCP, PIP, DIP], 엄지는 [맞섬(CMC), MCP, IP].
+  /// 엄지의 맞섬은 손허리뼈를 손바닥 앞으로 드는 각이고, MCP·IP는 손바닥 가운데(새끼 쪽)로 굽는다.
+  var bend: [Finger: [Double]]
+  /// 벌림(도). 손가락은 손바닥 평면 안에서 엄지 쪽이 +, 엄지는 손바닥 평면에서 검지와 벌어진 각.
+  var spread: [Finger: Double]
+
+  func bend(_ finger: Finger) -> [Double] { bend[finger] ?? [0, 0, 0] }
+  func spread(_ finger: Finger) -> Double { spread[finger] ?? 0 }
+}
+
+/// 명세 4단계 「손」의 네 가지 손 모양.
+enum HandShape: String, CaseIterable, Sendable {
+  case open, relaxed, fist, point
+
+  var label: String {
+    switch self {
+    case .open: "편 손"
+    case .relaxed: "느슨히 굽힘"
+    case .fist: "주먹"
+    case .point: "검지만 편 손"
+    }
+  }
+
+  // 느슨한 손은 새끼 쪽으로 갈수록 더 굽는다(손가락 폭포) — 힘을 뺀 손이 그렇게 보인다.
+  // 주먹의 엄지는 검지·중지의 가운데 마디를 덮는다.
+  private static let fistFingers: [Finger: [Double]] = [
+    .index: [86, 100, 62], .middle: [90, 102, 62], .ring: [92, 104, 62], .little: [94, 104, 62],
+  ]
+  private static let fistThumb: [Double] = [24, 30, 34]
+
+  var pose: HandPose {
+    switch self {
+    case .open:
+      return HandPose(
+        bend: [
+          .thumb: [10, 4, 4], .index: [0, 0, 0], .middle: [0, 0, 0], .ring: [0, 0, 0],
+          .little: [0, 0, 0],
+        ],
+        spread: [.thumb: 30, .index: 6, .middle: 0, .ring: -5, .little: -12])
+    case .relaxed:
+      return HandPose(
+        bend: [
+          .thumb: [24, 12, 14], .index: [18, 26, 12], .middle: [24, 32, 16], .ring: [30, 38, 20],
+          .little: [36, 44, 24],
+        ],
+        spread: [.thumb: 24, .index: 2, .middle: 0, .ring: -2, .little: -5])
+    case .fist:
+      var bend = Self.fistFingers
+      bend[.thumb] = Self.fistThumb
+      return HandPose(
+        bend: bend, spread: [.thumb: 10, .index: 0, .middle: 0, .ring: -1, .little: -3])
+    case .point:
+      var bend = Self.fistFingers
+      bend[.thumb] = Self.fistThumb
+      bend[.index] = [0, 4, 2]
+      return HandPose(
+        bend: bend, spread: [.thumb: 10, .index: 2, .middle: 0, .ring: -1, .little: -3])
+    }
+  }
+}
+
+/// 손 크기. 3D 마네킹과 설정화 실루엣이 모두 이 값으로 `HandAnatomy`를 만든다.
+struct HandSize: Sendable, Equatable {
+  /// 손목 관절 중심 → 가운뎃손가락 끝(`ProportionSet.hand`).
+  let length: Double
+  /// 손목(아래팔 끝)의 폭. 손바닥 아래쪽이 아래팔과 이어지게 맞춘다.
+  let wristWidth: Double
+  let heads: Double
+
+  /// 쉬는 자세에서 손 로컬 축(a, t, n)이 가리키는 월드 방향.
+  static func restAxes(_ side: Side) -> (Vec3, Vec3, Vec3) {
+    (Vec3(side.sign, 0, 0), Vec3(0, 0, 1), Vec3(0, -1, 0))
+  }
+}
+
+extension Skeleton {
+  var handSize: HandSize {
+    HandSize(
+      length: length(handTip[.left]! - rest[.leftHand]), wristWidth: 2 * radii(.leftHand).0,
+      heads: lines.heads)
+  }
+}
+
+/// 손가락 하나의 뼈대(손 로컬 좌표, 머리 배수).
+struct FingerSpec: Sendable {
+  let finger: Finger
+  /// 손가락은 MCP(손허리손가락 관절), 엄지는 CMC(손목손허리 관절).
+  let base: Vec3
+  /// 마디 길이 셋. 엄지는 손허리뼈·첫마디·끝마디다 — 손허리뼈는 손바닥 안(엄지두덩)에 묻힌다.
+  let segments: [Double]
+  /// 밑동·관절 둘·끝의 반지름.
+  let radii: [Double]
+}
+
+/// 손의 해부 비율. 손 길이 H에 대한 비율을 사람 손에서 가져오고, 등신이 낮을수록 손바닥을 넓히고 손가락을 짧게 한다.
+struct HandAnatomy: Sendable {
+  let length: Double
+  /// 손가락 밑동 줄(MCP)의 폭.
+  let breadth: Double
+  /// 손목 → 가운뎃손가락 MCP.
+  let palmLength: Double
+  /// 손바닥 아래쪽(손목) 반폭. 아래팔 끝보다 좁아지지 않는다.
+  let wristHalfWidth: Double
+  /// 손바닥 두께(손목 쪽, 손가락 밑동 쪽).
+  let thickness: (wrist: Double, knuckle: Double)
+  /// `Finger.allCases` 순서.
+  let fingers: [FingerSpec]
+
+  init(_ size: HandSize) {
+    let h = size.length
+    let d = stylization(heads: size.heads)
+    let breadth = h * (0.44 + 0.06 * d)
+    let palm = h * (0.55 + 0.05 * d)
+    let finger = h - palm
+    length = h
+    self.breadth = breadth
+    palmLength = palm
+    wristHalfWidth = max(size.wristWidth / 2, breadth * 0.3)
+    thickness = (h * 0.17, h * 0.14)
+
+    // (MCP 높이 ÷ 손바닥 길이, 엄지 쪽 위치 ÷ 폭, 손바닥 쪽 위치 ÷ H, 길이 ÷ 가운뎃손가락, 지름 ÷ 폭, 마디 비율)
+    // 손의 긴 축은 가운뎃손가락을 지난다(사람 손도 손목 가운데와 셋째 손허리뼈가 한 줄) — 그래서 편 손의 가운뎃손가락 끝이
+    // 마네킹의 손끝(`handTip`)과 같은 점이다. 손가락 밑동은 가운데가 가장 높은 활 모양이고, 검지·새끼 쪽이 손바닥 쪽으로
+    // 조금 내려앉아 손등이 둥글다.
+    let rows: [(Finger, Double, Double, Double, Double, Double, [Double])] = [
+      (.index, 0.965, 0.25, 0.012, 0.89, 0.235, [0.46, 0.30, 0.24]),
+      (.middle, 1, 0, 0, 1, 0.245, [0.46, 0.30, 0.24]),
+      (.ring, 0.97, -0.25, 0.01, 0.94, 0.225, [0.46, 0.30, 0.24]),
+      (.little, 0.885, -0.48, 0.03, 0.75, 0.19, [0.45, 0.28, 0.27]),
+    ]
+    let thumbScale = h * (1 - 0.08 * d)
+    let thumb = FingerSpec(
+      finger: .thumb, base: Vec3(h * 0.08, breadth * 0.2, h * 0.04),
+      segments: [0.25, 0.17, 0.15].map { $0 * thumbScale },
+      radii: [0.17, 0.135, 0.12, 0.105].map { $0 * breadth })
+    fingers =
+      [thumb]
+      + rows.map { f, a, t, n, l, w, split in
+        let r = breadth * w / 2
+        return FingerSpec(
+          finger: f, base: Vec3(palm * a, breadth * t, h * n),
+          segments: split.map { $0 * finger * l }, radii: [r, r * 0.9, r * 0.8, r * 0.7])
+      }
+  }
+
+  func spec(_ finger: Finger) -> FingerSpec { fingers[finger.rawValue] }
+
+  /// 마디 중심 넷(밑동, 관절 둘, 끝). 굽혀도 마디 길이는 그대로다 — 방향만 돌린다.
+  func joints(_ finger: Finger, pose: HandPose) -> [Vec3] {
+    let spec = spec(finger)
+    let bend = pose.bend(finger).map(degrees)
+    let spread = degrees(pose.spread(finger))
+    let palmar = Vec3(0, 0, 1)
+    var d: Vec3
+    var q: Vec3
+    var steps: [Double]
+    if finger == .thumb {
+      d = Vec3(cos(spread), sin(spread), 0) * cos(bend[0]) + palmar * sin(bend[0])
+      // 엄지는 손바닥 평면을 따라 새끼 쪽으로 굽는다(엄지손톱이 옆을 보는 손가락이라서). 손바닥 앞으로 조금 감싼다.
+      let toward = Vec3(0, -1, 0.2)
+      q = normalize(toward - d * dot(toward, d))
+      steps = [0, bend[1], bend[2]]
+    } else {
+      d = Vec3(cos(spread), sin(spread), 0)
+      q = palmar
+      steps = bend
+    }
+    var p = spec.base
+    var points = [p]
+    for (length, angle) in zip(spec.segments, steps) {
+      (d, q) = (d * cos(angle) + q * sin(angle), q * cos(angle) - d * sin(angle))
+      p += d * length
+      points.append(p)
+    }
+    return points
+  }
+
+  /// 손바닥 상자(로컬). 아래 면이 손등(−n), 위 면이 손바닥(+n). 손가락 쪽 끝은 검지·새끼 밑동을 따라 비스듬하다.
+  var palmCorners: [Vec3] {
+    let index = spec(.index)
+    let little = spec(.little)
+    let lateral = (a: index.base.x, t: index.base.y + index.radii[0])
+    let medial = (a: little.base.x, t: little.base.y - little.radii[0])
+    let w = wristHalfWidth
+    let wrist = -length * 0.03
+    return [-1.0, 1].flatMap { side -> [Vec3] in
+      let nw = side * thickness.wrist / 2
+      let nk = side * thickness.knuckle / 2
+      return [
+        Vec3(wrist, -w, nw), Vec3(wrist, w, nw), Vec3(lateral.a, lateral.t, nk),
+        Vec3(medial.a, medial.t, nk),
+      ]
+    }
+  }
+}
+
+/// 손 하나의 3D 세부: 손바닥 상자, 엄지두덩(엄지 손허리뼈)과 손가락 마디 원통, 마디마다 관절 구, 손가락 끝 구,
+/// 손등의 손가락 밑동 줄(곡선). `wrist`·`rotation`은 손 뼈의 원점과 월드 회전이다.
+func handDetail(
+  wrist: Vec3, rotation: Rotation, side: Side, size: HandSize, pose: HandPose
+) -> DetailShapes {
+  let anatomy = HandAnatomy(size)
+  let frame = DetailFrame(origin: wrist, rotation: rotation, axes: HandSize.restAxes(side))
+  var shapes = DetailShapes()
+  shapes.boxes.append(frame.box(anatomy.palmCorners))
+  var knuckles: [Vec3] = []
+  for spec in anatomy.fingers {
+    let joints = anatomy.joints(spec.finger, pose: pose)
+    for i in 0..<3 {
+      shapes.cylinders.append(
+        DetailCylinder(
+          from: frame.point(joints[i]), to: frame.point(joints[i + 1]),
+          fromRadius: spec.radii[i], toRadius: spec.radii[i + 1]))
+    }
+    // 엄지의 CMC는 손바닥 상자 안이라 관절 구를 그리지 않는다 — 명세의 엄지 2마디(MCP·IP)만 표시한다.
+    for i in (spec.finger == .thumb ? 1 : 0)..<3 {
+      shapes.spheres.append(
+        DetailSphere(center: frame.point(joints[i]), radius: spec.radii[i] * 0.75, role: .joint))
+    }
+    let last = normalize(joints[3] - joints[2])
+    shapes.spheres.append(
+      DetailSphere(
+        center: frame.point(joints[3] - last * spec.radii[3]), radius: spec.radii[3], role: .tip))
+    if spec.finger != .thumb {
+      knuckles.append(joints[0] - Vec3(0, 0, spec.radii[0]))
+    }
+  }
+  shapes.curves.append(frame.curve(knuckles))
+  return shapes
+}
