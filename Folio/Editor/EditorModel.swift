@@ -636,6 +636,13 @@ final class EditorModel {
       }
     } catch {
       message = "저장하지 못했습니다: \(error.localizedDescription)"
+      // 고쳐짐 표시를 되살려야 다음 편집이나 앱이 뒤로 갈 때의 저장이 다시 시도한다.
+      // 바로 다시 예약하지 않는 건, 디스크가 찬 동안 실패와 알림이 끝없이 되풀이되기 때문이다.
+      // 그사이 다른 문서가 열렸으면 그 문서에 붙이지 않는다.
+      if sceneSnapshot?.id == scene?.id, characterSnapshot.id == character.id {
+        dirtyLayers.formUnion(layers.keys)
+        documentDirty = true
+      }
     }
     characterIDs = await store.characterIDs()
   }

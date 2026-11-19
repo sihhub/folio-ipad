@@ -121,13 +121,14 @@ actor DocumentStore {
       else { continue }
       try data.write(to: layerDir.appending(path: "\(id.uuidString).png"), options: .atomic)
     }
+    let json = try JSONEncoder().encode(document)
+    try json.write(to: base.appending(path: "document.json"), options: .atomic)
+    // 목록에서 빠진 레이어 그림은 새 document.json이 써진 뒤에만 지운다 — 그 전에 실패하면 옛 문서가 그 그림을 아직 가리킨다.
     let names = Set(keep.map { "\($0.id.uuidString).png" })
     for name in (try? fm.contentsOfDirectory(atPath: fsPath(layerDir))) ?? []
     where !names.contains(name) {
       try? fm.removeItem(at: layerDir.appending(path: name))
     }
-    let json = try JSONEncoder().encode(document)
-    try json.write(to: base.appending(path: "document.json"), options: .atomic)
   }
 
   private func read<D: LayeredDocument & Decodable>(_ type: D.Type, in base: URL) -> (
