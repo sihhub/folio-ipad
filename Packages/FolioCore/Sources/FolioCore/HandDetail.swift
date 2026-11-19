@@ -93,7 +93,7 @@ extension Skeleton {
   var handSize: HandSize {
     HandSize(
       length: length(handTip[.left]! - rest[.leftHand]), wristWidth: 2 * radii(.leftHand).0,
-      heads: lines.heads)
+      heads: detailHeads)
   }
 }
 
@@ -190,24 +190,6 @@ struct HandAnatomy: Sendable {
     }
     return points
   }
-
-  /// 손바닥 상자(로컬). 아래 면이 손등(−n), 위 면이 손바닥(+n). 손가락 쪽 끝은 검지·새끼 밑동을 따라 비스듬하다.
-  var palmCorners: [Vec3] {
-    let index = spec(.index)
-    let little = spec(.little)
-    let lateral = (a: index.base.x, t: index.base.y + index.radii[0])
-    let medial = (a: little.base.x, t: little.base.y - little.radii[0])
-    let w = wristHalfWidth
-    let wrist = -length * 0.03
-    return [-1.0, 1].flatMap { side -> [Vec3] in
-      let nw = side * thickness.wrist / 2
-      let nk = side * thickness.knuckle / 2
-      return [
-        Vec3(wrist, -w, nw), Vec3(wrist, w, nw), Vec3(lateral.a, lateral.t, nk),
-        Vec3(medial.a, medial.t, nk),
-      ]
-    }
-  }
 }
 
 extension HandPose {
@@ -218,8 +200,8 @@ extension HandPose {
   }
 }
 
-/// 손 하나의 3D 세부: 손바닥 상자, 엄지두덩(엄지 손허리뼈)과 손가락 마디 원통, 마디마다 관절 구, 손가락 끝 구,
-/// 손등의 손가락 밑동 줄(곡선). 말아 쥔 손가락들은 마디를 하나씩 그리지 않고 한 덩어리로 묶는다(`curledBundle`).
+/// 손 하나의 3D 세부: 손바닥 덩어리(엄지두덩이 불룩한 면), 손가락마다 마디를 따라 쓸어 만든 면(끝은 둥글게 막힘),
+/// 마디마다 관절 구, 손등의 손가락 밑동 줄(곡선). 말아 쥔 손가락들은 하나씩 그리지 않고 한 덩어리로 묶는다(`curledBundle`).
 /// `wrist`·`rotation`은 손 뼈의 원점과 월드 회전이다.
 func handDetail(
   wrist: Vec3, rotation: Rotation, side: Side, size: HandSize, pose: HandPose
@@ -227,7 +209,7 @@ func handDetail(
   let anatomy = HandAnatomy(size)
   let frame = DetailFrame(origin: wrist, rotation: rotation, axes: HandSize.restAxes(side))
   var shapes = DetailShapes()
-  shapes.boxes.append(frame.box(anatomy.palmCorners))
+  shapes.surfaces.append(palmSweep(anatomy, frame: frame).grid(around: 20, along: 8))
   var knuckles: [Vec3] = []
   var run: [Finger] = []
   for spec in anatomy.fingers {
@@ -241,21 +223,13 @@ func handDetail(
       run = []
     }
     let joints = anatomy.joints(finger, pose: pose)
-    for i in 0..<3 {
-      shapes.cylinders.append(
-        DetailCylinder(
-          from: frame.point(joints[i]), to: frame.point(joints[i + 1]),
-          fromRadius: spec.radii[i], toRadius: spec.radii[i + 1]))
-    }
-    // 엄지의 CMC는 손바닥 상자 안이라 관절 구를 그리지 않는다 — 명세의 엄지 2마디(MCP·IP)만 표시한다.
+    shapes.surfaces.append(
+      fingerSweep(spec, joints: joints, frame: frame).grid(around: 12, along: 11))
+    // 엄지의 CMC는 손바닥 덩어리 안이라 관절 구를 그리지 않는다 — 명세의 엄지 2마디(MCP·IP)만 표시한다.
     for i in (finger == .thumb ? 1 : 0)..<3 {
       shapes.spheres.append(
-        DetailSphere(center: frame.point(joints[i]), radius: spec.radii[i] * 0.75, role: .joint))
+        DetailSphere(center: frame.point(joints[i]), radius: spec.radii[i] * 0.55, role: .joint))
     }
-    let last = normalize(joints[3] - joints[2])
-    shapes.spheres.append(
-      DetailSphere(
-        center: frame.point(joints[3] - last * spec.radii[3]), radius: spec.radii[3], role: .tip))
     if finger != .thumb {
       knuckles.append(joints[0] - Vec3(0, 0, spec.radii[0]))
     }
@@ -268,6 +242,73 @@ func handDetail(
     shapes.curves.append(frame.curve(knuckles, normals: [Vec3(0, 0, -1)]))
   }
   return shapes
+}
+
+/// 손바닥 덩어리: 손목에서 손가락 밑동까지. 엄지 쪽 손바닥(엄지두덩)이 불룩하고 단면은 납작한 둥근 사각형이다.
+/// 로컬 축(a, t, n) 그대로 쓸고 `frame`으로 옮긴다.
+func palmSweep(_ anatomy: HandAnatomy, frame: DetailFrame) -> Sweep {
+  let index = anatomy.spec(.index)
+  let little = anatomy.spec(.little)
+  let lateral = index.base.y + index.radii[0]
+  let medial = little.base.y - little.radii[0]
+  let start = -0.02 * anatomy.length
+  let end = anatomy.palmLength * 0.97
+  let wrist = anatomy.wristHalfWidth
+  let thickness = anatomy.thickness
+  var sweep = Sweep(
+    axis: { t in
+      (Vec3(start + (end - start) * t, (lateral + medial) / 2 * t, 0), Vec3(0, 1, 0), Vec3(0, 0, 1))
+    },
+    range: 0...1,
+    profile: { t in
+      let half = wrist + ((lateral - medial) / 2 - wrist) * smoothstep(0, 0.7, t)
+      let depth = thickness.wrist / 2 + (thickness.knuckle - thickness.wrist) / 2 * t
+      return Section(a: half, b: depth)
+    },
+    placement: .rigid(Placement(frame)))
+  sweep.exponent = 3
+  sweep.lobes = [Lobe(t: 0.3, width: 0.25, angle: 0.6, sharpness: 2, amount: 0.22)]
+  return sweep
+}
+
+/// 손가락 하나: 마디 중심을 잇는 꺾인 축을 따라 쓸고, 끝은 끝마디 반지름만큼 둥글게 막는다 —
+/// 막힌 끝이 마디 끝점(편 가운뎃손가락이면 마네킹의 손끝)에 닿는다.
+func fingerSweep(_ spec: FingerSpec, joints j: [Vec3], frame: DetailFrame) -> Sweep {
+  let lengths = (0..<3).map { simd.length(j[$0 + 1] - j[$0]) }
+  let total = lengths.reduce(0, +)
+  let r = spec.radii
+  func locate(_ t: Double) -> (k: Int, s: Double, d: Double) {
+    let d = t * total
+    var k = 0
+    var acc = 0.0
+    while k < 2 && d > acc + lengths[k] {
+      acc += lengths[k]
+      k += 1
+    }
+    return (k, min(max((d - acc) / max(lengths[k], 1e-12), 0), 1), d)
+  }
+  return Sweep(
+    axis: { t in
+      let (k, s, _) = locate(t)
+      let u = normalize(j[k + 1] - j[k])
+      var e2 = Vec3(0, 0, 1) - u * u.z
+      if simd.length(e2) < 1e-6 { e2 = Vec3(0, 1, 0) - u * u.y }
+      e2 = normalize(e2)
+      return (j[k] + (j[k + 1] - j[k]) * s, normalize(cross(e2, u)), e2)
+    },
+    // 엄지의 손허리뼈는 손바닥 덩어리(엄지두덩) 안에 묻혀 있어 그 바깥부터 쓴다.
+    range: (spec.finger == .thumb ? 0.2 : 0)...1,
+    profile: { t in
+      let (k, s, d) = locate(t)
+      var radius = r[k] + (r[k + 1] - r[k]) * s
+      let fromTip = total - d
+      if fromTip < r[3] {
+        let q = 1 - fromTip / r[3]
+        radius = r[3] * max(0, 1 - q * q).squareRoot()
+      }
+      return Section(a: radius, b: radius * 0.92)
+    },
+    placement: .rigid(Placement(frame)))
 }
 
 /// 말아 쥔 이웃 손가락들의 덩어리. 손가락마다 옆에서 본 단면을 네 모서리로 잡는다:

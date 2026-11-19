@@ -79,17 +79,22 @@ struct ProportionTests {
   }
 }
 
-@Suite("실루엣")
+@Suite("설정화 기초선")
 struct SilhouetteTests {
   @Test(arguments: Format.headsOptions)
   func 머리_끝과_발바닥에_닿고_칸_안에_든다(heads: Double) {
     let unit = Format.headPx(heads: heads)
+    let figures = sheetFigures(proportions: .defaults(heads: heads))
     for panel in Format.panels {
-      let b = bounds(of: silhouette(view: panel.view, proportions: .defaults(heads: heads)))
-      #expect(abs(b.maxY - heads) < 1e-9)
-      #expect(b.minY == 0)
-      #expect(panel.centerX + b.minX * unit > panel.left + 40)
-      #expect(panel.centerX + b.maxX * unit < panel.left + Format.panelWidth - 40)
+      let strokes = figures[panel.view]!
+      let body = bounds(of: strokes)
+      #expect(abs(body.maxY - heads) < 1e-9)
+      #expect(body.minY == 0)
+      // 머리카락 부피(점선)까지 칸 안에 든다.
+      let all = bounds(of: strokes, includingHair: true)
+      #expect(panel.centerX + all.minX * unit > panel.left + 40)
+      #expect(panel.centerX + all.maxX * unit < panel.left + Format.panelWidth - 40)
+      #expect(all.maxY > heads)
     }
   }
 
@@ -109,23 +114,39 @@ struct SilhouetteTests {
     let deg = atan2(arm.wrist.x - arm.shoulder.x, arm.shoulder.y - arm.wrist.y) * 180 / .pi
     #expect(abs(deg - Format.armAngleDegrees) < 1e-9)
   }
-}
 
-@Suite("실루엣 — 고친 비율 (명세 3단계)")
-struct SilhouetteProportionTests {
-  private func polygons(_ view: PanelView, _ p: ProportionSet) -> [[FigurePoint]] {
-    silhouette(view: view, proportions: p).compactMap {
-      if case .polygon(let points) = $0 { return points }
-      return nil
+  @Test(arguments: [3.0, 7, 9])
+  func 그린_A자_자세의_손목은_명세의_팔_줄_위에_있다(heads: Double) {
+    // 설정화 몸은 3D 뼈대를 A자로 세운 것이다 — 손목 관절이 팔 줄(명세의 30°)과 같은 자리여야 기초선과 약속이 맞는다.
+    let p = ProportionSet.defaults(heads: heads)
+    let body = sheetBody(p)
+    for (side, sign) in [(Side.left, 1.0), (.right, -1.0)] {
+      let wrist = body.joint(LimbChain(kind: .arm, side: side).bones[2])
+      let arm = armLine(view: .front, proportions: p)
+      #expect(abs(wrist.x - sign * arm.wrist.x) < 1e-9)
+      #expect(abs(wrist.y - arm.wrist.y) < 1e-9)
+      #expect(abs(wrist.z) < 1e-9)
     }
   }
+}
 
+@Suite("설정화 기초선 — 고친 비율 (명세 3단계)")
+struct SilhouetteProportionTests {
   private func edited(_ heads: Double, factor: Double) -> ProportionSet {
     var p = ProportionSet.defaults(heads: heads)
     for m in [ProportionSet.Measure.shoulderWidth, .hipWidth, .armReach, .hand, .foot] {
       p.set(m, to: p[m] * factor)
     }
     return p
+  }
+
+  /// 관절 표시 원의 가운데(칸 좌표).
+  private func jointCenters(_ view: PanelView, _ p: ProportionSet) -> [FigurePoint] {
+    sheetFigure(view: view, proportions: p).filter { $0.kind == .joint }.map { s in
+      let n = Double(s.points.count)
+      return FigurePoint(
+        x: s.points.map(\.x).reduce(0, +) / n, y: s.points.map(\.y).reduce(0, +) / n)
+    }
   }
 
   @Test func 팔은_어깨_폭의_절반에서_팔_길이만큼_명세의_각도로_뻗는다() {
@@ -147,67 +168,72 @@ struct SilhouetteProportionTests {
   @Test func 손끝은_손목에서_손_크기만큼_더_간다() {
     var p = ProportionSet.defaults(heads: 7)
     p.set(.hand, to: 0.9)
+    let body = sheetBody(p)
     let arm = armLine(view: .front, proportions: p)
     // 손의 긴 축은 가운뎃손가락을 지나므로 그 끝이 팔 줄의 연장선 위, 손목에서 손 크기만큼이다.
-    let tip = SheetHand(view: .front, proportions: p).tip(.middle)
-    let length = hypot(tip.x - arm.shoulder.x, tip.y - arm.shoulder.y)
-    #expect(abs(length - (p.armReach + 0.9)) < 1e-12)
-    // 그 점이 팔 윤곽(팔과 손을 한 줄로 이은 다각형)에 들어 있다.
-    #expect(polygons(.front, p)[1].contains { hypot($0.x - tip.x, $0.y - tip.y) < 1e-12 })
+    let tip = body.handTip(.left)
+    #expect(abs(hypot(tip.x - arm.shoulder.x, tip.y - arm.shoulder.y) - (p.armReach + 0.9)) < 1e-9)
+    // 그린 손(손 선)이 그 끝까지 닿는다.
+    let hand = sheetFigure(view: .front, proportions: p).filter { $0.kind == .hand }
+      .flatMap(\.points)
+    #expect(hand.contains { hypot($0.x - tip.x, $0.y - tip.y) < 0.02 })
   }
 
   @Test(arguments: [3.0, 5, 7, 9])
   func 옆_칸의_발은_발_크기를_따른다(heads: Double) {
     var p = ProportionSet.defaults(heads: heads)
     p.set(.foot, to: p.foot * 1.4)
-    let w = widthScale(heads)
-    let ankle = p.knee * 0.16
-    let foot = polygons(.side, p)[0].filter { $0.y < ankle }
-    // 발끝은 뒤꿈치(0.24 × 폭 비율)에서 발 크기만큼 앞(화면 왼쪽)이다.
-    #expect(abs(foot.map(\.x).min()! - (0.24 * w - p.foot)) < 1e-12)
-    #expect(abs(foot.map(\.x).max()! - 0.24 * w) < 1e-12)
+    let skeleton = Skeleton(proportions: p)
+    let foot = sheetFigure(view: .side, proportions: p).filter { $0.kind == .foot }
+      .flatMap(\.points)
+    // 옆 칸은 앞이 화면 왼쪽: 뒤꿈치가 오른쪽 끝, 엄지발가락 끝이 왼쪽 끝이고 그 사이가 발 크기다.
+    let heel = -skeleton.heel[.left]!.z
+    let toe = -skeleton.toeSole[.left]!.z
+    #expect(abs(foot.map(\.x).max()! - heel) < 0.01 * p.foot)
+    #expect(abs(foot.map(\.x).min()! - toe) < 0.01 * p.foot)
   }
 
   @Test(arguments: [3.0, 5, 7, 9])
-  func 어깨와_골반_폭을_고치면_윤곽이_관절과_함께_옮겨_간다(heads: Double) {
+  func 어깨와_골반_폭을_고치면_관절과_윤곽이_함께_옮겨_간다(heads: Double) {
     let base = ProportionSet.defaults(heads: heads)
     var p = base
     p.set(.shoulderWidth, to: base.shoulderWidth * 1.3)
     p.set(.hipWidth, to: base.hipWidth * 1.4)
-    let (before, after) = (polygons(.front, base)[0], polygons(.front, p)[0])
-    let shoulderMove = (p.shoulderWidth - base.shoulderWidth) / 2
-    let hipMove = (p.hipWidth - base.hipWidth) / 2
-    // 2: 어깨 위(승모근), 8: 허벅지 바깥, 0: 목(그대로).
-    #expect(abs(after[2].x - before[2].x - shoulderMove) < 1e-12)
-    #expect(abs(after[8].x - before[8].x - hipMove) < 1e-12)
-    #expect(after[0] == before[0])
-    #expect(zip(before, after).allSatisfy { $0.y == $1.y })
+    let joints = jointCenters(.front, p)
+    for x in [p.shoulderWidth / 2, -p.shoulderWidth / 2] {
+      #expect(joints.contains { abs($0.x - x) < 1e-6 && abs($0.y - p.shoulder) < 1e-6 })
+    }
+    for x in [p.hipWidth / 2, -p.hipWidth / 2] {
+      #expect(joints.contains { abs($0.x - x) < 1e-6 && abs($0.y - p.crotch) < 1e-6 })
+    }
+    // 팔다리 윤곽이 넓어진 만큼 바깥으로 간다.
+    let width = { (q: ProportionSet) in
+      bounds(of: sheetFigure(view: .front, proportions: q).filter { $0.kind == .limb }).width
+    }
+    #expect(width(p) > width(base))
   }
 
   @Test(arguments: Format.headsOptions)
-  func 폭과_팔다리를_범위_끝까지_고쳐도_몸이_뒤집히지_않고_머리_끝과_발바닥에_닿는다(heads: Double) {
+  func 폭과_팔다리를_범위_끝까지_고쳐도_머리_끝과_발바닥에_닿는다(heads: Double) {
     for factor in [0.5, 1.5] {
       let p = edited(heads, factor: factor)
-      let body = polygons(.front, p)[0]
-      // 오른쪽 절반(가운데 점 앞)은 모두 가운데 선 오른쪽에 있다 — 좁은 골반에서도 다리가 엇갈리지 않는다.
-      let half = body.count / 2
-      #expect(body[..<half].allSatisfy { $0.x > 0 })
       for view in PanelView.allCases {
-        let b = bounds(of: silhouette(view: view, proportions: p))
+        let strokes = sheetFigure(view: view, proportions: p)
+        let b = bounds(of: strokes)
         #expect(abs(b.maxY - heads) < 1e-9)
         #expect(b.minY == 0)
+        #expect(strokes.allSatisfy { $0.points.allSatisfy { $0.x.isFinite && $0.y.isFinite } })
       }
     }
   }
 
   @Test(arguments: Format.headsOptions)
-  func 기본_비율의_실루엣은_높이선_기본값으로_그린_것과_같다(heads: Double) {
-    // 기본값에서는 옮겨 갈 거리가 정확히 0이라 고치기 전과 점 하나하나가 같아야 한다.
+  func 기본_비율에서는_관절이_옮겨_가지_않는다(heads: Double) {
+    // 기본값에서는 옮겨 갈 거리가 정확히 0이라 몸통 덩어리가 등신의 폭 비율 그대로다.
     let p = ProportionSet.defaults(heads: heads)
     let shift = JointShift(p)
-    #expect(shift.shoulder == 0 && shift.hip == 0 && shift.hipRatio == 1)
+    #expect(shift.shoulder == 0 && shift.hip == 0)
     let arm = armLine(view: .front, proportions: p)
-    let expected = 0.75 * widthScale(heads)
-    #expect(Double(arm.shoulder.x) == expected)
+    #expect(Double(arm.shoulder.x) == 0.75 * widthScale(heads))
   }
 }

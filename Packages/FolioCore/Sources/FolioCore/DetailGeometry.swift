@@ -1,76 +1,81 @@
 import Foundation
 import simd
 
-// 장면 마네킹의 세부(손·발·머리) 모양. 모두 장면 3D 좌표(머리 배수, x = 캐릭터의 왼쪽, y = 위, z = 캐릭터의 앞)다.
+// 마네킹 세부(손·발·머리)와 몸 덩어리의 3D 모양. 모두 장면 3D 좌표(머리 배수, x = 캐릭터의 왼쪽, y = 위, z = 캐릭터의 앞)다.
 // 세부 함수는 뼈 원점·월드 회전(`PosedBody.origin`·`rotation`)과 크기만 받는 순수 함수라, 카메라·투영과 따로 검사할 수 있다.
-// 설정화 실루엣도 같은 비율(`HandAnatomy`·`FootAnatomy`·`HeadAnatomy`)을 읽는다 — 두 그림의 손발이 같은 모양으로 보이게.
-
-/// 팔다리 마디처럼 굵기가 변하는 원통. 양 끝은 마디 중심(관절 구의 중심)이다.
-struct DetailCylinder: Sendable, Equatable {
-  let from: Vec3
-  let to: Vec3
-  let fromRadius: Double
-  let toRadius: Double
-}
+// 설정화와 장면은 이 3D 모양을 각자의 보는 쪽(정사영·원근)으로 그린다 — 두 가이드가 같은 해부 구조와 같은 선을 쓰게.
 
 struct DetailSphere: Sendable, Equatable {
-  enum Role: Sendable { case joint, tip, mass }
+  enum Role: Sendable {
+    /// 관절 표시(작은 원).
+    case joint
+    /// 머리 구처럼 윤곽을 긋는 덩어리.
+    case mass
+    /// 긋지 않고 뒤의 선만 가리는 덩어리(목 선이 턱 뒤로 들어가는 곳을 자르려고).
+    case occluder
+  }
   let center: Vec3
   let radius: Double
-  /// 관절 원으로 그릴 것, 손가락 끝처럼 원통 끝을 둥글게 막는 것, 머리 구 같은 덩어리를 나눈다.
   let role: Role
-}
-
-/// 꼭짓점 8개: 아래 면 0–3, 위 면 4–7, 같은 자리끼리(0–4, 1–5 …) 세로 모서리로 잇는다.
-/// 마주 보는 면이 평행하지 않아도 된다 — 손바닥·발등처럼 한쪽이 좁아지는 덩어리를 담으려고.
-struct DetailBox: Sendable, Equatable {
-  let corners: [Vec3]
-
-  static let edges: [(Int, Int)] =
-    [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4)] + (0..<4).map { ($0, $0 + 4) }
+  /// 어떤 선으로 그을지(관절 원). nil이면 담긴 묶음의 종류를 따른다.
+  var kind: GuideStroke.Kind? = nil
 }
 
 struct DetailCurve: Sendable, Equatable {
   let points: [Vec3]
   let closed: Bool
-  /// 점마다 그 점이 놓인 겉면의 바깥 방향(월드). 카메라 반대쪽을 보는 점은 가려진 선으로 그린다 —
-  /// 귀·턱선·주먹 앞면 선처럼 덩어리 겉에 붙은 선이 몸 뒤로 돌아가도 실선으로 엉키지 않게. nil이면 줄기 단위로만 판정한다.
+  /// 점마다 그 점이 놓인 겉면의 바깥 방향(월드). 보는 사람 반대쪽을 보는 점은 가려진 선으로 그린다 —
+  /// 귀·눈·가운데선처럼 덩어리 겉에 붙은 선이 몸 뒤로 돌아가도 실선으로 엉키지 않게. nil이면 줄기 단위로만 판정한다.
   let normals: [Vec3]?
+  /// 어떤 선으로 그을지. nil이면 담긴 묶음의 종류를 따른다.
+  let kind: GuideStroke.Kind?
 
-  init(points: [Vec3], closed: Bool, normals: [Vec3]? = nil) {
+  init(points: [Vec3], closed: Bool, normals: [Vec3]? = nil, kind: GuideStroke.Kind? = nil) {
     self.points = points
     self.closed = closed
     self.normals = normals
+    self.kind = kind
   }
 }
 
+/// 머리카락 부피: 머리 구보다 한 겹 큰 구의 윤곽 가운데 `cut` 면 위쪽만 점선으로 긋는다(얼굴을 덮지 않게).
+struct HairShell: Sendable, Equatable {
+  let center: Vec3
+  let radius: Double
+  let cutPoint: Vec3
+  let cutUp: Vec3
+}
+
 struct DetailShapes: Sendable, Equatable {
-  var cylinders: [DetailCylinder] = []
+  /// 윤곽을 긋는 면.
+  var surfaces: [SurfaceGrid] = []
   var spheres: [DetailSphere] = []
-  var boxes: [DetailBox] = []
   var curves: [DetailCurve] = []
+  var hair: [HairShell] = []
 
   var joints: [DetailSphere] { spheres.filter { $0.role == .joint } }
 
   mutating func append(_ other: DetailShapes) {
-    cylinders += other.cylinders
+    surfaces += other.surfaces
     spheres += other.spheres
-    boxes += other.boxes
     curves += other.curves
+    hair += other.hair
   }
 
   /// 모든 점. 유한한지·어디까지 닿는지 검사할 때 쓴다.
   var allPoints: [Vec3] {
-    cylinders.flatMap { [$0.from, $0.to] } + spheres.map(\.center) + boxes.flatMap(\.corners)
-      + curves.flatMap(\.points)
+    surfaces.flatMap(\.allPoints) + spheres.map(\.center) + curves.flatMap(\.points)
+      + hair.map(\.center)
   }
 
   var isFinite: Bool {
-    (allPoints + curves.flatMap { $0.normals ?? [] }).allSatisfy {
-      $0.x.isFinite && $0.y.isFinite && $0.z.isFinite
-    }
-      && cylinders.allSatisfy { $0.fromRadius.isFinite && $0.toRadius.isFinite }
-      && spheres.allSatisfy { $0.radius.isFinite }
+    let vectors =
+      allPoints + curves.flatMap { $0.normals ?? [] }
+      + surfaces.flatMap {
+        $0.normals.flatMap { $0 }
+      }
+    return vectors.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }
+      && spheres.allSatisfy { $0.radius.isFinite } && hair.allSatisfy { $0.radius.isFinite }
   }
 }
 
@@ -90,16 +95,16 @@ struct DetailFrame: Sendable {
     rotation * (axes.0 * local.x + axes.1 * local.y + axes.2 * local.z)
   }
 
-  func box(_ local: [Vec3]) -> DetailBox { DetailBox(corners: local.map(point)) }
-
   /// `normals`는 점마다의 겉면 바깥 방향(로컬). 하나만 주면 모든 점에 같이 쓴다.
-  func curve(_ local: [Vec3], closed: Bool = false, normals: [Vec3]? = nil) -> DetailCurve {
+  func curve(
+    _ local: [Vec3], closed: Bool = false, normals: [Vec3]? = nil, kind: GuideStroke.Kind? = nil
+  ) -> DetailCurve {
     let world = normals.map { n in
       (n.count == 1 ? Array(repeating: n[0], count: local.count) : n).map {
         normalize(direction($0))
       }
     }
-    return DetailCurve(points: local.map(point), closed: closed, normals: world)
+    return DetailCurve(points: local.map(point), closed: closed, normals: world, kind: kind)
   }
 }
 

@@ -3,7 +3,7 @@ import CoreText
 import FolioCore
 import Foundation
 
-/// 기초선 레이어(높이선·칸·실루엣)를 RGBA(미리 곱한 알파)로 그린다.
+/// 기초선 레이어(높이선·칸·작화 밑그림 몸)를 RGBA(미리 곱한 알파)로 그린다.
 /// 비율 손잡이를 끄는 동안 메인 스레드 밖에서 다시 그리므로 UIKit을 쓰지 않는다.
 nonisolated enum GuideImage {
   private static let blue = (r: 0.184, g: 0.365, b: 0.541)
@@ -11,11 +11,6 @@ nonisolated enum GuideImage {
   private static var line: CGColor { color(blue, 1) }
   private static var guide: CGColor { color(blue, 0.55) }
   private static var panelLine: CGColor { color(blue, 0.22) }
-  private static var figureFill: CGColor { color((0.588, 0.549, 0.49), 0.16) }
-  private static var figureLine: CGColor { color((0.412, 0.373, 0.333), 0.7) }
-  private static var figureDetail: CGColor { color((0.412, 0.373, 0.333), 0.55) }
-  /// 관절 표시는 윤곽과 다른 따뜻한 색으로 — 마디가 많은 손에서도 윤곽선과 섞이지 않게.
-  private static var jointMark: CGColor { color((0.663, 0.388, 0.275), 0.8) }
 
   private static func color(_ c: (Double, Double, Double), _ alpha: Double) -> CGColor {
     CGColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: alpha)
@@ -28,6 +23,7 @@ nonisolated enum GuideImage {
     let w = Int((Double(Format.canvasWidth) * scale).rounded())
     let h = Int((Double(Format.canvasHeight) * scale).rounded())
     var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    let figures = sheetFigures(proportions: proportions)
     bytes.withUnsafeMutableBytes { buffer in
       guard
         let ctx = CGContext(
@@ -42,7 +38,9 @@ nonisolated enum GuideImage {
       #if DEBUG
         zoomForDemo(ctx)
       #endif
-      for panel in Format.panels { drawFigure(ctx, panel: panel, proportions: proportions) }
+      for panel in Format.panels {
+        drawFigure(ctx, panel: panel, heads: proportions.heads, strokes: figures[panel.view] ?? [])
+      }
       drawPanels(ctx)
       drawHeightLines(ctx, lines: proportions.lines)
     }
@@ -120,90 +118,26 @@ nonisolated enum GuideImage {
     ctx.restoreGState()
   }
 
-  private static func drawFigure(_ ctx: CGContext, panel: Panel, proportions: ProportionSet) {
-    let heads = proportions.heads
+  /// 칸 하나의 기초선. 획 모양과 색은 장면 구도 가이드와 같은 것(`GuidePencil`)을 쓴다.
+  private static func drawFigure(
+    _ ctx: CGContext, panel: Panel, heads: Double, strokes: [FigureStroke]
+  ) {
     let unit = Format.headPx(heads: heads)
     let toPx = { (p: FigurePoint) in
       CGPoint(x: panel.centerX + p.x * unit, y: Format.heightToY(p.y, heads: heads))
     }
-    let shapes = silhouette(view: panel.view, proportions: proportions)
-    let head = CGMutablePath()
-    let body = CGMutablePath()
-    let details = CGMutablePath()
-    let joints = CGMutablePath()
-    for shape in shapes {
-      switch shape {
-      case .ellipse(let c, let rx, let ry):
-        let center = toPx(c)
-        head.addEllipse(
-          in: CGRect(
-            x: center.x - rx * unit, y: center.y - ry * unit, width: rx * 2 * unit,
-            height: ry * 2 * unit))
-      case .polygon(let points):
-        addSmoothClosed(body, clockwise(points.map(toPx)))
-      case .detail(let points, let closed):
-        if closed {
-          addSmoothClosed(details, points.map(toPx))
-        } else {
-          addSmoothOpen(details, points.map(toPx))
-        }
-      case .joint(let c, let r):
-        let center = toPx(c)
-        joints.addEllipse(
-          in: CGRect(
-            x: center.x - r * unit, y: center.y - r * unit, width: 2 * r * unit,
-            height: 2 * r * unit))
-      }
-    }
     ctx.saveGState()
     // 팔다리를 범위 끝까지 늘이면 칸을 넘을 수 있다 — 옆 칸 그림과 겹치지 않게 제 칸 안에만 그린다.
     ctx.clip(to: panel.rect)
-    ctx.setFillColor(figureFill)
-    ctx.setStrokeColor(figureLine)
-    ctx.setLineWidth(4)
-    ctx.setLineJoin(.round)
-    ctx.setLineCap(.round)
-    ctx.addPath(head)
-    ctx.drawPath(using: .fillStroke)
-    ctx.saveGState()
-    // 목 윗부분이 얼굴 안에서 겹쳐 진해지거나 윤곽이 보이지 않게 머리 바깥만 칠한다.
-    let outside = CGMutablePath()
-    outside.addRect(Format.canvasRect)
-    outside.addPath(head)
-    ctx.addPath(outside)
-    ctx.clip(using: .evenOdd)
-    // 몸과 팔은 감는 방향을 맞춰 두어 한 번에 칠해야 겹친 곳이 진해지지 않는다.
-    ctx.addPath(body)
-    ctx.fillPath(using: .winding)
-    ctx.addPath(body)
-    ctx.strokePath()
-    ctx.restoreGState()
-    // 세부 선은 머리 위에도 긋는다 — 옆 칸의 귀는 머리 윤곽 안에 있다.
-    ctx.setLineWidth(2.5)
-    ctx.setStrokeColor(figureDetail)
-    ctx.addPath(details)
-    ctx.strokePath()
-    ctx.setStrokeColor(jointMark)
-    ctx.addPath(joints)
-    ctx.strokePath()
-    ctx.restoreGState()
-  }
-
-  /// 열린 선도 닫힌 윤곽과 같은 2차 곡선으로 — 처음과 끝 점은 그대로 지난다.
-  private static func addSmoothOpen(_ path: CGMutablePath, _ points: [CGPoint]) {
-    guard let first = points.first, points.count > 1 else { return }
-    path.move(to: first)
-    if points.count > 2 {
-      for i in 1..<(points.count - 1) {
-        let next = points[i + 1]
-        let end =
-          i == points.count - 2
-          ? next : CGPoint(x: (points[i].x + next.x) / 2, y: (points[i].y + next.y) / 2)
-        path.addQuadCurve(to: end, control: points[i])
-      }
-    } else {
-      path.addLine(to: points[1])
+    let ordered = strokes.enumerated().sorted {
+      (GuidePencil.layer($0.element.kind), $0.offset)
+        < (GuidePencil.layer($1.element.kind), $1.offset)
     }
+    for (_, stroke) in ordered {
+      GuidePencil.draw(
+        ctx, stroke.points.map(toPx), closed: stroke.closed, ink: GuideInk.of(stroke.kind))
+    }
+    ctx.restoreGState()
   }
 
   #if DEBUG
@@ -220,31 +154,8 @@ nonisolated enum GuideImage {
       ctx.scaleBy(x: s, y: s)
       ctx.translateBy(x: -(v[0] + v[2] / 2), y: -(v[1] + v[3] / 2))
     }
+
   #endif
-
-  /// 몸과 팔 다각형의 감는 방향을 하나로 맞춘다 — 방향이 다르면 겹친 곳이 구멍으로 남는다.
-  private static func clockwise(_ points: [CGPoint]) -> [CGPoint] {
-    var area = 0.0
-    for i in points.indices {
-      let a = points[i]
-      let b = points[(i + 1) % points.count]
-      area += a.x * b.y - b.x * a.y
-    }
-    return area >= 0 ? points : points.reversed()
-  }
-
-  /// 점 사이 중점을 지나는 2차 곡선 — 점들의 볼록 껍질을 벗어나지 않아 발바닥 0을 넘지 않는다.
-  private static func addSmoothClosed(_ path: CGMutablePath, _ points: [CGPoint]) {
-    let n = points.count
-    func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
-      CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-    }
-    path.move(to: mid(points[n - 1], points[0]))
-    for i in 0..<n {
-      path.addQuadCurve(to: mid(points[i], points[(i + 1) % n]), control: points[i])
-    }
-    path.closeSubpath()
-  }
 
   private static func vertical(_ ctx: CGContext, x: Double, from y0: Double, to y1: Double) {
     ctx.move(to: CGPoint(x: x, y: y0))

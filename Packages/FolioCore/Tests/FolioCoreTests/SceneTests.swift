@@ -392,11 +392,17 @@ struct SceneMannequinStrokeTests {
     #expect(hiddenShare(SceneSettings(motion: .lookBack, direction: 0)) < 0.05)
   }
 
-  @Test func 몸통_상자는_세_면이_보이면_모서리_셋이_가려진다() {
+  @Test func 몸통은_달걀_그릇_허리_윤곽과_옅은_안쪽_보조선으로_긋는다() {
     let guide = sceneGuide(SceneSettings(direction: 30), proportions: .defaults(heads: 7))
+    // 가슴 달걀·골반 그릇은 닫힌 윤곽, 허리는 양옆 두 줄, 어깨선 둘 — 몸통 윤곽은 가려지지 않는다.
     let torso = strokes(guide, [.torso])
-    #expect(torso.count == 24)
-    #expect(torso.filter(\.isBehind).count == 6)
+    #expect(torso.filter(\.closed).count >= 1)
+    #expect(torso.count >= 6)
+    #expect(torso.allSatisfy { !$0.isBehind })
+    // 척추·가운데선·골반 테두리·빗장뼈. 골반 테두리는 뒤쪽 반이 가려진다.
+    let construction = strokes(guide, [.construction])
+    #expect(construction.contains { !$0.isBehind } && construction.contains { $0.isBehind })
+    #expect(GuideInk.of(.construction).alpha < GuideInk.of(.torso).alpha)
   }
 
   @Test func 행동선은_머리에서_디딤발까지_한_줄로_잇는다() {
@@ -423,14 +429,15 @@ struct SceneMannequinStrokeTests {
     let guide = sceneGuide(SceneSettings(), proportions: .defaults(heads: 7))
     for kind in [
       GuideStroke.Kind.actionLine, .head, .faceCross, .torso, .limb, .joint, .headDetail, .hand,
-      .foot,
+      .foot, .hair, .construction,
     ] {
       #expect(!strokes(guide, [kind]).isEmpty)
     }
-    #expect(strokes(guide, [.head]).count == 1)
-    #expect(strokes(guide, [.head])[0].closed)
-    // 위팔·아래팔·허벅지·정강이 8마디 × 양옆 두 줄 + 목 두 줄(손·발은 세부 모양으로 그린다), 관절 12개.
-    #expect(strokes(guide, [.limb]).count == 18)
+    // 머리 원은 닫힌 선 하나, 그 아래 턱선(얼굴 쐐기 윤곽)은 열린 선이다.
+    #expect(strokes(guide, [.head]).filter(\.closed).count == 1)
+    #expect(strokes(guide, [.head]).contains { !$0.closed })
+    // 위팔·아래팔·허벅지·정강이 8마디와 목이 각각 윤곽을 낸다. 관절 12개.
+    #expect(strokes(guide, [.limb]).count >= 9)
     #expect(strokes(guide, [.joint]).count == 12)
   }
 
@@ -440,12 +447,16 @@ struct SceneMannequinStrokeTests {
     #expect(preset(.jump).hands[.left] == .open)
     #expect(preset(.stand).hands.isEmpty && preset(.stand).toeBend.isEmpty)
     #expect((preset(.run).toeBend[.right] ?? 0) > 0)
-    // 가리키기의 오른손은 검지만 편다 — 왼손(느슨히 굽힘)보다 원통이 적고, 말아 쥔 손가락 묶음이 있다.
+    // 가리키기의 오른손은 검지만 편다 — 손가락 관절 표시가 엄지·검지 다섯 개뿐이고(왼손은 느슨히 굽혀 열넷),
+    // 말아 쥔 손가락 묶음이 있다.
     let d = drawing(SceneSettings(motion: .point, direction: 30))
-    let right = d.detailStrokes(LimbChain(kind: .arm, side: .right))
-    let left = d.detailStrokes(LimbChain(kind: .arm, side: .left))
-    #expect(right.count < left.count)
-    #expect(right.allSatisfy { $0.kind == .hand } && left.allSatisfy { $0.kind == .hand })
+    func knuckles(_ side: Side) -> Int {
+      d.chainStrokes(LimbChain(kind: .arm, side: side)).filter {
+        $0.kind == .hand && $0.closed && $0.points.count == 20
+      }.count
+    }
+    #expect(knuckles(.right) == 5)
+    #expect(knuckles(.left) == 14)
   }
 
   @Test func 머리_세부는_반대쪽_귀와_뒤통수_쪽_선이_가려진_선이다() {
@@ -459,15 +470,15 @@ struct SceneMannequinStrokeTests {
   }
 
   @Test func 주먹은_마디를_하나씩_긋지_않고_한_덩어리로_긋는다() {
-    // 달리기의 두 주먹: 엄지 원통(3마디 × 양옆) + 손바닥 상자 12모서리 + 덩어리 곡선. 손가락 원통은 없다.
+    // 달리기의 두 주먹: 손바닥 면 + 엄지 면 + 덩어리 곡선. 네 손가락 면은 없다.
     let d = drawing(SceneSettings(motion: .run, direction: 30))
     for side in Side.allCases {
-      let hand = d.detailStrokes(LimbChain(kind: .arm, side: side))
+      let hand = d.chainStrokes(LimbChain(kind: .arm, side: side)).filter { $0.kind == .hand }
       let shapes = handDetail(
         wrist: d.body.joint(LimbChain(kind: .arm, side: side).bones[2]),
         rotation: d.body.rotation[LimbChain(kind: .arm, side: side).bones[2]], side: side,
         size: d.body.skeleton.handSize, pose: HandShape.fist.pose)
-      #expect(shapes.cylinders.count == 3)
+      #expect(shapes.surfaces.count == 2)
       #expect(shapes.joints.count == 2)
       #expect(!hand.isEmpty)
     }
@@ -535,13 +546,17 @@ struct SceneProportionTests {
     }
   }
 
-  @Test func 몸통_덩어리는_어깨_폭과_함께_넓어진다() {
-    let base = Skeleton(proportions: .defaults(heads: 7)).blocks
+  @Test func 몸통_덩어리는_어깨_폭과_골반_폭을_따라_넓어진다() {
+    let base = Skeleton(proportions: .defaults(heads: 7))
     let p = edited(7)
-    let wide = Skeleton(proportions: p).blocks
+    let wide = Skeleton(proportions: p)
     let move = (p.shoulderWidth - ProportionSet.defaults(heads: 7).shoulderWidth) / 2
-    #expect(abs(wide[0].topHalf.x - base[0].topHalf.x - move) < 1e-12)
-    #expect(wide[1].bottomHalf.x > base[1].bottomHalf.x)
+    // 가슴 달걀은 어깨가 옮겨 간 만큼의 일부(0.3)만 넓어진다 — 다 따라가면 어깨 관절보다 넓어진다.
+    #expect(abs(wide.torsoSize.ribHalfWidth - base.torsoSize.ribHalfWidth - 0.3 * move) < 1e-12)
+    #expect(wide.torsoSize.pelvisHalfWidth > base.torsoSize.pelvisHalfWidth)
+    // 카메라가 들어가면 안 되는 상자도 함께 넓어진다.
+    #expect(wide.blocks[0].topHalf.x > base.blocks[0].topHalf.x)
+    #expect(wide.blocks[1].bottomHalf.x > base.blocks[1].bottomHalf.x)
   }
 
   @Test(arguments: Motion.allCases)
