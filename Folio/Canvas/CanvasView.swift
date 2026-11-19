@@ -66,18 +66,20 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
 
   private var fitZoom: CGFloat {
     let margin: CGFloat = 24
+    let canvas = model.renderer.canvasSize
     return min(
-      (bounds.width - margin * 2) / CGFloat(Format.canvasWidth),
-      (bounds.height - margin * 2) / CGFloat(Format.canvasHeight))
+      (bounds.width - margin * 2) / canvas.width, (bounds.height - margin * 2) / canvas.height)
   }
 
+  /// 문서를 바꾸면 캔버스 크기도 바뀌므로 그때마다 다시 맞춘다.
   func fit() {
+    guard bounds.width > 0, bounds.height > 0 else { return }
     let zoom = fitZoom
+    let canvas = model.renderer.canvasSize
     viewTransform = ViewTransform(
       zoom: zoom,
       offset: CGPoint(
-        x: (bounds.width - CGFloat(Format.canvasWidth) * zoom) / 2,
-        y: (bounds.height - CGFloat(Format.canvasHeight) * zoom) / 2))
+        x: (bounds.width - canvas.width * zoom) / 2, y: (bounds.height - canvas.height * zoom) / 2))
     setNeedsDisplay()
   }
 
@@ -185,7 +187,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       zoom: viewTransform.zoom * s,
       offset: CGPoint(x: viewTransform.offset.x * s, y: viewTransform.offset.y * s))
     model.renderer.draw(
-      to: drawable.texture, passDescriptor: pass, transform: pixels, scene: model.scene
+      to: drawable.texture, passDescriptor: pass, transform: pixels, content: model.content
     ) { $0.present(drawable) }
   }
 }

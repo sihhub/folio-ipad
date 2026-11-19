@@ -1,7 +1,9 @@
 import FolioCore
 import Foundation
 
-/// 앱 안 저장소: Documents/Characters/<id>/document.json · layers/<레이어 id>.png, Documents/brushes.json · BrushTips/.
+/// 앱 안 저장소: Documents/Characters/<id>/document.json · layers/<레이어 id>.png,
+/// 장면은 Characters/<id>/scenes/<장면 id>/document.json · layers/<레이어 id>.png,
+/// 그리고 Documents/brushes.json · BrushTips/.
 /// 저장은 이 actor 하나로만 해서 같은 파일을 동시에 쓰지 않는다.
 actor DocumentStore {
   private let root: URL
@@ -15,40 +17,124 @@ actor DocumentStore {
   private var tipsDir: URL { root.appending(path: "BrushTips", directoryHint: .isDirectory) }
   private var brushesFile: URL { root.appending(path: "brushes.json") }
 
+  /// `URL.path()`는 기본으로 퍼센트 인코딩해서, 그대로 넘기면 FileManager가 한글 이름 폴더를 찾지 못한다.
+  private func fsPath(_ url: URL) -> String { url.path(percentEncoded: false) }
+
   private func dir(_ id: String) -> URL {
     charactersDir.appending(path: id, directoryHint: .isDirectory)
   }
 
+  private func scenesDir(_ characterID: String) -> URL {
+    dir(characterID).appending(path: "scenes", directoryHint: .isDirectory)
+  }
+
+  /// 둘 다 사용자 입력에서 온 이름이라, 캐릭터 폴더 밖으로 나가는 경로가 되지 않게 먼저 확인한다.
+  private func sceneDir(_ characterID: String, _ sceneID: String) -> URL? {
+    guard CharacterDocument.isValidID(characterID), SceneDocument.isValidID(sceneID) else {
+      return nil
+    }
+    return scenesDir(characterID).appending(path: sceneID, directoryHint: .isDirectory)
+  }
+
   func characterIDs() -> [String] {
-    let items = (try? fm.contentsOfDirectory(atPath: charactersDir.path())) ?? []
-    return items.filter { fm.fileExists(atPath: dir($0).appending(path: "document.json").path()) }
+    let items = (try? fm.contentsOfDirectory(atPath: fsPath(charactersDir))) ?? []
+    return items.filter { fm.fileExists(atPath: fsPath(dir($0).appending(path: "document.json"))) }
       .sorted()
   }
 
+  // MARK: 설정화
+
   /// `layers`에는 바뀐 레이어만 넣는다. 문서에 없는 레이어 파일은 지운다.
   func save(_ document: CharacterDocument, layers: [UUID: [UInt8]]) throws {
-    let base = dir(document.id)
+    try write(
+      document, layers: layers, keep: document.layers, width: Format.canvasWidth,
+      height: Format.canvasHeight, in: dir(document.id))
+  }
+
+  func load(_ id: String) -> (CharacterDocument, [UUID: Data])? {
+    read(CharacterDocument.self, in: dir(id))
+  }
+
+  // MARK: 장면
+
+  /// 그 캐릭터의 장면들, 이름 순.
+  func scenes(characterID: String) -> [SceneDocument] {
+    guard CharacterDocument.isValidID(characterID) else { return [] }
+    let base = scenesDir(characterID)
+    let items = (try? fm.contentsOfDirectory(atPath: fsPath(base))) ?? []
+    return items.compactMap { id -> SceneDocument? in
+      guard SceneDocument.isValidID(id),
+        let json = try? Data(contentsOf: base.appending(path: "\(id)/document.json")),
+        let scene = try? JSONDecoder().decode(SceneDocument.self, from: json), scene.id == id
+      else { return nil }
+      return scene
+    }
+    .sorted {
+      switch $0.name.localizedStandardCompare($1.name) {
+      case .orderedAscending: true
+      case .orderedDescending: false
+      case .orderedSame: $0.id < $1.id
+      }
+    }
+  }
+
+  func saveScene(_ scene: SceneDocument, layers: [UUID: [UInt8]]) throws {
+    guard let base = sceneDir(scene.characterID, scene.id) else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    let size = scene.canvasSize
+    try write(
+      scene, layers: layers, keep: scene.layers, width: size.width, height: size.height, in: base)
+  }
+
+  func loadScene(characterID: String, id: String) -> (SceneDocument, [UUID: Data])? {
+    guard let base = sceneDir(characterID, id) else { return nil }
+    return read(SceneDocument.self, in: base)
+  }
+
+  /// 열려 있지 않은 장면의 이름만 바꾼다(그림 파일은 건드리지 않는다).
+  func renameScene(characterID: String, id: String, to name: String) throws {
+    guard let base = sceneDir(characterID, id) else { return }
+    let file = base.appending(path: "document.json")
+    var scene = try JSONDecoder().decode(SceneDocument.self, from: Data(contentsOf: file))
+    scene.name = name
+    try JSONEncoder().encode(scene).write(to: file, options: .atomic)
+  }
+
+  func deleteScene(characterID: String, id: String) throws {
+    guard let base = sceneDir(characterID, id) else { return }
+    try fm.removeItem(at: base)
+  }
+
+  // MARK: 공통
+
+  private func write(
+    _ document: some Encodable, layers: [UUID: [UInt8]], keep: [LayerInfo], width: Int, height: Int,
+    in base: URL
+  ) throws {
     let layerDir = base.appending(path: "layers", directoryHint: .isDirectory)
     try fm.createDirectory(at: layerDir, withIntermediateDirectories: true)
     for (id, rgba) in layers {
-      guard
-        let data = PNG.encode(rgba: rgba, width: Format.canvasWidth, height: Format.canvasHeight)
+      // 다른 크기 문서의 픽셀이 섞여 들어오면 그림이 깨진 채 저장되므로 쓰지 않는다.
+      guard rgba.count == width * height * 4,
+        let data = PNG.encode(rgba: rgba, width: width, height: height)
       else { continue }
       try data.write(to: layerDir.appending(path: "\(id.uuidString).png"), options: .atomic)
     }
-    let keep = Set(document.layers.map { "\($0.id.uuidString).png" })
-    for name in (try? fm.contentsOfDirectory(atPath: layerDir.path())) ?? []
-    where !keep.contains(name) {
+    let names = Set(keep.map { "\($0.id.uuidString).png" })
+    for name in (try? fm.contentsOfDirectory(atPath: fsPath(layerDir))) ?? []
+    where !names.contains(name) {
       try? fm.removeItem(at: layerDir.appending(path: name))
     }
     let json = try JSONEncoder().encode(document)
     try json.write(to: base.appending(path: "document.json"), options: .atomic)
   }
 
-  func load(_ id: String) -> (CharacterDocument, [UUID: Data])? {
-    let base = dir(id)
+  private func read<D: LayeredDocument & Decodable>(_ type: D.Type, in base: URL) -> (
+    D, [UUID: Data]
+  )? {
     guard let json = try? Data(contentsOf: base.appending(path: "document.json")),
-      let document = try? JSONDecoder().decode(CharacterDocument.self, from: json)
+      let document = try? JSONDecoder().decode(D.self, from: json)
     else { return nil }
     var layers: [UUID: Data] = [:]
     for layer in document.layers {
@@ -57,6 +143,8 @@ actor DocumentStore {
     }
     return (document, layers)
   }
+
+  // MARK: 브러시
 
   func loadBrushes() -> [Brush]? {
     guard let data = try? Data(contentsOf: brushesFile) else { return nil }

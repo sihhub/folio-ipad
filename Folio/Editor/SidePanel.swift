@@ -15,7 +15,7 @@ struct SidePanel: View {
       }
       ScrollView {
         VStack(spacing: 2) {
-          ForEach(model.document.layers.reversed()) { layerRow($0) }
+          ForEach(model.page.layers.reversed()) { layerRow($0) }
           guideRow
         }
         .padding(8)
@@ -78,7 +78,7 @@ struct SidePanel: View {
   }
 
   private func layerRow(_ layer: LayerInfo) -> some View {
-    let selected = layer.id == model.document.activeLayerID
+    let selected = layer.id == model.page.activeLayerID
     return HStack(spacing: 10) {
       Button(layer.isVisible ? "숨기기" : "보이기", systemImage: layer.isVisible ? "eye" : "eye.slash") {
         model.updateLayer(layer.id) { $0.isVisible.toggle() }
@@ -104,15 +104,15 @@ struct SidePanel: View {
       Button("위로", systemImage: "arrow.up") { model.moveLayer(layer.id, by: 1) }
       Button("아래로", systemImage: "arrow.down") { model.moveLayer(layer.id, by: -1) }
       Button("삭제", systemImage: "trash", role: .destructive) { deleting = layer }
-        .disabled(model.document.layers.count < 2)
+        .disabled(model.page.layers.count < 2)
     }
   }
 
   private var guideRow: some View {
     HStack(spacing: 10) {
-      Image(systemName: model.document.guideVisible ? "eye" : "eye.slash")
+      Image(systemName: model.page.guideVisible ? "eye" : "eye.slash")
         .foregroundStyle(.secondary)
-      Text("기초선").foregroundStyle(.secondary)
+      Text(model.isScene ? "구도 가이드" : "기초선").foregroundStyle(.secondary)
       Spacer()
       Text("추출 안 함").font(.caption).foregroundStyle(.secondary)
     }

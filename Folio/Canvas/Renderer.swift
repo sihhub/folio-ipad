@@ -53,10 +53,13 @@ final class Renderer {
   private let commitErasePipeline: MTLRenderPipelineState
   private let linearSampler: MTLSamplerState
 
-  let canvasSize = CGSize(width: Format.canvasWidth, height: Format.canvasHeight)
+  /// 열린 문서의 캔버스 px. 설정화는 명세 「캔버스」의 고정값, 장면은 고른 화면 비율의 크기다.
+  private(set) var width = Format.canvasWidth
+  private(set) var height = Format.canvasHeight
+  var canvasSize: CGSize { CGSize(width: width, height: height) }
   private var layers: [UUID: MTLTexture] = [:]
   private var guideTexture: MTLTexture?
-  private let strokeTexture: MTLTexture
+  private var strokeTexture: MTLTexture
   private var tipTexture: MTLTexture
 
   private var activeStroke:
@@ -127,15 +130,16 @@ final class Renderer {
     s.mipFilter = .linear
     linearSampler = device.makeSamplerState(descriptor: s)!
 
-    strokeTexture = try Self.makeTexture(device, format: .r8Unorm, mipmapped: false)
+    strokeTexture = try Self.makeTexture(
+      device, format: .r8Unorm, mipmapped: false, width: Format.canvasWidth,
+      height: Format.canvasHeight)
     tipTexture = try Self.makeTip(device, alpha: roundTipAlpha(size: 128, hardness: 0.8), size: 128)
   }
 
   private let exportPipeline: MTLRenderPipelineState
 
   private static func makeTexture(
-    _ device: MTLDevice, format: MTLPixelFormat, mipmapped: Bool,
-    width: Int = Format.canvasWidth, height: Int = Format.canvasHeight
+    _ device: MTLDevice, format: MTLPixelFormat, mipmapped: Bool, width: Int, height: Int
   ) throws -> MTLTexture {
     let d = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: format, width: width, height: height, mipmapped: mipmapped)
@@ -159,19 +163,36 @@ final class Renderer {
     return t
   }
 
+  private func makeCanvasTexture(_ format: MTLPixelFormat, mipmapped: Bool) throws -> MTLTexture {
+    try Self.makeTexture(device, format: format, mipmapped: mipmapped, width: width, height: height)
+  }
+
+  /// 다른 문서를 열 때 — 지금 레이어·기초선 텍스처와 되돌리기 기록을 모두 놓고 새 크기로 바꾼다.
+  /// 장면 캔버스는 레이어 한 장이 수십 MB라, 이전 문서의 것을 쥔 채로 새 텍스처를 만들지 않는다.
+  func reset(width: Int, height: Int) throws {
+    activeStroke = nil
+    removeAllLayers()
+    guideTexture = nil
+    guard width != self.width || height != self.height else { return }
+    let stroke = try Self.makeTexture(
+      device, format: .r8Unorm, mipmapped: false, width: width, height: height)
+    self.width = width
+    self.height = height
+    strokeTexture = stroke
+  }
+
   // MARK: 레이어
 
   func setLayer(_ id: UUID, image: CGImage?) throws {
-    let texture = try layers[id] ?? Self.makeTexture(device, format: .rgba8Unorm, mipmapped: true)
+    let texture = try layers[id] ?? makeCanvasTexture(.rgba8Unorm, mipmapped: true)
     layers[id] = texture
-    var bytes = [UInt8](repeating: 0, count: Format.canvasWidth * Format.canvasHeight * 4)
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
     if let image {
       bytes.withUnsafeMutableBytes { buffer in
         guard
           let ctx = CGContext(
-            data: buffer.baseAddress, width: Format.canvasWidth, height: Format.canvasHeight,
-            bitsPerComponent: 8, bytesPerRow: Format.canvasWidth * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return }
         ctx.draw(image, in: CGRect(origin: .zero, size: canvasSize))
@@ -179,8 +200,8 @@ final class Renderer {
     }
     bytes.withUnsafeBytes {
       texture.replace(
-        region: MTLRegionMake2D(0, 0, Format.canvasWidth, Format.canvasHeight), mipmapLevel: 0,
-        withBytes: $0.baseAddress!, bytesPerRow: Format.canvasWidth * 4)
+        region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+        withBytes: $0.baseAddress!, bytesPerRow: width * 4)
     }
     generateMipmaps(texture)
   }
@@ -201,22 +222,30 @@ final class Renderer {
   func layerBytes(_ id: UUID) -> [UInt8]? {
     guard let texture = layers[id] else { return nil }
     lastCommandBuffer?.waitUntilCompleted()
-    var bytes = [UInt8](repeating: 0, count: Format.canvasWidth * Format.canvasHeight * 4)
+    return readBytes(texture)
+  }
+
+  private func readBytes(_ texture: MTLTexture) -> [UInt8] {
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
     bytes.withUnsafeMutableBytes {
       texture.getBytes(
-        $0.baseAddress!, bytesPerRow: Format.canvasWidth * 4,
-        from: MTLRegionMake2D(0, 0, Format.canvasWidth, Format.canvasHeight), mipmapLevel: 0)
+        $0.baseAddress!, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height),
+        mipmapLevel: 0)
     }
     return bytes
   }
 
-  func setGuide(rgba: [UInt8]) throws {
-    let texture = try guideTexture ?? Self.makeTexture(device, format: .rgba8Unorm, mipmapped: true)
+  /// 크기가 지금 캔버스와 다르면 버린다 — 다른 문서를 열기 전에 그리기 시작한 가이드가 늦게 올 수 있어서.
+  func setGuide(rgba: [UInt8], width: Int, height: Int) throws {
+    guard width == self.width, height == self.height, rgba.count == width * height * 4 else {
+      return
+    }
+    let texture = try guideTexture ?? makeCanvasTexture(.rgba8Unorm, mipmapped: true)
     guideTexture = texture
     rgba.withUnsafeBytes {
       texture.replace(
-        region: MTLRegionMake2D(0, 0, Format.canvasWidth, Format.canvasHeight), mipmapLevel: 0,
-        withBytes: $0.baseAddress!, bytesPerRow: Format.canvasWidth * 4)
+        region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+        withBytes: $0.baseAddress!, bytesPerRow: width * 4)
     }
     generateMipmaps(texture)
   }
@@ -392,7 +421,8 @@ final class Renderer {
 
   // MARK: 화면
 
-  struct Scene {
+  /// 화면에 그릴 것: 그림 레이어와 그 아래 기초선(설정화) 또는 구도 가이드(장면).
+  struct Content {
     var layers: [LayerInfo]
     var guideVisible: Bool
     var guideOpacity: Double
@@ -400,7 +430,7 @@ final class Renderer {
 
   func draw(
     to drawable: MTLTexture, passDescriptor: MTLRenderPassDescriptor, transform: ViewTransform,
-    scene: Scene, present: (MTLCommandBuffer) -> Void
+    content: Content, present: (MTLCommandBuffer) -> Void
   ) {
     guard let cb = queue.makeCommandBuffer() else { return }
     encodePendingStamps(cb)
@@ -427,10 +457,10 @@ final class Renderer {
     enc.setRenderPipelineState(layerPipeline)
     enc.setFragmentSamplerState(linearSampler, index: 0)
     enc.setFragmentTexture(strokeTexture, index: 1)
-    if scene.guideVisible, let guide = guideTexture {
-      drawLayer(enc, guide, style: LayerStyle(opacity: Float(scene.guideOpacity)))
+    if content.guideVisible, let guide = guideTexture {
+      drawLayer(enc, guide, style: LayerStyle(opacity: Float(content.guideOpacity)))
     }
-    for info in scene.layers where info.isVisible {
+    for info in content.layers where info.isVisible {
       guard let texture = layers[info.id] else { continue }
       var style = LayerStyle(opacity: Float(info.opacity))
       if let stroke = activeStroke, stroke.layerID == info.id {
@@ -457,7 +487,7 @@ final class Renderer {
 
   /// 보이는 그림 레이어만 합친 캔버스(기초선 제외). 미리 곱한 RGBA, 위에서 아래 행 순서.
   func flattenedBytes(layers infos: [LayerInfo]) -> [UInt8]? {
-    guard let target = try? Self.makeTexture(device, format: .rgba8Unorm, mipmapped: false),
+    guard let target = try? makeCanvasTexture(.rgba8Unorm, mipmapped: false),
       let cb = queue.makeCommandBuffer()
     else { return nil }
     let pass = MTLRenderPassDescriptor()
@@ -482,12 +512,6 @@ final class Renderer {
     enc.endEncoding()
     cb.commit()
     cb.waitUntilCompleted()
-    var bytes = [UInt8](repeating: 0, count: Format.canvasWidth * Format.canvasHeight * 4)
-    bytes.withUnsafeMutableBytes {
-      target.getBytes(
-        $0.baseAddress!, bytesPerRow: Format.canvasWidth * 4,
-        from: MTLRegionMake2D(0, 0, Format.canvasWidth, Format.canvasHeight), mipmapLevel: 0)
-    }
-    return bytes
+    return readBytes(target)
   }
 }
