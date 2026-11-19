@@ -15,7 +15,7 @@ public enum Format {
 
   public static let armAngleDegrees: Double = 30
 
-  public static let headsOptions: [Double] = Array(stride(from: 5.0, through: 9.0, by: 0.5))
+  public static let headsOptions: [Double] = Array(stride(from: 3.0, through: 9.0, by: 0.5))
   public static let headsDefault: Double = 7
 
   public static var canvasRect: CGRect {

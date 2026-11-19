@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "5C0000000000000000000007"
-               BuildableName = "SketchGuide.app"
-               BlueprintName = "SketchGuide"
-               ReferencedContainer = "container:SketchGuide.xcodeproj">
+               BuildableName = "Folio.app"
+               BlueprintName = "Folio"
+               ReferencedContainer = "container:Folio.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -43,9 +43,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5C0000000000000000000007"
-            BuildableName = "SketchGuide.app"
-            BlueprintName = "SketchGuide"
-            ReferencedContainer = "container:SketchGuide.xcodeproj">
+            BuildableName = "Folio.app"
+            BlueprintName = "Folio"
+            ReferencedContainer = "container:Folio.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -60,9 +60,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5C0000000000000000000007"
-            BuildableName = "SketchGuide.app"
-            BlueprintName = "SketchGuide"
-            ReferencedContainer = "container:SketchGuide.xcodeproj">
+            BuildableName = "Folio.app"
+            BlueprintName = "Folio"
+            ReferencedContainer = "container:Folio.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

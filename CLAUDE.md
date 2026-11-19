@@ -1,6 +1,7 @@
-# 기초선 가이드 (작업명 sketch-guide)
+# Folio
 
 iPad에서 Apple Pencil로 그리는 그림 편집기. 설정화 틀·자세·구도 선(기초선)을 깔고 그 위에 직접 그려, 칸별 투명 PNG로 추출한다.
+캐릭터 설정화에서 시작해 세계관 스케치, 화면 구도별·모션별 가이드로 넓힌다.
 
 **명세: [docs/spec.md](docs/spec.md)** — 코드보다 먼저 이 문서를 고친다.
 
@@ -17,8 +18,8 @@ iPad에서 Apple Pencil로 그리는 그림 편집기. 설정화 틀·자세·�
 
 ## 구조
 
-- `Packages/SketchCore` — 플랫폼에 묶이지 않는 계산(형식 상수·높이선·실루엣·브러시·획 샘플링). `swift test`로 검사한다.
-- `SketchGuide/` — 앱(SwiftUI 화면, UIKit 캔버스, Metal 렌더러).
+- `Packages/FolioCore` — 플랫폼에 묶이지 않는 계산(형식 상수·높이선·실루엣·브러시·획 샘플링). `swift test`로 검사한다.
+- `Folio/` — 앱(SwiftUI 화면, UIKit 캔버스, Metal 렌더러).
 
 ## 관례
 

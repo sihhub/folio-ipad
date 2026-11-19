@@ -1,4 +1,4 @@
-import SketchCore
+import FolioCore
 import SwiftUI
 
 private let paper = Color(red: 0.957, green: 0.945, blue: 0.918)

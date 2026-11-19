@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct SketchGuideApp: App {
+struct FolioApp: App {
   var body: some Scene {
     WindowGroup {
       EditorView()

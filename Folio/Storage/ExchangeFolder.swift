@@ -1,5 +1,5 @@
+import FolioCore
 import Foundation
-import SketchCore
 
 /// 교환 폴더(명세 「주고받는 폴더」). 파일 앱에서 한 번 고른 폴더를 북마크로 기억해 두고 바로 쓴다.
 enum ExchangeFolder {

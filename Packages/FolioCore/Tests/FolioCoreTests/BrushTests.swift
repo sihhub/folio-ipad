@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 
-@testable import SketchCore
+@testable import FolioCore
 
 @Suite("브러시")
 struct BrushTests {

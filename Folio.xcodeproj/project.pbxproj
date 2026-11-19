@@ -7,17 +7,17 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		5C0000000000000000000001 /* SketchCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5C0000000000000000000010 /* SketchCore */; };
+		5C0000000000000000000001 /* FolioCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5C0000000000000000000010 /* FolioCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		5C0000000000000000000002 /* SketchGuide.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SketchGuide.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5C0000000000000000000002 /* Folio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Folio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		5C0000000000000000000003 /* SketchGuide */ = {
+		5C0000000000000000000003 /* Folio */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = SketchGuide;
+			path = Folio;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -27,7 +27,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				5C0000000000000000000001 /* SketchCore in Frameworks */,
+				5C0000000000000000000001 /* FolioCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -37,7 +37,7 @@
 		5C0000000000000000000005 = {
 			isa = PBXGroup;
 			children = (
-				5C0000000000000000000003 /* SketchGuide */,
+				5C0000000000000000000003 /* Folio */,
 				5C0000000000000000000006 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -45,7 +45,7 @@
 		5C0000000000000000000006 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				5C0000000000000000000002 /* SketchGuide.app */,
+				5C0000000000000000000002 /* Folio.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -53,9 +53,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		5C0000000000000000000007 /* SketchGuide */ = {
+		5C0000000000000000000007 /* Folio */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 5C0000000000000000000020 /* Build configuration list for PBXNativeTarget "SketchGuide" */;
+			buildConfigurationList = 5C0000000000000000000020 /* Build configuration list for PBXNativeTarget "Folio" */;
 			buildPhases = (
 				5C0000000000000000000008 /* Sources */,
 				5C0000000000000000000004 /* Frameworks */,
@@ -66,14 +66,14 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				5C0000000000000000000003 /* SketchGuide */,
+				5C0000000000000000000003 /* Folio */,
 			);
-			name = SketchGuide;
+			name = Folio;
 			packageProductDependencies = (
-				5C0000000000000000000010 /* SketchCore */,
+				5C0000000000000000000010 /* FolioCore */,
 			);
-			productName = SketchGuide;
-			productReference = 5C0000000000000000000002 /* SketchGuide.app */;
+			productName = Folio;
+			productReference = 5C0000000000000000000002 /* Folio.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -91,7 +91,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 5C000000000000000000000B /* Build configuration list for PBXProject "SketchGuide" */;
+			buildConfigurationList = 5C000000000000000000000B /* Build configuration list for PBXProject "Folio" */;
 			developmentRegion = ko;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -101,14 +101,14 @@
 			mainGroup = 5C0000000000000000000005;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				5C000000000000000000000C /* XCLocalSwiftPackageReference "Packages/SketchCore" */,
+				5C000000000000000000000C /* XCLocalSwiftPackageReference "Packages/FolioCore" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 5C0000000000000000000006 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				5C0000000000000000000007 /* SketchGuide */,
+				5C0000000000000000000007 /* Folio */,
 			);
 		};
 /* End PBXProject section */
@@ -188,7 +188,7 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "기초선 가이드";
+				INFOPLIST_KEY_CFBundleDisplayName = Folio;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -220,7 +220,7 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "기초선 가이드";
+				INFOPLIST_KEY_CFBundleDisplayName = Folio;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -245,7 +245,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		5C000000000000000000000B /* Build configuration list for PBXProject "SketchGuide" */ = {
+		5C000000000000000000000B /* Build configuration list for PBXProject "Folio" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				5C0000000000000000000011 /* Debug */,
@@ -254,7 +254,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		5C0000000000000000000020 /* Build configuration list for PBXNativeTarget "SketchGuide" */ = {
+		5C0000000000000000000020 /* Build configuration list for PBXNativeTarget "Folio" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				5C0000000000000000000013 /* Debug */,
@@ -266,16 +266,16 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		5C000000000000000000000C /* XCLocalSwiftPackageReference "Packages/SketchCore" */ = {
+		5C000000000000000000000C /* XCLocalSwiftPackageReference "Packages/FolioCore" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/SketchCore;
+			relativePath = Packages/FolioCore;
 		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		5C0000000000000000000010 /* SketchCore */ = {
+		5C0000000000000000000010 /* FolioCore */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = SketchCore;
+			productName = FolioCore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

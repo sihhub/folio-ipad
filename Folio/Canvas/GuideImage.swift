@@ -1,5 +1,5 @@
 import CoreGraphics
-import SketchCore
+import FolioCore
 import UIKit
 
 /// 기초선 레이어(높이선·칸·실루엣)를 캔버스 크기 RGBA(미리 곱한 알파)로 그린다.

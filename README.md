@@ -1,6 +1,6 @@
-# 기초선 가이드 (작업명)
+# Folio
 
-iPad에서 Apple Pencil로 그리는 그림 편집기. 몇 등신을 고르면 정면·옆·뒤 설정화 틀(기초선)이 레이어로 깔리고,
+iPad에서 Apple Pencil로 그리는 그림 편집기. 몇 등신(3~9)을 고르면 정면·옆·뒤 설정화 틀(기초선)이 레이어로 깔리고,
 그 위에 직접 그려 칸별 투명 PNG(`front.png`·`side.png`·`back.png`)로 추출한다.
 
 명세는 [docs/spec.md](docs/spec.md).
@@ -9,22 +9,22 @@ iPad에서 Apple Pencil로 그리는 그림 편집기. 몇 등신을 고르면 �
 
 | 경로 | 내용 |
 |---|---|
-| `Packages/SketchCore` | 플랫폼에 묶이지 않는 계산: 형식 상수, 높이선, 실루엣, 브러시, 획 샘플링, 작업 문서 |
-| `SketchGuide/Canvas` | Metal 붓 엔진(`Renderer`), 펜슬 입력(`CanvasView`), 기초선 그리기 |
-| `SketchGuide/Editor` | SwiftUI 화면(편집기, 레이어·브러시 패널, 브러시 편집) |
-| `SketchGuide/Storage` | 앱 안 저장, 교환 폴더 추출 |
+| `Packages/FolioCore` | 플랫폼에 묶이지 않는 계산: 형식 상수, 높이선, 실루엣, 브러시, 획 샘플링, 작업 문서 |
+| `Folio/Canvas` | Metal 붓 엔진(`Renderer`), 펜슬 입력(`CanvasView`), 기초선 그리기 |
+| `Folio/Editor` | SwiftUI 화면(편집기, 레이어·브러시 패널, 브러시 편집) |
+| `Folio/Storage` | 앱 안 저장, 교환 폴더 추출 |
 
 ## 개발
 
 Xcode 26 · iPadOS 17 이상. 외부 의존성은 없다.
 
 ```sh
-open SketchGuide.xcodeproj   # Xcode에서 열기
-./scripts/check.sh           # SketchCore 테스트 · swift-format 린트 · 시뮬레이터 빌드
+open Folio.xcodeproj   # Xcode에서 열기
+./scripts/check.sh           # FolioCore 테스트 · swift-format 린트 · 시뮬레이터 빌드
 ./scripts/format.sh          # swift-format으로 고치기
 ```
 
-- 셰이더는 앱이 시작할 때 컴파일한다(`SketchGuide/Canvas/ShaderSource.swift`). 그래서 Xcode의 Metal 툴체인을 따로 받지 않아도 빌드된다.
+- 셰이더는 앱이 시작할 때 컴파일한다(`Folio/Canvas/ShaderSource.swift`). 그래서 Xcode의 Metal 툴체인을 따로 받지 않아도 빌드된다.
 - 시뮬레이터에는 펜슬이 없다. DEBUG 빌드를 `-demo` 인자로 실행하면 같은 엔진 경로로 시연 획을 그리고,
   `-demoExport`를 더하면 앱 문서 폴더의 `DemoExport/`에 칸별 PNG를 추출한다.
 
@@ -33,7 +33,7 @@ open SketchGuide.xcodeproj   # Xcode에서 열기
 iPad를 연결한 Mac에서 빌드한다. 다른 Mac에서 하려면 저장소를 그 Mac에 받아(clone) 연다.
 
 1. Xcode › Settings › Accounts에 Apple ID를 추가한다.
-2. 프로젝트 › `SketchGuide` 타깃 › Signing & Capabilities › Team에서 Personal Team을 고른다.
+2. 프로젝트 › `Folio` 타깃 › Signing & Capabilities › Team에서 Personal Team을 고른다.
    번들 ID가 이미 쓰이고 있다는 오류가 나면 `PRODUCT_BUNDLE_IDENTIFIER`를 다른 값으로 바꾼다.
 3. iPad를 케이블로 Mac에 연결하고, iPad에서 「이 컴퓨터를 신뢰」를 누른다.
 4. iPad 「설정 › 개인정보 보호 및 보안 › 개발자 모드」를 켠다(재시동된다).

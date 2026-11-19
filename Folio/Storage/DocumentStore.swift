@@ -1,5 +1,5 @@
+import FolioCore
 import Foundation
-import SketchCore
 
 /// 앱 안 저장소: Documents/Characters/<id>/document.json · layers/<레이어 id>.png, Documents/brushes.json · BrushTips/.
 /// 저장은 이 actor 하나로만 해서 같은 파일을 동시에 쓰지 않는다.

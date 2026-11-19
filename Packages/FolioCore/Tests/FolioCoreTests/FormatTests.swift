@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 
-@testable import SketchCore
+@testable import FolioCore
 
 @Suite("형식 (명세 「캔버스」 version 1)")
 struct FormatTests {
@@ -22,8 +22,8 @@ struct FormatTests {
     }
   }
 
-  @Test func 등신은_5에서_9까지_0점5_단위() {
-    #expect(Format.headsOptions == [5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9])
+  @Test func 등신은_3에서_9까지_0점5_단위() {
+    #expect(Format.headsOptions == [3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9])
   }
 
   @Test func 추출_PNG는_칸_하나_크기와_명세의_파일_이름() {
@@ -46,6 +46,24 @@ struct ProportionTests {
     #expect(abs(l.guide.waist - 4.235) < 1e-9)
   }
 
+  @Test func 표에_있는_등신은_명세_표의_값이고_사이는_직선으로_잇는다() {
+    let three = HeightLines.defaults(heads: 3)
+    #expect(abs(three.shoulder - 1.85) < 1e-9)
+    #expect(abs(three.crotch - 1.1) < 1e-9)
+    #expect(abs(three.knee - 0.55) < 1e-9)
+    let five = HeightLines.defaults(heads: 5)
+    #expect(abs(five.shoulder - 3.7) < 1e-9)
+    #expect(abs(five.crotch - 2.15) < 1e-9)
+    let half = HeightLines.defaults(heads: 5.5)
+    #expect(abs(half.crotch - (2.15 + 2.82) / 2) < 1e-9)
+    #expect(abs(half.shoulder - (5.5 - 1.325)) < 1e-9)
+  }
+
+  @Test func 등신이_낮을수록_다리가_키에서_차지하는_몫이_작다() {
+    let ratios = Format.headsOptions.map { HeightLines.defaults(heads: $0).crotch / $0 }
+    for i in 1..<ratios.count { #expect(ratios[i] > ratios[i - 1]) }
+  }
+
   @Test(arguments: Format.headsOptions)
   func 선이_위에서_아래_순서를_지킨다(heads: Double) {
     let heights = HeightLines.defaults(heads: heads).labeled.map(\.height)
@@ -57,7 +75,7 @@ struct ProportionTests {
     #expect(formatHeight(l.guide.waist) == "4.235")
     #expect(formatHeight(l.guide.chest) == "4.97")
     #expect(formatHeight(7) == "7")
-    #expect(formatHeight(HeightLines.defaults(heads: 7.5).knee) == "1.875")
+    #expect(formatHeight(1.875) == "1.875")
   }
 }
 
@@ -74,6 +92,16 @@ struct SilhouetteTests {
       #expect(panel.centerX + b.minX * unit > panel.left + 40)
       #expect(panel.centerX + b.maxX * unit < panel.left + Format.panelWidth - 40)
     }
+  }
+
+  @Test(arguments: Format.headsOptions)
+  func 손끝은_가랑이와_무릎_사이에_온다(heads: Double) {
+    let lines = HeightLines.defaults(heads: heads)
+    let limbs = Limbs(lines)
+    let rad = Format.armAngleDegrees * .pi / 180
+    let fingertip = lines.shoulder - cos(rad) * (limbs.reach + limbs.hand)
+    #expect(fingertip < lines.crotch)
+    #expect(fingertip > lines.knee)
   }
 
   @Test func 정면_팔은_명세의_각도로_벌어진다() {

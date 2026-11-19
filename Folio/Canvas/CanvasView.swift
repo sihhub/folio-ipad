@@ -1,5 +1,5 @@
+import FolioCore
 import MetalKit
-import SketchCore
 import SwiftUI
 import UIKit
 

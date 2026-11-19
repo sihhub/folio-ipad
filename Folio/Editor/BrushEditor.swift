@@ -1,4 +1,4 @@
-import SketchCore
+import FolioCore
 import SwiftUI
 
 /// 명세 「1단계 — 그리기」의 브러시 값을 고친다.

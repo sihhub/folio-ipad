@@ -1,7 +1,7 @@
 import CoreGraphics
 import Testing
 
-@testable import SketchCore
+@testable import FolioCore
 
 @Suite("픽셀")
 struct PixelsTests {

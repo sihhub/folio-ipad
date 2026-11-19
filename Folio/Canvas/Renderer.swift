@@ -1,6 +1,6 @@
 import CoreGraphics
+import FolioCore
 import Metal
-import SketchCore
 import simd
 
 // ShaderSource.swift의 구조체와 배치가 같아야 한다.

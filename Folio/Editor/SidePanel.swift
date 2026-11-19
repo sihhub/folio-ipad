@@ -1,4 +1,4 @@
-import SketchCore
+import FolioCore
 import SwiftUI
 
 struct SidePanel: View {
