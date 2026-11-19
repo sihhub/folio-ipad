@@ -230,11 +230,13 @@ public struct SceneSettings: Codable, Equatable, Sendable {
   public var camera: SceneCameraState?
   public var composition: CompositionGrid
   public var showsFloor: Bool
+  /// 참고 그림에서 읽어 온 구도(명세 6단계). 마네킹·카메라와 함께 구도 가이드에 깔려 이 설정에 둔다. 없던 장면은 nil로 읽힌다.
+  public var reference: ReferenceGuide?
 
   // 카메라 값이 들어오기 전 장면과 같은 이름으로 읽고 쓴다(그때는 방향이 yaw, 기울기가 dutch였다).
   enum CodingKeys: String, CodingKey {
     case aspect, motion, shot, angle, direction = "yaw", roll = "dutch", camera, composition
-    case showsFloor
+    case showsFloor, reference
   }
 
   public init(

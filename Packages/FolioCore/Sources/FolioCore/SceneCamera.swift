@@ -290,8 +290,8 @@ struct ShotRange {
       standing = l.heads - l.shoulder
     }
     // 몸을 눕히듯 숙인 포즈(무릎 꿇고 손 짚기)는 머리와 골반 높이가 거의 같아 범위가 사라지고 카메라가 몸 속까지 다가간다 —
-    // 범위가 서 있을 때의 3/4보다 짧으면 아래 끝을 그만큼 내린다. 서 있는 포즈는 늘 이보다 길어 그대로다.
-    let short = 0.75 * standing - (top - points.map(\.y).min()!)
+    // 범위가 서 있을 때의 0.4배보다 짧으면 아래 끝을 그만큼 내린다. 서거나 웅크린 포즈는 늘 이보다 길어 그대로다.
+    let short = 0.4 * standing - (top - points.map(\.y).min()!)
     if short > 0 { points = points.map { $0 - Vec3(0, short, 0) } }
     bottom = points
   }

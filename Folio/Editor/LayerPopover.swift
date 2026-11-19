@@ -33,6 +33,10 @@ struct LayerPopover: View {
       }
       Divider()
       guideSection
+      if model.referenceGuide != nil || model.underlay != nil || model.canEditPerspective {
+        Divider()
+        ReferenceLayerRows(model: model)
+      }
     }
     .padding(16)
     .frame(width: 340)

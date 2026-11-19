@@ -71,6 +71,23 @@ struct PoseLibraryView: View {
   }
 }
 
+/// 참고 탭 위쪽의 작은 전환: 담은 참고 그림 · 앱에 들어 있는 포즈.
+struct ReferenceShelfPicker: View {
+  @Binding var showsPoses: Bool
+
+  var body: some View {
+    Picker("참고", selection: $showsPoses) {
+      Text("참고 그림").tag(false)
+      Text("포즈").tag(true)
+    }
+    .pickerStyle(.segmented)
+    .fixedSize()
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 24)
+    .padding(.bottom, 4)
+  }
+}
+
 struct PoseSelection: Identifiable {
   let motion: Motion
   var id: String { motion.rawValue }
@@ -261,7 +278,7 @@ struct PoseDetailSheet: View {
     let (motion, aspect) = (motion, aspect)
     Task {
       let failure = await app.createStory(
-        named: motion.label, aspect: aspect, characterID: characterID, motion: motion)
+        named: motion.label, aspect: aspect, characterID: characterID, startingPose: motion)
       working = false
       if let failure {
         error = failure

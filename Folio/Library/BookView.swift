@@ -9,14 +9,21 @@ struct BookView: View {
   @State private var renameText = ""
   @State private var deleting: SketchCard?
   @State private var pending: SketchRef?
+  /// 참고 탭 안에서 앱에 들어 있는 포즈 모음(명세 6단계 「포즈 라이브러리」)을 보는지.
+  @State private var showsPoses = false
 
   var body: some View {
     VStack(spacing: 0) {
       topBar
-      if app.tab == .poses {
-        PoseLibraryView(app: app)
+      if app.tab == .references {
+        ReferenceShelfPicker(showsPoses: $showsPoses)
+        if showsPoses {
+          PoseLibraryView(app: app)
+        } else {
+          ReferenceBoardView(app: app)
+        }
       } else {
-        cardGrid
+        gallery
       }
     }
     .background(Theme.background)
@@ -55,7 +62,8 @@ struct BookView: View {
     }
   }
 
-  private var cardGrid: some View {
+  /// 캐릭터·세계관·스토리 스케치 탭.
+  private var gallery: some View {
     GeometryReader { geo in
       ScrollView {
         let cards = app.cards(app.tab)
@@ -102,12 +110,15 @@ struct BookView: View {
           .lineLimit(1)
       }
       tabs
-      // 포즈는 앱에 들어 있는 모음이라 새로 만들지 않는다. 자리는 남겨 탭이 옮겨 가지 않게 한다.
-      Button("새로 만들기", systemImage: "plus") { creating = app.tab }
-        .buttonStyle(PillButtonStyle(prominent: true))
-        .fixedSize()
-        .opacity(app.tab == .poses ? 0 : 1)
-        .disabled(app.tab == .poses)
+      if app.tab == .references {
+        ReferenceAddMenu(app: app)
+          .opacity(showsPoses ? 0 : 1)
+          .disabled(showsPoses)
+      } else {
+        Button("새로 만들기", systemImage: "plus") { creating = app.tab }
+          .buttonStyle(PillButtonStyle(prominent: true))
+          .fixedSize()
+      }
     }
     .padding(.horizontal, 24)
     .padding(.vertical, 12)
@@ -236,7 +247,7 @@ struct BookView: View {
       noCharacters
         ? "스토리 스케치는 책 안의 캐릭터로 장면을 잡습니다. 먼저 캐릭터 스케치를 만드세요."
         : "책 안의 캐릭터 하나를 골라, 그 캐릭터 비율의 마네킹으로 장면 구도를 잡습니다."
-    case .poses: ""
+    case .references: ""
     }
   }
 }
@@ -458,7 +469,7 @@ struct NewSketchSheet: View {
           await app.createWorld(named: name, aspect: aspect, world: World.named(worldID))
         case .stories:
           await app.createStory(named: name, aspect: aspect, characterID: characterID ?? "")
-        case .poses: nil
+        case .references: nil
         }
       working = false
       if let failure {

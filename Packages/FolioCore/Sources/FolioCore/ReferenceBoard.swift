@@ -1,0 +1,443 @@
+import CoreGraphics
+import Foundation
+
+// 명세 6단계 「참고 보드」와 「이 구도로 시작하기」. 형식은 앱 내부용이라 약속에 들지 않는다.
+
+/// 참고 보드에 담은 그림 하나. 그 책 폴더 안에만 둔다:
+///
+///     <root>/Books/<책 id>/References/<그림 id>/reference.json · original.<확장자> · thumbnail.jpg · reading.json · pose.json
+public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
+  public static let metadataFileName = "reference.json"
+  public static let readingFileName = "reading.json"
+  /// 인물 읽기(명세 「캐릭터 그림 읽기」).
+  public static let poseFileName = "pose.json"
+  public static let thumbnailFileName = "thumbnail.jpg"
+  /// 파일 앱의 「Folio › 가져오기」 폴더.
+  public static let importFolderName = "가져오기"
+
+  /// 폴더 이름. 이름(`name`)을 바꿔도 그대로다.
+  public var id: String
+  public var name: String
+  public var addedAt: Date
+  /// 담은 그대로의 파일(`original.jpg` 등).
+  public var fileName: String
+  /// 방향(EXIF)을 바로 세운 픽셀 크기.
+  public var width: Int
+  public var height: Int
+  /// 담은 파일 바이트의 SHA-256 — 같은 그림을 두 번 담지 않으려고.
+  public var contentHash: String
+
+  public init(
+    id: String = Book.makeID(), name: String, addedAt: Date, fileName: String, width: Int,
+    height: Int, contentHash: String
+  ) {
+    self.id = id
+    self.name = name
+    self.addedAt = addedAt
+    self.fileName = fileName
+    self.width = width
+    self.height = height
+    self.contentHash = contentHash
+  }
+
+  /// 가로 ÷ 세로.
+  public var aspect: Double { height > 0 ? Double(width) / Double(height) : 1 }
+
+  /// 「참고 N」에서 지금 있는 가장 큰 N 다음 번호.
+  public static func defaultName(existing names: [String]) -> String {
+    let numbers = names.compactMap { name -> Int? in
+      guard name.hasPrefix("참고 ") else { return nil }
+      return Int(name.dropFirst(3))
+    }
+    return "참고 \((numbers.max() ?? 0) + 1)"
+  }
+
+  /// 파일 이름에서 확장자를 뗀 이름. 비면 nil.
+  public static func name(fromFileName fileName: String) -> String? {
+    let stem = (fileName as NSString).deletingPathExtension
+    return SceneDocument.cleanedName(stem)
+  }
+
+  /// 담을 수 있는 그림 파일 확장자. 숨은 파일(`.`으로 시작)은 받지 않는다 — 파일 앱이 쓰다 만 파일이나 시스템 파일이라서.
+  public static let imageExtensions: Set<String> = [
+    "jpg", "jpeg", "png", "heic", "heif", "gif", "tif", "tiff", "bmp", "webp",
+  ]
+
+  public static func isImportCandidate(fileName: String) -> Bool {
+    guard !fileName.hasPrefix(".") else { return false }
+    return imageExtensions.contains((fileName as NSString).pathExtension.lowercased())
+  }
+
+  /// 원본을 저장할 이름. 확장자는 들어온 형식을 따른다(모르면 `bin`이 아니라 읽을 수 있는 jpg로 다시 쓴 쪽을 쓴다 — 앱이 정한다).
+  public static func originalFileName(extension ext: String) -> String {
+    let clean = ext.lowercased().filter { $0.isLetter || $0.isNumber }
+    return "original.\(clean.isEmpty ? "jpg" : clean)"
+  }
+}
+
+extension LibraryFolder {
+  /// 책마다의 폴더(참고 보드). 캐릭터·세계관 문서는 책과 상관없이 따로 둔다(명세 「서재와 책」).
+  public var booksDir: URL { root.appending(path: "Books", directoryHint: .isDirectory) }
+
+  /// 파일 앱에 보이는 「가져오기」 폴더.
+  public var importDir: URL {
+    root.appending(path: ReferenceImage.importFolderName, directoryHint: .isDirectory)
+  }
+
+  /// 책 id는 앱이 만든 값이지만 폴더 이름으로 쓰이므로 경로를 벗어나지 않는지 먼저 본다.
+  public func bookDir(_ bookID: String) -> URL? {
+    guard SceneDocument.isValidID(bookID) else { return nil }
+    return booksDir.appending(path: bookID, directoryHint: .isDirectory)
+  }
+
+  public func referencesDir(bookID: String) -> URL? {
+    bookDir(bookID)?.appending(path: "References", directoryHint: .isDirectory)
+  }
+
+  public func referenceDir(bookID: String, id: String) -> URL? {
+    guard SceneDocument.isValidID(id) else { return nil }
+    return referencesDir(bookID: bookID)?.appending(path: id, directoryHint: .isDirectory)
+  }
+}
+
+extension Library {
+  /// 「가져오기」 폴더·「Folio로 열기」로 들어온 그림을 담을 책: 마지막으로 연 책, 없으면 「첫 번째 책」.
+  /// 둘 다 없으면 nil — 부른 쪽이 「첫 번째 책」을 만든다.
+  public func referenceImportBook(lastOpenedID: String?) -> Book? {
+    if let lastOpenedID, let book = book(lastOpenedID) { return book }
+    return books.first { $0.title == Self.firstBookTitle }
+  }
+}
+
+// MARK: - 참고 구도 · 밑깔림
+
+/// 새 스케치에 깔리는 「참고 구도」(명세 「이 구도로 시작하기」). 구도선은 스케치 자신의 구도선 설정으로 깔고,
+/// 여기서는 지평선·소실점 원근선·주인공 자리만 긋는다.
+public struct ReferenceGuide: Codable, Equatable, Sendable {
+  /// 참고 그림 이름(가이드 줄에 적는다).
+  public var name: String
+  /// 참고 그림 좌표(비율)로 읽은 구도. 캔버스에는 그림이 캔버스를 덮게 놓은 자리(`ReferenceFrame`)로 옮겨 긋는다.
+  public var composition: ReadComposition
+  /// 보기 화면에서 켜 두었던 겹침만 가져온다.
+  public var shows: Set<ReferenceOverlay>
+  public var isVisible: Bool
+
+  public init(
+    name: String, composition: ReadComposition,
+    shows: Set<ReferenceOverlay> = Set(ReferenceOverlay.allCases), isVisible: Bool = true
+  ) {
+    self.name = name
+    self.composition = composition
+    self.shows = shows
+    self.isVisible = isVisible
+  }
+}
+
+/// 참고 그림을 맨 아래에 잠가 까는 밑깔림 레이어. 추출과 썸네일에는 넣지 않는다.
+public struct ReferenceUnderlay: Codable, Equatable, Sendable {
+  public static let defaultOpacity = 0.35
+  /// 저장할 그림의 긴 변(px). 옅게 비쳐 보는 그림이라 캔버스(3840)만큼 크지 않아도 되고, 텍스처 메모리를 아낀다.
+  public static let longSide = 2560
+
+  /// 문서 폴더 안의 파일 — 캔버스 비율로 이미 잘라 둔 그림이라 열 때 그대로 캔버스에 깐다.
+  public var fileName: String
+  public var opacity: Double
+  public var isVisible: Bool
+
+  public init(fileName: String, opacity: Double = Self.defaultOpacity, isVisible: Bool = true) {
+    self.fileName = fileName
+    self.opacity = opacity
+    self.isVisible = isVisible
+  }
+
+  /// 캔버스 비율 그대로 긴 변을 `longSide`에 맞춘 크기.
+  public static func pixelSize(canvas: (width: Int, height: Int)) -> (width: Int, height: Int) {
+    let scale = Double(longSide) / Double(max(canvas.width, canvas.height, 1))
+    return (
+      max(1, Int((Double(canvas.width) * scale).rounded())),
+      max(1, Int((Double(canvas.height) * scale).rounded()))
+    )
+  }
+}
+
+/// 참고 그림을 캔버스 위에 놓는 자리: 비율을 지킨 채 캔버스를 빈틈없이 덮고 가운데를 맞춘다(넘치는 쪽은 잘린다).
+/// 밑깔림 그림과 참고 구도가 같은 자리를 써야 선이 그림에 맞는다.
+public struct ReferenceFrame: Equatable, Sendable {
+  /// 그림이 놓이는 사각형(캔버스 px). 캔버스보다 크거나 같다.
+  public let rect: CGRect
+
+  public init(aspect: Double, canvas: CGSize) {
+    let a = aspect > 0 ? aspect : 1
+    let height = max(canvas.height, canvas.width / a)
+    let width = height * a
+    rect = CGRect(
+      x: (canvas.width - width) / 2, y: (canvas.height - height) / 2, width: width, height: height)
+  }
+
+  /// 그림 비율 → 캔버스 px.
+  public func point(_ p: CGPoint) -> CGPoint {
+    CGPoint(x: rect.minX + p.x * rect.width, y: rect.minY + p.y * rect.height)
+  }
+}
+
+extension FrameAspect {
+  /// 그림 비율(가로 ÷ 세로)에 가장 가까운 화면 비율 — 비율을 로그로 견줘 넓은 쪽·좁은 쪽을 같게 본다.
+  public static func nearest(to ratio: Double) -> FrameAspect {
+    guard ratio > 0, ratio.isFinite else { return .wide }
+    return allCases.min { a, b in
+      abs(log(a.ratio / ratio)) < abs(log(b.ratio / ratio))
+    } ?? .wide
+  }
+
+  public var ratio: Double {
+    let (w, h) = canvasSize
+    return Double(w) / Double(h)
+  }
+}
+
+/// 참고 구도 한 획. 좌표는 캔버스 px.
+public struct ReferenceStroke: Equatable, Sendable {
+  public enum Kind: Sendable, Equatable {
+    case horizon, perspective, vanishingPoint, subject, building
+  }
+
+  public var kind: Kind
+  public var points: [CGPoint]
+  public var closed: Bool
+
+  public init(kind: Kind, points: [CGPoint], closed: Bool = false) {
+    self.kind = kind
+    self.points = points
+    self.closed = closed
+  }
+
+  /// 참고 구도는 스케치 자신의 가이드(파랑·청록)와 섞이지 않게 보라 한 빛으로 긋는다. 지평선은 점선이라
+  /// 장면 카메라의 지평선(실선)과 맞춰 볼 수 있다.
+  public var ink: GuideInk {
+    let violet = (0.5, 0.32, 0.78)
+    switch kind {
+    case .horizon:
+      var ink = GuideInk(violet, 0.75, 5, pencil: false)
+      ink.dashed = true
+      return ink
+    case .perspective: return GuideInk(violet, 0.32, 2.5, pencil: false)
+    case .vanishingPoint: return GuideInk(violet, 0.8, 4, pencil: false)
+    case .subject: return GuideInk(violet, 0.85, 5, pencil: false)
+    // 건물 선은 찾은 직선을 소실점까지 늘인 것이라 원근선보다 조금 진하고 굵게.
+    case .building: return GuideInk(violet, 0.45, 3, pencil: false)
+    }
+  }
+}
+
+/// 원근선 수 — 소실점이 그림 밖이면 그 점에서 캔버스가 보이는 각도 안에, 안이면 둘레 전체에 고르게 긋는다.
+let perspectiveRayCount = 14
+
+/// 참고 구도를 캔버스에 긋는다. 지평선·원근선은 캔버스 안만 남긴다.
+public func referenceGuideStrokes(_ guide: ReferenceGuide, canvasSize size: CGSize)
+  -> [ReferenceStroke]
+{
+  guard guide.isVisible, size.width > 0, size.height > 0 else { return [] }
+  let c = guide.composition
+  let frame = ReferenceFrame(aspect: c.aspect, canvas: size)
+  let canvas = CGRect(origin: .zero, size: size)
+  let unit = max(size.width, size.height)
+  var strokes: [ReferenceStroke] = []
+  if guide.shows.contains(.perspective) {
+    for vp in c.countedVanishingPoints {
+      strokes += perspectiveRays(from: frame.point(vp.position), in: canvas)
+      let p = frame.point(vp.position)
+      if canvas.contains(p) {
+        let r = unit * 0.008
+        strokes.append(
+          ReferenceStroke(
+            kind: .vanishingPoint,
+            points: [CGPoint(x: p.x - r, y: p.y), CGPoint(x: p.x + r, y: p.y)]))
+        strokes.append(
+          ReferenceStroke(
+            kind: .vanishingPoint,
+            points: [CGPoint(x: p.x, y: p.y - r), CGPoint(x: p.x, y: p.y + r)]))
+      }
+    }
+  }
+  if guide.shows.contains(.buildings) {
+    for (a, b) in c.extendedBuildingLines {
+      let (p, q) = (frame.point(a), frame.point(b))
+      if let (t0, t1) = rectInterval(p, q, canvas), t1 > t0 {
+        strokes.append(
+          ReferenceStroke(kind: .building, points: [lerp2(p, q, t0), lerp2(p, q, t1)]))
+      }
+    }
+  }
+  if guide.shows.contains(.horizon), let horizon = c.horizon {
+    let center = frame.point(CGPoint(x: 0.5, y: horizon.height))
+    let r = horizon.tilt * .pi / 180
+    let far = unit * 4
+    let a = CGPoint(x: center.x - cos(r) * far, y: center.y - sin(r) * far)
+    let b = CGPoint(x: center.x + cos(r) * far, y: center.y + sin(r) * far)
+    if let (t0, t1) = rectInterval(a, b, canvas), t1 > t0 {
+      strokes.append(ReferenceStroke(kind: .horizon, points: [lerp2(a, b, t0), lerp2(a, b, t1)]))
+    }
+  }
+  if guide.shows.contains(.subject), let subject = c.subject {
+    let p = frame.point(subject)
+    let r = unit * 0.022
+    let ring = (0..<48).map { i -> CGPoint in
+      let t = Double(i) / 48 * 2 * .pi
+      return CGPoint(x: p.x + cos(t) * r, y: p.y + sin(t) * r)
+    }
+    strokes.append(ReferenceStroke(kind: .subject, points: ring, closed: true))
+    let tick = r * 0.45
+    strokes.append(
+      ReferenceStroke(
+        kind: .subject, points: [CGPoint(x: p.x - tick, y: p.y), CGPoint(x: p.x + tick, y: p.y)]))
+    strokes.append(
+      ReferenceStroke(
+        kind: .subject, points: [CGPoint(x: p.x, y: p.y - tick), CGPoint(x: p.x, y: p.y + tick)]))
+  }
+  return strokes
+}
+
+/// 소실점에서 캔버스 쪽으로 고르게 퍼지는 원근선. 소실점이 아주 멀면 거의 나란한 선이 된다.
+func perspectiveRays(from v: CGPoint, in canvas: CGRect) -> [ReferenceStroke] {
+  let corners = [
+    CGPoint(x: canvas.minX, y: canvas.minY), CGPoint(x: canvas.maxX, y: canvas.minY),
+    CGPoint(x: canvas.maxX, y: canvas.maxY), CGPoint(x: canvas.minX, y: canvas.maxY),
+  ]
+  let reach = corners.map { hypot($0.x - v.x, $0.y - v.y) }.max() ?? 1
+  var angles: [Double]
+  if canvas.contains(v) {
+    angles = (0..<perspectiveRayCount + 6).map {
+      Double($0) / Double(perspectiveRayCount + 6) * 2 * .pi
+    }
+  } else {
+    // 캔버스 모서리를 보는 방향들 가운데 가장 넓게 벌어진 두 방향 사이를 나눈다. 가운데 쪽 방향을 기준으로 재야
+    // −180°/180° 경계에서 범위가 뒤집히지 않는다.
+    let toCenter = atan2(canvas.midY - v.y, canvas.midX - v.x)
+    let offsets = corners.map { corner -> Double in
+      var d = atan2(corner.y - v.y, corner.x - v.x) - toCenter
+      while d > .pi { d -= 2 * .pi }
+      while d < -.pi { d += 2 * .pi }
+      return d
+    }
+    let (lo, hi) = (offsets.min() ?? 0, offsets.max() ?? 0)
+    // 가장자리에 붙은 선은 캔버스 테두리와 겹쳐 보이지 않으므로 양 끝을 조금 안으로 들인다.
+    angles = (0..<perspectiveRayCount).map { i in
+      toCenter + lo + (hi - lo) * (Double(i) + 0.5) / Double(perspectiveRayCount)
+    }
+  }
+  return angles.compactMap { angle in
+    let end = CGPoint(x: v.x + cos(angle) * reach * 1.05, y: v.y + sin(angle) * reach * 1.05)
+    guard let (t0, t1) = rectInterval(v, end, canvas), t1 > t0 else { return nil }
+    return ReferenceStroke(kind: .perspective, points: [lerp2(v, end, t0), lerp2(v, end, t1)])
+  }
+}
+
+// MARK: - 스토리 스케치의 처음 카메라
+
+extension SceneCameraState {
+  /// 읽은 구도에 맞춘 처음 카메라(명세 「이 구도로 시작하기」): 렌즈는 읽은 렌즈, 기울기는 지평선 기울기, 프레임 안 위치는
+  /// 주인공 자리, 높이각은 그 카메라의 지평선이 읽은 지평선에 겹치게 정한다. 방향은 빠른 구도의 처음 값을 쓴다.
+  ///
+  /// 바라보는 점(마네킹 중심)을 주인공 자리에 두면 몸이 프레임 밖으로 나갈 수 있어서, 머리 끝과 발바닥이 프레임 안에
+  /// 들어올 때까지 카메라를 뒤로 물린다(가까이 당기지는 않는다).
+  public static func matching(
+    _ composition: ReadComposition, aspect frameAspect: FrameAspect, motion: Motion = .stand,
+    direction: Double = 30, proportions: ProportionSet
+  ) -> SceneCameraState {
+    let (w, h) = frameAspect.canvasSize
+    let size = CGSize(width: w, height: h)
+    let body = Skeleton(proportions: proportions).pose(motion)
+    let lens = composition.lens
+    let roll = min(
+      max(composition.horizon?.tilt ?? 0, SceneCameraState.rollRange.lowerBound),
+      SceneCameraState.rollRange.upperBound)
+    let quick = SceneCameraState.quick(
+      shot: .full, angle: composition.angle, direction: direction, lens: lens, roll: 0, body: body,
+      size: size)
+    let frame = ReferenceFrame(aspect: composition.aspect, canvas: size)
+    let subject = frame.point(composition.subject ?? CGPoint(x: 0.5, y: 0.5))
+    let anchor = CGPoint(
+      x: min(max(subject.x, 0), size.width), y: min(max(subject.y, 0), size.height))
+
+    var state = quick
+    state.frame = CGPoint(x: anchor.x / size.width, y: anchor.y / size.height)
+    state.axisOffset = .zero
+    state.roll = roll
+    if let horizon = composition.horizon {
+      // 렌즈 시프트가 없으면 바라보는 점이 광축이라, 카메라의 지평선은 그 점에서 (기울인) 아래쪽으로 f·tan(높이각)에 놓인다.
+      let focal = size.height / 2 / tan(lens.verticalFieldOfView * .pi / 360)
+      let through = frame.point(CGPoint(x: 0.5, y: horizon.height))
+      let r = roll * .pi / 180
+      let d = (through.x - anchor.x) * -sin(r) + (through.y - anchor.y) * cos(r)
+      state.pitch = min(
+        max(atan(d / focal) * 180 / .pi, SceneCameraState.pitchRange.lowerBound),
+        SceneCameraState.pitchRange.upperBound)
+    }
+    let settings = SceneSettings(aspect: frameAspect, motion: motion)
+    let control = CameraControl(settings: settings, proportions: proportions)
+    state = control.limitDistance(state)
+    let inner = CGRect(origin: .zero, size: size).insetBy(
+      dx: size.width * 0.04, dy: size.height * 0.04)
+    let marks = [body.headTop] + body.soles(.left) + body.soles(.right)
+    for _ in 0..<24 {
+      let camera = SceneCamera(state, size: size)
+      let inside = marks.allSatisfy { p in camera.project(p).map(inner.contains) ?? false }
+      if inside || state.distance >= control.maximumDistance { break }
+      state.distance = min(state.distance * 1.15, control.maximumDistance)
+    }
+    return state
+  }
+}
+
+extension SceneSettings {
+  /// 읽은 구도로 새 스토리 스케치를 맞춘다: 구도선, 참고 구도, 빠른 구도의 앵글·기울기, 처음 카메라.
+  public mutating func start(from guide: ReferenceGuide, proportions: ProportionSet) {
+    let c = guide.composition
+    composition = c.grid
+    reference = guide
+    shot = .full
+    angle = c.angle
+    roll = min(
+      max(c.horizon?.tilt ?? 0, SceneCameraState.rollRange.lowerBound),
+      SceneCameraState.rollRange.upperBound)
+    camera = SceneCameraState.matching(
+      c, aspect: aspect, motion: motion, direction: direction, proportions: proportions)
+  }
+}
+
+extension WorldDocument {
+  /// 읽은 구도로 새 세계관 스케치를 맞춘다: 구도선, 읽은 소실점으로 깐 원근 격자, 참고 구도(건물 선·주인공 자리).
+  /// 격자가 지평선과 소실점 원근선을 긋므로 참고 구도에서는 그 둘을 뺀다 — 같은 선이 두 번 깔리지 않게.
+  public mutating func start(from guide: ReferenceGuide) {
+    composition = guide.composition.grid
+    var guide = guide
+    if let grid = PerspectiveGrid(reading: guide.composition, canvas: aspect) {
+      perspective = grid
+      guide.shows.subtract([.horizon, .perspective])
+    } else if let horizon = guide.composition.horizon {
+      // 소실점은 못 찾았어도 지평선은 읽었으면 처음 격자를 그 높이에 둔다.
+      let (w, h) = canvasSize
+      let frame = ReferenceFrame(
+        aspect: guide.composition.aspect, canvas: CGSize(width: w, height: h))
+      var grid = PerspectiveGrid.standard
+      grid.horizon = HorizonLine(
+        height: frame.point(CGPoint(x: 0.5, y: horizon.height)).y / Double(h), tilt: horizon.tilt)
+      perspective = grid
+      guide.shows.remove(.horizon)
+    }
+    reference = guide
+  }
+
+  /// 깔 원근 격자: 3D 세계로 구도를 잡은 문서는 없고(3D 선이 원근을 그린다), 아니면 저장한 격자나 처음 격자.
+  public var resolvedPerspective: PerspectiveGrid? {
+    blockWorld == nil ? perspective ?? .standard : nil
+  }
+}
+
+/// 구도선의 분할선(끝점 둘씩, `size` 좌표). 참고 그림 보기 화면이 스케치 가이드와 같은 선을 겹치려고 쓴다.
+public func compositionLines(_ grid: CompositionGrid, size: CGSize) -> [(CGPoint, CGPoint)] {
+  compositionStrokes(grid, size: size).compactMap { stroke in
+    guard let first = stroke.points.first, let last = stroke.points.last else { return nil }
+    return (first, last)
+  }
+}

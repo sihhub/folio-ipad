@@ -203,6 +203,38 @@ actor DocumentStore {
     try fm.removeItem(at: base)
   }
 
+  // MARK: 밑깔림 (명세 6단계)
+
+  /// 장면·세계관 문서 폴더. 설정화에는 밑깔림이 없다.
+  private func documentDir(_ ref: SketchRef) -> URL? {
+    switch ref {
+    case .character: nil
+    case .scene(let characterID, let id): folder.sceneDir(characterID: characterID, id: id)
+    case .world(let id): folder.worldDir(id)
+    }
+  }
+
+  /// 문서가 정한 이름이라도 폴더 밖을 가리키지 않게 한 겹짜리 이름만 받는다.
+  private func underlayURL(_ fileName: String, for ref: SketchRef) -> URL? {
+    guard !fileName.isEmpty, !fileName.hasPrefix("."), !fileName.contains("/"),
+      let base = documentDir(ref)
+    else { return nil }
+    return base.appending(path: fileName)
+  }
+
+  /// 문서를 저장하기 전에 쓴다 — 문서가 가리키는 그림 파일이 늘 먼저 있게.
+  func writeUnderlay(_ data: Data, named fileName: String, for ref: SketchRef) throws {
+    guard let url = underlayURL(fileName, for: ref) else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: url, options: .atomic)
+  }
+
+  func loadUnderlay(_ fileName: String, for ref: SketchRef) -> Data? {
+    underlayURL(fileName, for: ref).flatMap { try? Data(contentsOf: $0) }
+  }
+
   // MARK: 갤러리
 
   /// 책 안의 스케치를 탭별로. 문서가 없는 id(만들다 실패한 것)는 건너뛴다. 레이어 그림은 읽지 않는다.

@@ -61,6 +61,10 @@ final class EditorModel {
   /// 문서를 열 때마다 올린다 — 이전 문서를 위해 그리던 가이드가 늦게 끝나면 버리기 위해.
   @ObservationIgnored private var pageGeneration = 0
   @ObservationIgnored private var cameraGesture: CameraGesture?
+  /// 원근 격자 고치기(명세 5단계 「원근 격자」). 켜져 있으면 캔버스 위 손동작이 지평선·소실점을 끈다(`PerspectiveEditing.swift`).
+  var isEditingPerspective = false
+  /// 끄는 동안의 격자. 손을 떼면 문서에 넣는다 — 끄는 동안 문서를 고치면 문서를 읽는 화면 전체가 프레임마다 다시 계산된다.
+  var livePerspective: PerspectiveGrid?
 
   init(renderer: Renderer, store: DocumentStore) {
     self.renderer = renderer
@@ -107,7 +111,8 @@ final class EditorModel {
 
   var content: Renderer.Content {
     Renderer.Content(
-      layers: page.layers, guideVisible: page.guideVisible, guideOpacity: page.guideOpacity)
+      layers: page.layers, guideVisible: page.guideVisible, guideOpacity: page.guideOpacity,
+      underlayVisible: underlay?.isVisible ?? false, underlayOpacity: underlay?.opacity ?? 1)
   }
 
   var activeLayer: LayerInfo? { page.layers.first { $0.id == page.activeLayerID } }
@@ -133,6 +138,8 @@ final class EditorModel {
   }
 
   private func didOpenPage() {
+    isEditingPerspective = false
+    livePerspective = nil
     guideIsPreview = false
     cameraGesture = nil
     liveCamera = nil
@@ -178,6 +185,7 @@ final class EditorModel {
     for layer in loaded.0.layers {
       try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
     }
+    await showUnderlay(loaded.0.underlay, for: .scene(characterID: character.id, id: id))
     documentDirty = filledCamera
     didOpenPage()
     return true
@@ -197,6 +205,7 @@ final class EditorModel {
     for layer in loaded.0.layers {
       try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
     }
+    await showUnderlay(loaded.0.underlay, for: .world(id))
     documentDirty = false
     didOpenPage()
     return true
@@ -500,7 +509,12 @@ final class EditorModel {
       var settings = scene.settings
       if let liveCamera { settings.camera = liveCamera }
       requestGuide(.scene(settings, character.proportions, preview: false))
-    } else if let world {
+    } else if var world {
+      // 격자를 고치는 동안에는 화면 위 겹침이 격자를 따라 그리므로 가이드 그림에서는 뺀다 — 두 겹으로 보이지 않게.
+      if isEditingPerspective {
+        world.perspective = world.resolvedPerspective
+        world.perspective?.isVisible = false
+      }
       requestGuide(.world(world))
     } else {
       requestGuide(.sheet(character.proportions, preview: false))
@@ -539,10 +553,17 @@ final class EditorModel {
       case .scene(let settings, let proportions, let preview):
         // 카메라를 끄는 동안 3840 px 전체를 매번 CoreGraphics로 그리고 텍스처에 올리면 한 장에 수십 ms가 걸려
         // 손을 늦게 따라온다. 끄는 동안은 3분의 1 크기(픽셀 수 9분의 1)로 그려 캔버스에 늘려 깔고, 손을 떼면 정식으로 그린다.
-        return SceneGuideImage.render(
+        var image = SceneGuideImage.render(
           sceneGuide(settings, proportions: proportions), scale: preview ? Self.previewScale : 1)
+        ReferenceGuideImage.overlay(
+          settings.reference, canvas: settings.aspect.canvasSize, on: &image)
+        return image
       case .world(let world):
-        return WorldGuideImage.render(world)
+        var image = WorldGuideImage.render(world)
+        PerspectiveGridImage.overlay(
+          world.resolvedPerspective, canvas: world.canvasSize, on: &image)
+        ReferenceGuideImage.overlay(world.reference, canvas: world.canvasSize, on: &image)
+        return image
       }
     }
   }
@@ -575,6 +596,56 @@ final class EditorModel {
         redraw()
       }
       guideWorker = nil
+    }
+  }
+
+  // MARK: 참고 그림 (명세 6단계)
+
+  /// 열린 장면·세계관의 밑깔림.
+  var underlay: ReferenceUnderlay? { scene?.underlay ?? world?.underlay }
+
+  /// 열린 장면·세계관의 참고 구도.
+  var referenceGuide: ReferenceGuide? { scene?.settings.reference ?? world?.reference }
+
+  /// 문서를 열 때 캔버스를 비운 뒤 부른다. 그림 파일을 못 읽으면 밑깔림 없이 연다(문서의 값은 그대로 둔다).
+  private func showUnderlay(_ underlay: ReferenceUnderlay?, for ref: SketchRef) async {
+    guard let underlay, let data = await store.loadUnderlay(underlay.fileName, for: ref) else {
+      return
+    }
+    try? renderer.setUnderlay(PNG.decode(data))
+  }
+
+  func setUnderlayVisible(_ visible: Bool) {
+    if scene?.underlay != nil {
+      scene?.underlay?.isVisible = visible
+    } else if world?.underlay != nil {
+      world?.underlay?.isVisible = visible
+    } else {
+      return
+    }
+    documentChanged()
+  }
+
+  func setUnderlayOpacity(_ opacity: Double) {
+    let value = min(max(opacity, 0), 1)
+    if scene?.underlay != nil {
+      scene?.underlay?.opacity = value
+    } else if world?.underlay != nil {
+      world?.underlay?.opacity = value
+    } else {
+      return
+    }
+    documentChanged()
+  }
+
+  /// 참고 구도만 숨기고 보인다. 가이드의 다른 선은 그대로다.
+  func setReferenceGuideVisible(_ visible: Bool) {
+    if scene?.settings.reference != nil {
+      updateSceneSettings { $0.reference?.isVisible = visible }
+    } else if world?.reference != nil {
+      world?.reference?.isVisible = visible
+      refreshGuide()
+      documentChanged()
     }
   }
 
