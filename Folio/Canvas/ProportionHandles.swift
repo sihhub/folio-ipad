@@ -1,7 +1,7 @@
 import FolioCore
 import UIKit
 
-/// 「비율 고치기」 손잡이(명세 3단계). 좌표는 캔버스 px.
+/// 비율 상태의 손잡이(명세 3단계). 좌표는 캔버스 px.
 enum ProportionHandle: Equatable {
   /// 어깨·가랑이·무릎 높이선. 세 칸과 선 이름 칸 어디서든 위아래로 끈다.
   case line(ProportionSet.Measure)

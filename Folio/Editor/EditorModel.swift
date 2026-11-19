@@ -36,7 +36,7 @@ final class EditorModel {
   var needsExchangeFolder = false
   /// 공유 시트로 내보낼 파일. 값이 생기면 화면이 공유 시트를 띄우고, 닫히면 nil로 돌린다.
   var shareURL: URL?
-  /// 「비율 고치기」. 켜져 있으면 설정화에서 그리는 입력이 손잡이만 끈다.
+  /// 비율 상태(상태 전환의 「비율」). 켜져 있으면 설정화에서 그리는 입력이 손잡이만 끈다.
   private(set) var isEditingProportions = false
   /// 손으로 끄는 동안의 장면 카메라. 손을 떼면 장면에 넣는다 — 끄는 동안 `scene`을 고치면 장면을 읽는 화면
   /// (레이어 패널·위쪽 줄 등) 전체가 프레임마다 다시 계산되어서, 끄는 동안 바뀌는 값은 따로 둔다.
@@ -396,7 +396,7 @@ final class EditorModel {
     canvasView?.updateInputMode()
   }
 
-  /// 「구도 다시 잡기」. 그린 그림이 있으면 화면이 먼저 묻는다(`sceneHasDrawing()`).
+  /// 그리기 → 구도(상태 전환의 「구도」). 그린 그림이 있으면 화면이 먼저 묻는다(`sceneHasDrawing()`).
   func reframeScene() {
     guard let scene, scene.mode == .drawing else { return }
     settleStroke()
@@ -434,6 +434,11 @@ final class EditorModel {
 
   func setGuideVisible(_ visible: Bool) {
     page.guideVisible = visible
+    documentChanged()
+  }
+
+  func setGuideOpacity(_ opacity: Double) {
+    page.guideOpacity = min(max(opacity, 0), 1)
     documentChanged()
   }
 
