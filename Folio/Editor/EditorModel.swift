@@ -20,6 +20,8 @@ final class EditorModel {
   private(set) var scene: SceneDocument?
   /// 열린 세계관 스케치.
   private(set) var world: WorldDocument?
+  /// 세계관 스케치의 구도 상태(3D 보기와 아래 막대가 쓴다). `WorldEditing.swift`.
+  var worldFraming: WorldFramingModel?
   /// 지금 캐릭터의 장면들(설정화의 장면 메뉴용).
   private(set) var scenes: [SceneDocument] = []
   private(set) var brushes: [Brush] = Brush.presets
@@ -193,6 +195,7 @@ final class EditorModel {
     guard resetCanvas(width: size.width, height: size.height) else { return false }
     scene = nil
     world = loaded.0
+    worldFraming = makeWorldFraming(for: loaded.0)
     for layer in loaded.0.layers {
       try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
     }
@@ -461,8 +464,8 @@ final class EditorModel {
   /// 그림 레이어(숨긴 것 포함)에 칠한 픽셀이 하나라도 있는지.
   func sceneHasDrawing() -> Bool {
     settleStroke()
-    guard let scene else { return false }
-    return scene.layers.contains { layer in
+    guard !isSheet else { return false }
+    return page.layers.contains { layer in
       guard let bytes = renderer.layerBytes(layer.id) else { return false }
       // RGBA 바이트를 네 개씩 묶어 읽으면 알파는 맨 위 바이트다(리틀 엔디언).
       return bytes.withUnsafeBytes { raw in
@@ -495,7 +498,7 @@ final class EditorModel {
     documentChanged()
   }
 
-  private func refreshGuide() {
+  func refreshGuide() {
     if let scene {
       var settings = scene.settings
       if let liveCamera { settings.camera = liveCamera }
@@ -545,7 +548,7 @@ final class EditorModel {
           settings.reference, canvas: settings.aspect.canvasSize, on: &image)
         return image
       case .world(let world):
-        var image = SceneGuideImage.render(worldGuide(world))
+        var image = WorldGuideImage.render(world)
         ReferenceGuideImage.overlay(world.reference, canvas: world.canvasSize, on: &image)
         return image
       }
@@ -995,7 +998,7 @@ final class EditorModel {
     documentChanged()
   }
 
-  private func documentChanged() {
+  func documentChanged() {
     documentDirty = true
     redraw()
     scheduleSave()

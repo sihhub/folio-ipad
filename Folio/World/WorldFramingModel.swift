@@ -4,8 +4,7 @@ import Observation
 import QuartzCore
 
 /// 세계관 스케치의 구도 상태(명세 5단계 「카메라」). 저장할 상태(`WorldSketchState`)를 들고, 화면(`WorldFramingView`)이
-/// 손동작·조이스틱으로 바꾸는 카메라를 받는다. 아래 막대(걷기·돌기, 렌즈, 추천 구도, 구도 저장, 「이 구도로 그리기」)는
-/// 이 모델의 함수를 부르면 된다.
+/// 손동작·조이스틱으로 바꾸는 카메라를 받는다. 아래 막대(`WorldFramingBar`)는 이 모델의 함수를 부른다.
 @Observable
 final class WorldFramingModel {
   /// 문서에 저장할 상태. 손동작 중에는 바뀌지 않고, 손을 떼거나 옮겨 가기가 끝날 때 한 번 바뀐다.
@@ -91,19 +90,6 @@ final class WorldFramingModel {
     onCommit?(state)
   }
 
-  /// 「이 구도로 그리기」: 지금 카메라를 굳히고 그 시점의 선을 캔버스 크기 가이드로 그린다.
-  func fixGuide() async -> (rgba: [UInt8], width: Int, height: Int) {
-    finishTransition()
-    if state.camera != live {
-      state.camera = live
-      onCommit?(state)
-    }
-    let (world, camera, size) = (world, state.camera, canvasSize)
-    return await Task.detached(priority: .userInitiated) {
-      WorldGuideImage.render(world: world, camera: camera, canvasSize: size)
-    }.value
-  }
-
   // MARK: 화면에서 부르는 것
 
   /// 이 시각에 그릴 시점. 옮겨 가는 중이면 그 사이 값이고, 다 갔으면 그 구도를 상태에 넣는다.
@@ -143,10 +129,25 @@ final class WorldFramingModel {
 
 extension WorldNavigation {
   /// 펜슬·손가락이 지금 하는 일(명세 「화면 구성」의 안내 한 줄).
-  var hint: String {
+  var line: String {
     switch self {
-    case .walk: "조이스틱으로 걷고, 끌어서 고개를 돌립니다 · 두 손가락 위아래로 눈높이"
-    case .orbit: "끌어서 가운데 지점을 돕니다 · 두 손가락으로 가까이·옮기기·기울이기"
+    case .walk: "조이스틱으로 걷고, 끌어서 고개를 돌립니다"
+    case .orbit: "끌어서 가운데 지점을 돕니다"
+    }
+  }
+
+  /// 구도 상태에 들어갈 때 몇 초 더 보이는 두 손가락 안내.
+  var gestureHint: String {
+    switch self {
+    case .walk: "두 손가락 위아래로 눈높이"
+    case .orbit: "두 손가락으로 가까이·옮기기·기울이기"
+    }
+  }
+
+  var icon: String {
+    switch self {
+    case .walk: "figure.walk"
+    case .orbit: "rotate.3d"
     }
   }
 }

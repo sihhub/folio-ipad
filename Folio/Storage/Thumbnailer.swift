@@ -78,7 +78,7 @@ nonisolated enum Thumbnailer {
         settings.reference, canvas: settings.aspect.canvasSize, on: &guideImage)
       image = guideImage
     case .world(let world):
-      var guideImage = SceneGuideImage.render(worldGuide(world), scale: scale)
+      var guideImage = WorldGuideImage.render(world, scale: scale)
       ReferenceGuideImage.overlay(world.reference, canvas: world.canvasSize, on: &guideImage)
       image = guideImage
     }

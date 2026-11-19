@@ -218,14 +218,15 @@ final class AppModel {
     return nil
   }
 
-  /// `reference`·`underlay`는 참고 그림에서 시작할 때(명세 6단계 「이 구도로 시작하기」).
+  /// `world`(기본 세계)를 고르면 그 세계에서 구도 잡기로 시작한다. `reference`·`underlay`는 참고 그림에서 시작할 때
+  /// (명세 6단계 「이 구도로 시작하기」) — 3D 세계 없이 2D 「참고 구도」 가이드로 시작한다.
   func createWorld(
-    named name: String, aspect: FrameAspect, reference: ReferenceGuide? = nil,
-    underlay: UnderlayFile? = nil
+    named name: String, aspect: FrameAspect, world base: World? = nil,
+    reference: ReferenceGuide? = nil, underlay: UnderlayFile? = nil
   ) async -> String? {
     guard let book = currentBook else { return nil }
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
-    var world = WorldDocument.new(name: name, aspect: aspect)
+    var world = WorldDocument.new(name: name, aspect: aspect, world: base)
     if let reference { world.start(from: reference) }
     if let underlay { world.underlay = ReferenceUnderlay(fileName: underlay.fileName) }
     var next = library

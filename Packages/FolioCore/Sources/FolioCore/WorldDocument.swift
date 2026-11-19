@@ -14,6 +14,12 @@ public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var activeLayerID: UUID
   public var guideVisible: Bool
   public var guideOpacity: Double
+  /// 3D 덩어리 세계와 카메라·저장한 구도(명세 5단계). nil이면 아직 3D로 구도를 잡지 않은 문서(이 칸이 생기기 전 문서,
+  /// 참고 그림에서 시작한 문서)다 — 가이드에 3D 선을 깔지 않고, 구도 상태로 들어가면 빈 땅에서 시작한다.
+  /// 다른 가이드(참고 구도 등)와 함께 있을 수 있게 따로 둔다.
+  public var blockWorld: WorldSketchState?
+  /// 구도 잡기 · 그리기. nil이면 그리기 — 이 칸이 생기기 전 문서는 이미 그 위에 그리던 것이라서.
+  public var mode: SceneMode?
   /// 참고 그림에서 읽어 온 구도(명세 6단계 「이 구도로 시작하기」). 없던 문서는 nil로 읽힌다.
   public var reference: ReferenceGuide?
   /// 참고 그림 밑깔림 레이어.
@@ -21,7 +27,8 @@ public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
 
   public init(
     id: String, name: String, aspect: FrameAspect, composition: CompositionGrid = .thirds,
-    layers: [LayerInfo], activeLayerID: UUID, guideVisible: Bool = true, guideOpacity: Double = 1
+    layers: [LayerInfo], activeLayerID: UUID, guideVisible: Bool = true, guideOpacity: Double = 1,
+    blockWorld: WorldSketchState? = nil, mode: SceneMode? = nil
   ) {
     self.id = id
     self.name = name
@@ -31,14 +38,25 @@ public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
     self.activeLayerID = activeLayerID
     self.guideVisible = guideVisible
     self.guideOpacity = guideOpacity
+    self.blockWorld = blockWorld
+    self.mode = mode
   }
 
-  public static func new(name: String, aspect: FrameAspect = .wide) -> WorldDocument {
+  /// 기본 세계를 고르면 그 세계의 첫 자리에서 구도 잡기로 연다. 고르지 않으면(참고 그림에서 시작) 3D 없이 그리기로 연다.
+  public static func new(name: String, aspect: FrameAspect = .wide, world: World? = nil)
+    -> WorldDocument
+  {
     let first = LayerInfo(name: "레이어 1")
     return WorldDocument(
       id: SceneDocument.makeID(), name: name, aspect: aspect, layers: [first],
-      activeLayerID: first.id)
+      activeLayerID: first.id, blockWorld: world.map(WorldSketchState.new),
+      mode: world == nil ? nil : .framing)
   }
+
+  /// 구도 상태에서 쓰는 3D 상태 — 아직 없으면 빈 땅의 첫 자리.
+  public var resolvedBlockWorld: WorldSketchState { blockWorld ?? .new(.empty) }
+
+  public var isFraming: Bool { mode == .framing }
 
   public var canvasSize: (width: Int, height: Int) { aspect.canvasSize }
 

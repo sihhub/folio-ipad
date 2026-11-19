@@ -233,7 +233,7 @@ struct BookView: View {
   private func emptyLine(_ tab: BookTab, noCharacters: Bool) -> String {
     switch tab {
     case .characters: "정면·옆·뒤 설정화 틀(기초선)을 깔고 그 위에 그립니다."
-    case .worlds: "배경·장소·소품을 그리는 자유 캔버스입니다. 가이드는 구도선만 깔립니다."
+    case .worlds: "기본 세계를 걷거나 돌며 구도를 찾고, 그 시점의 선을 깔아 배경·장소를 그립니다."
     case .stories:
       noCharacters
         ? "스토리 스케치는 책 안의 캐릭터로 장면을 잡습니다. 먼저 캐릭터 스케치를 만드세요."
@@ -282,13 +282,14 @@ struct MasonryLayout: Layout {
   }
 }
 
-/// 「새로 만들기」 창. 캐릭터는 이름, 세계관은 이름과 화면 비율, 스토리는 이름·화면 비율·책 안의 캐릭터.
+/// 「새로 만들기」 창. 캐릭터는 이름, 세계관은 이름·화면 비율·기본 세계, 스토리는 이름·화면 비율·책 안의 캐릭터.
 struct NewSketchSheet: View {
   @Bindable var app: AppModel
   let tab: BookTab
   @State private var name = ""
   @State private var aspect: FrameAspect = .wide
   @State private var characterID: String?
+  @State private var worldID = World.builtIn[0].id
   @State private var error: String?
   @State private var working = false
   @Environment(\.dismiss) private var dismiss
@@ -296,10 +297,20 @@ struct NewSketchSheet: View {
   private var characters: [SketchCard] { app.contents.characters }
 
   var body: some View {
+    // 세계관은 기본 세계 그림까지 있어 11인치 세로에서 창보다 길 수 있다 — 넘치면 스크롤한다.
+    ScrollView { content }
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(width: 580)
+      .background(Theme.surface)
+      .presentationBackground(Theme.surface)
+  }
+
+  private var content: some View {
     VStack(alignment: .leading, spacing: 22) {
       Text("새 \(tab.title)").font(.title2.weight(.bold)).foregroundStyle(Theme.text)
       field
       if tab != .characters { aspectPicker }
+      if tab == .worlds { WorldPicker(selection: $worldID) }
       if tab == .stories { characterPicker }
       if let error {
         Text(error).font(.callout).foregroundStyle(Theme.danger)
@@ -314,9 +325,6 @@ struct NewSketchSheet: View {
       }
     }
     .padding(28)
-    .frame(width: 580)
-    .background(Theme.surface)
-    .presentationBackground(Theme.surface)
     .onAppear {
       if name.isEmpty { name = app.defaultName(for: tab) }
       if characterID == nil { characterID = characters.first.flatMap(characterIDOf) }
@@ -443,12 +451,13 @@ struct NewSketchSheet: View {
   private func create() {
     guard canCreate, !working else { return }
     working = true
-    let (name, aspect, characterID) = (name, aspect, characterID)
+    let (name, aspect, characterID, worldID) = (name, aspect, characterID, worldID)
     Task {
       let failure: String? =
         switch tab {
         case .characters: await app.createCharacter(named: name)
-        case .worlds: await app.createWorld(named: name, aspect: aspect)
+        case .worlds:
+          await app.createWorld(named: name, aspect: aspect, world: World.named(worldID))
         case .stories:
           await app.createStory(named: name, aspect: aspect, characterID: characterID ?? "")
         case .references: nil

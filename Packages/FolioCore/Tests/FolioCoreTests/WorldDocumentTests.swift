@@ -53,6 +53,38 @@ struct WorldDocumentTests {
     #expect(read == world)
   }
 
+  @Test func 기본_세계를_고르면_구도_잡기로_연다() throws {
+    let world = WorldDocument.new(name: "절", aspect: .wide, world: .mountainTemple)
+    #expect(world.mode == .framing && world.isFraming)
+    #expect(world.blockWorld == WorldSketchState.new(.mountainTemple))
+    #expect(world.resolvedBlockWorld.resolvedWorld.id == "mountainTemple")
+    var moved = world
+    moved.blockWorld?.camera.yaw = 123
+    moved.blockWorld?.saveShot(named: "탑 정면")
+    moved.mode = .drawing
+    let read = try JSONDecoder().decode(
+      WorldDocument.self, from: JSONEncoder().encode(moved))
+    #expect(read == moved)
+    #expect(read.blockWorld?.savedShots.map(\.name) == ["탑 정면"])
+  }
+
+  @Test func 세계를_고르지_않은_문서와_옛_문서는_빈_땅의_그리기로_읽는다() throws {
+    let plain = WorldDocument.new(name: "참고에서")
+    #expect(plain.blockWorld == nil && plain.mode == nil && !plain.isFraming)
+    #expect(plain.resolvedBlockWorld.world == "empty")
+    // 3D 칸이 생기기 전에 저장한 문서.
+    let old = """
+      {"id":"abc","name":"옛 세계관","aspect":"wide","composition":"golden",
+       "layers":[{"id":"6F9619FF-8B86-D011-B42D-00CF4FC964FF","name":"레이어 1","isVisible":true,
+       "opacity":1}],"activeLayerID":"6F9619FF-8B86-D011-B42D-00CF4FC964FF",
+       "guideVisible":true,"guideOpacity":0.5}
+      """
+    let read = try JSONDecoder().decode(WorldDocument.self, from: Data(old.utf8))
+    #expect(read.blockWorld == nil && read.mode == nil)
+    #expect(read.composition == .golden && read.guideOpacity == 0.5)
+    #expect(read.resolvedBlockWorld == WorldSketchState.new(.empty))
+  }
+
   @Test func 기본_이름은_다음_번호다() {
     #expect(WorldDocument.defaultName(existing: []) == "세계관 1")
     #expect(WorldDocument.defaultName(existing: ["세계관 2", "항구", "세계관 7"]) == "세계관 8")
