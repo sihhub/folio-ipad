@@ -15,16 +15,17 @@ private func points(_ guide: SceneGuide, _ kinds: [GuideStroke.Kind]) -> [CGPoin
   strokes(guide, kinds).flatMap(\.points)
 }
 
-private func canvas(_ aspect: FrameAspect) -> CGSize {
+func canvas(_ aspect: FrameAspect) -> CGSize {
   let (w, h) = aspect.canvasSize
   return CGSize(width: w, height: h)
 }
 
 /// sceneGuide와 같은 순서로 몸·카메라를 만든다 — 계산 쪽 값을 직접 재려고.
-private func scene(_ settings: SceneSettings, heads: Double) -> (PosedBody, SceneCamera) {
-  let body = Skeleton(proportions: .defaults(heads: heads)).pose(settings.motion).turned(
-    yaw: settings.yaw)
-  return (body, SceneCamera.framing(body, settings: settings, size: canvas(settings.aspect)))
+func scene(_ settings: SceneSettings, heads: Double) -> (PosedBody, SceneCamera) {
+  let proportions = ProportionSet.defaults(heads: heads)
+  let body = Skeleton(proportions: proportions).pose(settings.motion)
+  let state = settings.resolvedCamera(proportions: proportions)
+  return (body, SceneCamera(state, size: canvas(settings.aspect)))
 }
 
 private func headTopY(_ body: PosedBody, _ camera: SceneCamera) -> Double {
@@ -101,7 +102,7 @@ struct SceneSkeletonTests {
       case .run:
         #expect(abs(right) < 1e-9)
         #expect(left > 0.3 * l.knee)
-      case .stand, .walk, .sit, .swing, .lookBack, .point:
+      case .stand, .walk, .jumpReady, .sit, .swing, .lookBack, .point:
         // 무릎 굽힘을 이분 탐색으로 맞추므로 두 발 모두 사실상 정확히 0이다.
         #expect(abs(left) < 1e-6 && abs(right) < 1e-6)
       }
@@ -139,13 +140,20 @@ struct SceneSkeletonTests {
   }
 }
 
-@Suite("장면 카메라 (명세 「자동으로 잡히는 것」)")
+@Suite("장면 카메라 — 빠른 구도 (명세 「빠른 구도 규칙」)")
 struct SceneCameraTests {
-  @Test func 렌즈는_세로_화각_35도다() {
+  @Test func 렌즈는_세로_화각_60_35_15도다() {
     for aspect in FrameAspect.allCases {
-      let (_, camera) = scene(SceneSettings(aspect: aspect), heads: 7)
       let h = canvas(aspect).height
-      #expect(abs(atan(h / 2 / camera.focal) * 2 * 180 / .pi - 35) < 1e-9)
+      // 카메라 값이 없으면 표준 렌즈다.
+      let (_, standard) = scene(SceneSettings(aspect: aspect), heads: 7)
+      #expect(abs(atan(h / 2 / standard.focal) * 2 * 180 / .pi - 35) < 1e-9)
+      for (lens, degrees) in [(Lens.wide, 60.0), (.standard, 35), (.telephoto, 15)] {
+        var settings = SceneSettings(aspect: aspect)
+        settings.camera = settings.quickCamera(lens: lens, proportions: .defaults(heads: 7))
+        let (_, camera) = scene(settings, heads: 7)
+        #expect(abs(atan(h / 2 / camera.focal) * 2 * 180 / .pi - degrees) < 1e-9)
+      }
     }
   }
 
@@ -224,7 +232,8 @@ struct SceneCameraTests {
     let tolerance = canvas(aspect).height * 0.01
     func torsoX(_ yaw: Double) -> Double {
       let p = points(
-        sceneGuide(SceneSettings(aspect: aspect, yaw: yaw), proportions: .defaults(heads: 7)),
+        sceneGuide(
+          SceneSettings(aspect: aspect, direction: yaw), proportions: .defaults(heads: 7)),
         [.torso])
       return p.map(\.x).reduce(0, +) / Double(p.count)
     }
@@ -258,7 +267,7 @@ struct SceneHorizonTests {
 
   @Test(arguments: [-20.0, -7, 12, 20])
   func 지평선은_더치만큼_기운다(dutch: Double) {
-    let guide = sceneGuide(SceneSettings(dutch: dutch), proportions: .defaults(heads: 7))
+    let guide = sceneGuide(SceneSettings(roll: dutch), proportions: .defaults(heads: 7))
     let line = strokes(guide, [.horizon]).first!
     let (a, b) = (line.points[0], line.points[1])
     // 양수 더치는 시계 방향이라 y가 아래로 +인 화면에서 오른쪽이 내려간다.
@@ -295,6 +304,7 @@ struct SceneHorizonTests {
   func 바닥의_앞뒤_선은_한_소실점으로_모인다(angle: CameraAngle) {
     let settings = SceneSettings(angle: angle)
     let (_, camera) = scene(settings, heads: 7)
+    // 빠른 구도로 옮긴 직후라 격자가 카메라 축에 맞아 있다.
     let vanishing = CGPoint(
       x: camera.principal.x, y: camera.principal.y + camera.focal * tan(camera.pitch))
     let guide = sceneGuide(settings, proportions: .defaults(heads: 7))
@@ -314,7 +324,8 @@ struct SceneHorizonTests {
     // 로우 앵글 얼굴 샷은 카메라가 바닥 격자 위에 바짝 붙어 격자 앞쪽이 카메라 뒤로 넘어간다.
     let settings = SceneSettings(shot: .face, angle: .low)
     let (_, camera) = scene(settings, heads: 7)
-    #expect(camera.view(Vec3(0, 0, camera.eye.z + 1)).z < 0)
+    let behind = camera.eye - camera.forward
+    #expect(camera.view(Vec3(behind.x, 0, behind.z)).z < 0)
     let guide = sceneGuide(settings, proportions: .defaults(heads: 7))
     for p in points(guide, [.floor]) { #expect(p.x.isFinite && p.y.isFinite) }
   }
@@ -333,30 +344,30 @@ struct SceneMannequinStrokeTests {
     for yaw in [0.0, 180] {
       for motion in [Motion.stand, .walk, .run] {
         let guide = sceneGuide(
-          SceneSettings(motion: motion, yaw: yaw), proportions: .defaults(heads: 7))
+          SceneSettings(motion: motion, direction: yaw), proportions: .defaults(heads: 7))
         #expect(strokes(guide, [.limb, .joint]).allSatisfy { !$0.isBehind })
       }
     }
   }
 
   @Test func 옆모습에서는_먼_쪽_팔다리가_뒤쪽이다() {
-    let left = drawing(SceneSettings(yaw: 90))
+    let left = drawing(SceneSettings(direction: 90))
     #expect(!left.isFarSide(LimbChain(kind: .arm, side: .left)))
     #expect(left.isFarSide(LimbChain(kind: .arm, side: .right)))
     #expect(!left.isFarSide(LimbChain(kind: .leg, side: .left)))
     #expect(left.isFarSide(LimbChain(kind: .leg, side: .right)))
-    let right = drawing(SceneSettings(yaw: 270))
+    let right = drawing(SceneSettings(direction: 270))
     #expect(right.isFarSide(LimbChain(kind: .arm, side: .left)))
     #expect(!right.isFarSide(LimbChain(kind: .arm, side: .right)))
 
-    let guide = sceneGuide(SceneSettings(yaw: 90), proportions: .defaults(heads: 7))
+    let guide = sceneGuide(SceneSettings(direction: 90), proportions: .defaults(heads: 7))
     let limbs = strokes(guide, [.limb, .joint])
     #expect(limbs.contains { $0.isBehind } && limbs.contains { !$0.isBehind })
   }
 
   @Test func 먼_쪽_팔이라도_앞으로_뻗은_마디는_뒤쪽이_아니다() {
     // 가리키기는 오른팔을 앞으로 뻗는다. 방향 60°에서 오른쪽은 먼 쪽이지만 손끝은 몸통보다 카메라에 가깝다.
-    let d = drawing(SceneSettings(motion: .point, yaw: 60))
+    let d = drawing(SceneSettings(motion: .point, direction: 60))
     let arm = LimbChain(kind: .arm, side: .right)
     #expect(d.isFarSide(arm))
     #expect(d.isBehind(d.body.joint(.rightUpperArm), in: arm))
@@ -374,14 +385,14 @@ struct SceneMannequinStrokeTests {
       let total = cross.map(length).reduce(0, +)
       return cross.filter(\.isBehind).map(length).reduce(0, +) / total
     }
-    #expect(hiddenShare(SceneSettings(yaw: 180)) > 0.95)
-    #expect(hiddenShare(SceneSettings(yaw: 0)) < 0.05)
+    #expect(hiddenShare(SceneSettings(direction: 180)) > 0.95)
+    #expect(hiddenShare(SceneSettings(direction: 0)) < 0.05)
     // 돌아보기는 등을 보여도 얼굴은 카메라를 본다.
-    #expect(hiddenShare(SceneSettings(motion: .lookBack, yaw: 0)) < 0.05)
+    #expect(hiddenShare(SceneSettings(motion: .lookBack, direction: 0)) < 0.05)
   }
 
   @Test func 몸통_상자는_세_면이_보이면_모서리_셋이_가려진다() {
-    let guide = sceneGuide(SceneSettings(yaw: 30), proportions: .defaults(heads: 7))
+    let guide = sceneGuide(SceneSettings(direction: 30), proportions: .defaults(heads: 7))
     let torso = strokes(guide, [.torso])
     #expect(torso.count == 24)
     #expect(torso.filter(\.isBehind).count == 6)
@@ -432,7 +443,8 @@ struct SceneMannequinStrokeTests {
               index += 1
               let guide = sceneGuide(
                 SceneSettings(
-                  aspect: aspect, motion: motion, shot: shot, angle: angle, dutch: dutch, yaw: yaw),
+                  aspect: aspect, motion: motion, shot: shot, angle: angle, direction: yaw,
+                  roll: dutch),
                 proportions: .defaults(heads: heads))
               #expect(!strokes(guide, [.head]).isEmpty)
               for stroke in guide.strokes {
@@ -498,11 +510,11 @@ struct SceneProportionTests {
       switch motion {
       case .jump: #expect(min(left, right) > 0)
       case .run: #expect(abs(right) < 1e-9)
-      case .stand, .walk, .sit, .swing, .lookBack, .point:
+      case .stand, .walk, .jumpReady, .sit, .swing, .lookBack, .point:
         #expect(abs(left) < 1e-6 && abs(right) < 1e-6)
       }
       for yaw in [0.0, 90, 210] {
-        let guide = sceneGuide(SceneSettings(motion: motion, yaw: yaw), proportions: p)
+        let guide = sceneGuide(SceneSettings(motion: motion, direction: yaw), proportions: p)
         #expect(!strokes(guide, [.head]).isEmpty)
         #expect(
           guide.strokes.allSatisfy { $0.points.allSatisfy { $0.x.isFinite && $0.y.isFinite } })
@@ -511,7 +523,7 @@ struct SceneProportionTests {
   }
 
   @Test func 비율을_고치면_마네킹_선이_바뀌고_기본값이면_그대로다() {
-    let settings = SceneSettings(yaw: 0)
+    let settings = SceneSettings(direction: 0)
     let base = sceneGuide(settings, proportions: .defaults(heads: 7))
     #expect(sceneGuide(settings, proportions: .defaults(heads: 7)) == base)
     let changed = sceneGuide(settings, proportions: edited(7))

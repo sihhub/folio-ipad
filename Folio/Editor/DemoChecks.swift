@@ -704,11 +704,7 @@
         message = error
         return
       }
-      updateSceneSettings {
-        $0.yaw = 0
-        $0.motion = .stand
-        $0.shot = .full
-      }
+      applyQuickFraming(shot: .full, angle: .eye, direction: 0)
       await saveNow()
       message = "\(character.id): \(describe(character.proportions))"
     }
@@ -753,6 +749,216 @@
       return String(
         format: "평균 %.1f ms(%d번, 최대 %.1f ms)", ms.reduce(0, +) / Double(ms.count), ms.count,
         ms.max()!)
+    }
+  }
+
+  // MARK: 장면 구도 잡기 (-demoSceneFraming)
+
+  extension EditorModel {
+    /// 캔버스 손동작이 부르는 것과 같은 모델 함수(`beginCameraGesture`·`moveCamera`·`endCameraGesture`)로
+    /// 끌기·벌리기·옮기기·돌리기를 재현하고, 끄는 동안 미리보기가 몇 ms 걸리는지 잰다. `pose`면 점프 준비 + 아래에서
+    /// 올려다본 광각 구도로 끝내고, `draw`면 「이 구도로 그리기」 뒤에 획을 그어 그리기 상태로 끝낸다.
+    func runSceneFramingDemo(reportTo folder: URL, pose: Bool, draw: Bool) async {
+      var r = DemoReport(title: "장면 구도 잡기")
+      let id = "시연-구도"
+      await openFreshDemoCharacter(id)
+      try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      if let error = await createScene(name: "구도 잡기", aspect: .wide) {
+        r.check(false, "장면을 만들지 못함: \(error)")
+        finishDemo(r, file: "scene-framing-report.txt", folder: folder)
+        return
+      }
+      guard await waitForCanvas() != nil, let sceneID = scene?.id else {
+        r.check(false, "캔버스 뷰가 없음")
+        finishDemo(r, file: "scene-framing-report.txt", folder: folder)
+        return
+      }
+      await waitForGuide()
+      let proportions = character.proportions
+      r.check(isFramingScene, "새 장면은 구도 잡기로 열림")
+      r.check(!beginStroke(), "구도 잡기 중에는 획을 시작하지 않음")
+      let quick = SceneCameraState.quick(
+        shot: .full, angle: .eye, direction: 30, lens: .standard, motion: .stand, aspect: .wide,
+        proportions: proportions)
+      r.check(scene?.settings.camera == quick, "처음 카메라 = 빠른 구도(전신 · 눈높이 · 30° · 표준)")
+
+      // 1. 펜슬·한 손가락 끌기: 프레임 짧은 변의 ¼만큼 오른쪽, ⅛만큼 위로 — 1.5초 동안 16 ms마다 조금씩.
+      guideTimingsForDemo.removeAll()
+      let steps = 90
+      beginCameraGesture()
+      var sawPreview = false
+      for _ in 0..<steps {
+        moveCamera(orbit: CGVector(dx: 0.25 / Double(steps), dy: -0.125 / Double(steps)))
+        try? await Task.sleep(for: .milliseconds(16))
+        sawPreview = sawPreview || renderer.showsGuidePreview
+      }
+      let orbitLive = liveCamera
+      endCameraGesture()
+      await waitForGuide()
+      let previews = guideTimingsForDemo.filter(\.preview).map(\.duration)
+      let full = guideTimingsForDemo.filter { !$0.preview }.map(\.duration)
+      let orbited = scene?.settings.camera
+      r.check(
+        sawPreview && orbitLive != nil && orbited == orbitLive,
+        "끄는 동안 미리보기가 깔리고, 손을 떼면 끄던 카메라가 장면에 들어감")
+      r.check(
+        abs((orbited?.direction ?? -1) - 0) < 1e-6 && abs((orbited?.pitch ?? 0) - 15) < 1e-6,
+        "가로로 ¼ → 방향 30° → 0°(마네킹이 카메라를 봄), 위로 ⅛ → 높이각 +15°(올려다봄)")
+      r.check(!renderer.showsGuidePreview, "손을 뗀 뒤 미리보기를 걷고 정식 가이드를 깜")
+      r.note("끄는 동안 미리보기(1280×720, 계산·그리기·텍스처 올리기): \(milliseconds(previews))")
+      r.note("  — \(steps)번(16 ms 간격) 움직이는 동안 \(previews.count)장을 그림(밀린 것은 마지막 값만 그림)")
+      r.note("손을 뗀 뒤 정식(3840×2160): \(milliseconds(full))")
+
+      // 2. 두 손가락: 벌리기 1.5배 + 끌기(왼쪽 아래로) + 돌리기 12°.
+      let before = scene?.settings.camera
+      beginCameraGesture()
+      for _ in 0..<30 {
+        moveCamera(
+          pan: CGVector(dx: -0.12 / 30, dy: 0.06 / 30), scale: pow(1.5, 1.0 / 30),
+          rotation: 12.0 / 30)
+        try? await Task.sleep(for: .milliseconds(16))
+      }
+      endCameraGesture()
+      let twoFinger = scene?.settings.camera
+      if let before, let twoFinger {
+        r.check(
+          abs(twoFinger.distance - before.distance / 1.5) < 1e-6
+            && abs(twoFinger.roll - 12) < 1e-6
+            && abs(twoFinger.frame.x - (before.frame.x - 0.12 * 2160 / 3840)) < 1e-6
+            && abs(twoFinger.frame.y - (before.frame.y + 0.06)) < 1e-6,
+          "두 손가락: 거리 ÷1.5, 기울기 +12°, 프레임 위치가 손가락만큼 옮겨 감")
+      }
+      // 3. 반대로 11° 돌리면 남은 1°는 0에 붙는다.
+      beginCameraGesture()
+      moveCamera(rotation: -11)
+      endCameraGesture()
+      r.check(scene?.settings.camera?.roll == 0, "기울기를 0 가까이 돌려놓으면 0에 붙음")
+      // 4. 거리 하한: 크게 벌려도 카메라가 몸 안으로 들어가지 않는다.
+      beginCameraGesture()
+      moveCamera(scale: 1000)
+      endCameraGesture()
+      if let near = scene?.settings.camera {
+        let limit = CameraControl(settings: scene!.settings, proportions: proportions)
+          .minimumDistance(near)
+        r.check(abs(near.distance - limit) < 1e-9, "크게 벌리면 거리 하한(\(formatHeight(limit)))에서 멈춤")
+      }
+
+      // 5. 빠른 구도 메뉴와 렌즈.
+      applyQuickFraming(shot: .full, angle: .eye, direction: 30)
+      r.check(scene?.settings.camera == quick, "빠른 구도(전신 · 눈높이 · 30°)를 고르면 처음 카메라로 돌아감")
+      setSceneMotion(.jumpReady)
+      r.check(
+        scene?.settings.motion == .jumpReady
+          && scene?.settings.camera
+            == scene?.settings.quickCamera(
+              lens: .standard, proportions: proportions),
+        "손대지 않은 빠른 구도에서 모션을 바꾸면 새 자세에 다시 맞춤")
+      if pose {
+        applyQuickFraming(shot: .full, angle: .low, direction: 30)
+        setSceneLens(.wide)
+        r.check(
+          scene?.settings.camera?.lens == .wide && scene?.settings.camera?.pitch == 20,
+          "점프 준비 + 로우 앵글 + 광각")
+        // 옆으로 조금 돌아 웅크린 자세와 뒤로 젖힌 팔이 보이게 하고, 조금 더 올려다보며 가까이 간다.
+        beginCameraGesture()
+        for _ in 0..<20 {
+          moveCamera(orbit: CGVector(dx: -0.2 / 20, dy: -0.04 / 20), scale: pow(1.1, 1.0 / 20))
+          try? await Task.sleep(for: .milliseconds(16))
+        }
+        endCameraGesture()
+      } else {
+        setSceneMotion(.walk)
+        beginCameraGesture()
+        moveCamera(orbit: CGVector(dx: -0.12, dy: 0.06))
+        endCameraGesture()
+      }
+
+      // 6. 저장했다 다시 열면 카메라 값과 상태가 그대로다.
+      let kept = scene?.settings
+      await openSheet()
+      await openScene(sceneID)
+      r.check(scene?.settings == kept && isFramingScene, "다시 열어도 카메라 값과 구도 잡기 상태가 그대로")
+
+      // 7. 카메라 값이 들어오기 전 장면: 저장된 샷·앵글·방향·기울기의 빠른 구도로, 그리기 상태로 열린다.
+      await checkLegacyScene(&r, characterID: id)
+      await openScene(sceneID)
+
+      if draw {
+        startDrawingScene()
+        r.check(!isFramingScene && scene?.mode == .drawing, "「이 구도로 그리기」 → 그리기 상태")
+        r.check(!sceneHasDrawing(), "아직 그린 것이 없으면 다시 잡을 때 묻지 않음")
+        drawOverMannequin()
+        r.check(sceneHasDrawing(), "그린 뒤에는 「구도 다시 잡기」가 확인을 먼저 받음")
+        let camera = scene?.settings.camera
+        reframeScene()
+        r.check(isFramingScene && scene?.settings.camera == camera, "「구도 다시 잡기」 → 구도 잡기, 카메라는 그대로")
+        startDrawingScene()
+      }
+      await saveNow()
+      await waitForGuide()
+      finishDemo(r, file: "scene-framing-report.txt", folder: folder)
+    }
+
+    private func checkLegacyScene(_ r: inout DemoReport, characterID: String) async {
+      let legacyID = "legacy-scene"
+      let base = URL.documentsDirectory.appending(
+        path: "Characters/\(characterID)/scenes/\(legacyID)", directoryHint: .isDirectory)
+      try? FileManager.default.removeItem(at: base)
+      let layerID = UUID()
+      let json = """
+        {"id":"\(legacyID)","name":"옛 장면","characterID":"\(characterID)",
+         "settings":{"aspect":"wide","motion":"walk","shot":"knee","angle":"low","dutch":-12,
+                     "yaw":135,"composition":"thirds","showsFloor":true},
+         "layers":[{"id":"\(layerID.uuidString)","name":"레이어 1","isVisible":true,"opacity":1}],
+         "activeLayerID":"\(layerID.uuidString)","guideVisible":true,"guideOpacity":1}
+        """
+      do {
+        try FileManager.default.createDirectory(
+          at: base.appending(path: "layers"), withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: base.appending(path: "document.json"))
+      } catch {
+        r.check(false, "옛 장면을 쓰지 못함: \(error)")
+        return
+      }
+      await openScene(legacyID)
+      let expected = SceneCameraState.quick(
+        shot: .knee, angle: .low, direction: 135, lens: .standard, roll: -12, motion: .walk,
+        aspect: .wide, proportions: character.proportions)
+      r.check(
+        scene?.id == legacyID && scene?.mode == .drawing && scene?.settings.camera == expected,
+        "옛 장면(카메라 값 없음)은 저장된 무릎 위 · 로우 · 135° · 기울기 −12°의 빠른 구도로, 그리기 상태로 열림")
+      await saveNow()
+      let saved = try? Data(contentsOf: base.appending(path: "document.json"))
+      let reread = saved.flatMap { try? JSONDecoder().decode(SceneDocument.self, from: $0) }
+      r.check(
+        reread?.settings.camera == expected && reread?.mode == .drawing, "다시 저장하면 카메라 값과 상태가 들어감")
+      await deleteScene(legacyID)
+    }
+
+    /// 그리기 상태 스크린샷용: 마네킹 위에 몸 겉선을 몇 획 긋는다.
+    private func drawOverMannequin() {
+      useDemoBrush(1, color: .black)
+      let center = CGPoint(x: 1920, y: 1080)
+      let outline = (0...160).map { i -> StrokeInput in
+        let t = Double(i) / 160
+        return StrokeInput(
+          location: CGPoint(
+            x: center.x - 260 + sin(t * .pi * 1.2) * 180, y: 300 + t * 1500),
+          pressure: 0.25 + 0.75 * sin(t * .pi))
+      }
+      drawDemoStroke(outline)
+      let other = (0...160).map { i -> StrokeInput in
+        let t = Double(i) / 160
+        return StrokeInput(
+          location: CGPoint(
+            x: center.x + 220 - sin(t * .pi * 1.1) * 140, y: 320 + t * 1460),
+          pressure: 0.25 + 0.75 * sin(t * .pi))
+      }
+      drawDemoStroke(other)
+      useDemoBrush(2, color: .red)
+      drawDemoStroke(
+        demoLine(from: CGPoint(x: 1500, y: 700), to: CGPoint(x: 2400, y: 640), count: 80) { _ in 1 }
+      )
     }
   }
 

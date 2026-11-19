@@ -13,6 +13,19 @@ struct SceneDocumentTests {
     #expect(scene.characterID == "leader")
     #expect(scene.settings == SceneSettings(aspect: .tall))
     #expect(SceneDocument.isValidID(scene.id))
+    // 새 장면은 구도 잡기로 열리고, 처음 열 때 빠른 구도(전신·눈높이·30°·표준 렌즈)로 카메라를 잡는다.
+    #expect(scene.mode == .framing)
+    #expect(scene.settings.camera == nil)
+    var opened = scene
+    let filled = opened.fillCamera(proportions: .defaults(heads: 7))
+    #expect(filled)
+    #expect(
+      opened.settings.camera
+        == SceneCameraState.quick(
+          shot: .full, angle: .eye, direction: 30, lens: .standard, motion: .stand, aspect: .tall,
+          proportions: .defaults(heads: 7)))
+    let refilled = opened.fillCamera(proportions: .defaults(heads: 3))
+    #expect(!refilled)
   }
 
   @Test func 캔버스는_고른_화면_비율의_크기다() {
@@ -63,8 +76,11 @@ struct SceneDocumentTests {
   @Test func 저장했다_다시_읽으면_같다() throws {
     var scene = SceneDocument.new(name: "옥상 결투", characterID: "leader", aspect: .cinema)
     scene.settings.motion = .swing
-    scene.settings.yaw = 135
-    scene.settings.dutch = -12.5
+    scene.settings.applyQuick(
+      shot: .bust, angle: .low, direction: 135, proportions: .defaults(heads: 6))
+    scene.settings.camera?.roll = -12.5
+    scene.settings.camera?.lens = .wide
+    scene.mode = .drawing
     scene.settings.showsFloor = false
     scene.guideOpacity = 0.4
     scene.addLayer()

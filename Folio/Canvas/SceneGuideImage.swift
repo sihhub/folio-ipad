@@ -2,7 +2,7 @@ import CoreGraphics
 import FolioCore
 
 /// 장면의 구도 가이드 레이어를 캔버스 크기 RGBA(미리 곱한 알파)로 그린다.
-/// 슬라이더를 끄는 동안 메인 스레드 밖에서 다시 그리므로 UIKit을 쓰지 않는다.
+/// 카메라를 끄는 동안 메인 스레드 밖에서 다시 그리므로 UIKit을 쓰지 않는다.
 nonisolated enum SceneGuideImage {
   struct Style {
     var color: (r: Double, g: Double, b: Double)
@@ -43,10 +43,13 @@ nonisolated enum SceneGuideImage {
     }
   }
 
-  static func render(_ guide: SceneGuide) -> [UInt8] {
-    let w = Int(guide.canvasSize.width)
-    let h = Int(guide.canvasSize.height)
-    guard w > 0, h > 0 else { return [] }
+  /// `scale`만큼 줄인 크기로 그린다(1이면 캔버스 크기). 돌려주는 크기도 함께 준다.
+  static func render(_ guide: SceneGuide, scale: Double = 1) -> (
+    rgba: [UInt8], width: Int, height: Int
+  ) {
+    let w = Int((guide.canvasSize.width * scale).rounded())
+    let h = Int((guide.canvasSize.height * scale).rounded())
+    guard w > 0, h > 0 else { return ([], 0, 0) }
     var bytes = [UInt8](repeating: 0, count: w * h * 4)
     let unit = max(guide.canvasSize.width, guide.canvasSize.height) / 3840
     let ordered = guide.strokes.enumerated().sorted {
@@ -59,9 +62,9 @@ nonisolated enum SceneGuideImage {
           space: CGColorSpace(name: CGColorSpace.sRGB)!,
           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
       else { return }
-      // 획 좌표는 캔버스 px(위가 0)라서 CoreGraphics의 아래 원점을 뒤집어 맞춘다.
+      // 획 좌표는 캔버스 px(위가 0)라서 CoreGraphics의 아래 원점을 뒤집어 맞춘다. 줄인 크기도 같은 변환으로 맞춘다.
       ctx.translateBy(x: 0, y: CGFloat(h))
-      ctx.scaleBy(x: 1, y: -1)
+      ctx.scaleBy(x: scale, y: -scale)
       ctx.setLineCap(.round)
       ctx.setLineJoin(.round)
       for stroke in ordered where stroke.points.count >= 2 {
@@ -77,6 +80,6 @@ nonisolated enum SceneGuideImage {
         ctx.strokePath()
       }
     }
-    return bytes
+    return (bytes, w, h)
   }
 }

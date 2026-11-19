@@ -55,32 +55,64 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var name: String
   public var characterID: String
   public var settings: SceneSettings
+  /// 구도 잡기 · 그리기.
+  public var mode: SceneMode
   public var layers: [LayerInfo]
   public var activeLayerID: UUID
   public var guideVisible: Bool
   public var guideOpacity: Double
 
   public init(
-    id: String, name: String, characterID: String, settings: SceneSettings, layers: [LayerInfo],
-    activeLayerID: UUID, guideVisible: Bool = true, guideOpacity: Double = 1
+    id: String, name: String, characterID: String, settings: SceneSettings,
+    mode: SceneMode = .framing, layers: [LayerInfo], activeLayerID: UUID,
+    guideVisible: Bool = true, guideOpacity: Double = 1
   ) {
     self.id = id
     self.name = name
     self.characterID = characterID
     self.settings = settings
+    self.mode = mode
     self.layers = layers
     self.activeLayerID = activeLayerID
     self.guideVisible = guideVisible
     self.guideOpacity = guideOpacity
   }
 
+  enum CodingKeys: String, CodingKey {
+    case id, name, characterID, settings, mode, layers, activeLayerID, guideVisible, guideOpacity
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    name = try c.decode(String.self, forKey: .name)
+    characterID = try c.decode(String.self, forKey: .characterID)
+    settings = try c.decode(SceneSettings.self, forKey: .settings)
+    // 상태가 들어오기 전 장면은 이미 그 구도 위에 그리던 것이라 그리기로 연다(명세 「구도 잡기와 그리기」).
+    mode = try c.decodeIfPresent(SceneMode.self, forKey: .mode) ?? .drawing
+    layers = try c.decode([LayerInfo].self, forKey: .layers)
+    activeLayerID = try c.decode(UUID.self, forKey: .activeLayerID)
+    guideVisible = try c.decode(Bool.self, forKey: .guideVisible)
+    guideOpacity = try c.decode(Double.self, forKey: .guideOpacity)
+  }
+
+  /// 새 장면은 구도 잡기로 열린다.
   public static func new(name: String, characterID: String, aspect: FrameAspect = .wide)
     -> SceneDocument
   {
     let first = LayerInfo(name: "레이어 1")
     return SceneDocument(
       id: makeID(), name: name, characterID: characterID, settings: SceneSettings(aspect: aspect),
-      layers: [first], activeLayerID: first.id)
+      mode: .framing, layers: [first], activeLayerID: first.id)
+  }
+
+  /// 카메라 값이 없으면(처음 여는 새 장면, 카메라 값이 들어오기 전 장면) 저장된 샷·앵글·방향·기울기로 빠른 구도를 만들어
+  /// 넣는다. 손동작은 늘 정해진 카메라 값에서 시작해야 해서, 장면을 열 때 한 번 부른다. 바꿨으면 true.
+  @discardableResult
+  public mutating func fillCamera(proportions: ProportionSet) -> Bool {
+    guard settings.camera == nil else { return false }
+    settings.camera = settings.resolvedCamera(proportions: proportions)
+    return true
   }
 
   /// 화면 비율은 만들 때 정하면 바꾸지 않으므로 캔버스 크기도 문서 내내 같다.

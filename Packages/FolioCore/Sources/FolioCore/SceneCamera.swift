@@ -2,29 +2,58 @@ import CoreGraphics
 import Foundation
 import simd
 
-/// 장면 카메라. 늘 −z 쪽을 보고(그래서 방향 0°의 마네킹이 카메라를 본다), x축으로만 들거나 숙인다.
-/// 크기·위치 맞춤은 렌즈 시프트(주점 이동)로 한다 — 카메라 높이와 숙임을 명세대로 둔 채 몸 범위를 프레임에 맞추려면
-/// 카메라를 돌리지 않고 화면만 옮겨야 하기 때문이다. 수평 카메라라면 세로선이 그대로 세로로 남는다.
+/// 장면 카메라(투영용). 방향만큼 세로축으로 돌고(방향 0이면 −z를 봐서 마네킹이 카메라를 본다) x축으로 들거나 숙인다.
+/// 화면 위치는 렌즈 시프트로 정한다: 광축 대신 바라보는 점을 프레임 위치(`anchor`)에 두고 그 점을 축으로 기울인다 —
+/// 빠른 구도가 높이각을 명세대로 둔 채 몸 범위를 프레임에 맞추려면 카메라를 돌리지 않고 화면만 옮겨야 하기 때문이다.
 struct SceneCamera {
-  static let verticalFieldOfView = 35.0 * Double.pi / 180
-
   var eye: Vec3
+  var right: Vec3
+  var up: Vec3
+  var forward: Vec3
   /// 위로 들면 +, 라디안.
   var pitch: Double
   /// 초점 거리(px).
   var focal: Double
-  /// 더치를 넣기 전 화면에서 광축이 닿는 점.
-  var principal: CGPoint
+  /// 바라보는 점이 광축에서 벗어나 맺히는 자리(광축 기준 화면 px, 기울이기 전).
+  var aim: CGPoint
+  /// 바라보는 점이 놓이는 캔버스 px. 기울기는 이 점을 축으로 돈다.
+  var anchor: CGPoint
   /// 시계 방향 +, 라디안.
-  var dutch: Double
-  var pivot: CGPoint
+  var roll: Double
 
   /// 이보다 가까운(카메라 뒤 포함) 부분은 잘라 낸다. 머리 배수.
   static let near = 0.05
 
-  var right: Vec3 { Vec3(1, 0, 0) }
-  var up: Vec3 { Vec3(0, cos(pitch), sin(pitch)) }
-  var forward: Vec3 { Vec3(0, sin(pitch), -cos(pitch)) }
+  /// `direction`·`pitch`는 라디안. `aim`·`anchor`가 0이면 광축이 캔버스 원점에 맺힌다(크기를 잴 때 쓴다).
+  init(
+    eye: Vec3, direction: Double, pitch: Double, focal: Double, aim: CGPoint = .zero,
+    anchor: CGPoint = .zero, roll: Double = 0
+  ) {
+    let turn = rotationY(direction)
+    self.eye = eye
+    right = turn * Vec3(1, 0, 0)
+    up = turn * Vec3(0, cos(pitch), sin(pitch))
+    forward = turn * Vec3(0, sin(pitch), -cos(pitch))
+    self.pitch = pitch
+    self.focal = focal
+    self.aim = aim
+    self.anchor = anchor
+    self.roll = roll
+  }
+
+  init(_ state: SceneCameraState, size: CGSize) {
+    let focal = size.height / 2 / tan(state.lens.verticalFieldOfView * .pi / 360)
+    let (ox, oy) = (Double(state.axisOffset.x), Double(state.axisOffset.y))
+    self.init(
+      eye: Vec3(0, 0, 0), direction: state.direction * .pi / 180, pitch: state.pitch * .pi / 180,
+      focal: focal, aim: CGPoint(x: focal * ox, y: -focal * oy),
+      anchor: CGPoint(x: state.frame.x * size.width, y: state.frame.y * size.height),
+      roll: state.roll * .pi / 180)
+    // 바라보는 점을 카메라 좌표 (ox, oy, 1) 방향, 거리 `distance`에 두는 자리가 눈이다.
+    let depth = state.distance / (1 + ox * ox + oy * oy).squareRoot()
+    let target = Vec3(state.target.x, state.target.y, state.target.z)
+    eye = target - (right * (ox * depth) + up * (oy * depth) + forward * depth)
+  }
 
   /// 카메라 좌표: x 오른쪽, y 위, z 앞(깊이).
   func view(_ p: Vec3) -> Vec3 {
@@ -36,7 +65,7 @@ struct SceneCamera {
 
   /// 카메라 좌표 → 캔버스 px. z가 near보다 커야 한다.
   func image(view v: Vec3) -> CGPoint {
-    tilt(CGPoint(x: principal.x + focal * v.x / v.z, y: principal.y - focal * v.y / v.z))
+    place(CGPoint(x: focal * v.x / v.z, y: -focal * v.y / v.z))
   }
 
   func project(_ p: Vec3) -> CGPoint? {
@@ -44,13 +73,17 @@ struct SceneCamera {
     return v.z > Self.near ? image(view: v) : nil
   }
 
-  func tilt(_ p: CGPoint) -> CGPoint {
-    guard dutch != 0 else { return p }
-    let (dx, dy) = (p.x - pivot.x, p.y - pivot.y)
-    let (c, s) = (cos(dutch), sin(dutch))
+  /// 광축 기준 화면 px → 캔버스 px: 바라보는 점을 `anchor`에 두고 그 둘레로 기울인다.
+  func place(_ q: CGPoint) -> CGPoint {
+    let (dx, dy) = (q.x - aim.x, q.y - aim.y)
+    guard roll != 0 else { return CGPoint(x: anchor.x + dx, y: anchor.y + dy) }
+    let (c, s) = (cos(roll), sin(roll))
     // y가 아래로 +인 화면이라 이 회전이 눈에는 시계 방향이다.
-    return CGPoint(x: pivot.x + dx * c - dy * s, y: pivot.y + dx * s + dy * c)
+    return CGPoint(x: anchor.x + dx * c - dy * s, y: anchor.y + dx * s + dy * c)
   }
+
+  /// 광축이 맺히는 캔버스 px.
+  var principal: CGPoint { place(.zero) }
 
   /// 3D 선을 카메라 앞에서 자르고 투영한 뒤 화면 사각형으로 자른다. 잘리면 열린 조각 여러 개가 된다.
   func strokes(
@@ -61,11 +94,12 @@ struct SceneCamera {
     let views = points.map(view)
     let front = clipPolyline(views, closed: closed, segment: Self.nearInterval, lerp: lerp3)
     var result: [GuideStroke] = []
-    for piece in front.pieces(of: views) {
+    for piece in front.pieces(of: views, closed: closed) {
       let projected = piece.points.map { image(view: $0) }
       let inside = clipPolyline(
         projected, closed: piece.closed, segment: { rectInterval($0, $1, rect) }, lerp: lerp2)
-      for part in inside.pieces(of: projected) where !isDegenerate(part.points) {
+      for part in inside.pieces(of: projected, closed: piece.closed)
+      where !isDegenerate(part.points) {
         result.append(
           GuideStroke(kind: kind, points: part.points, closed: part.closed, isBehind: isBehind))
       }
@@ -81,12 +115,12 @@ struct SceneCamera {
     return za < 0 ? (t, 1) : (0, t)
   }
 
-  /// 지평선(바닥 평면의 무한 원점들) — 더치까지 넣은 화면 위의 직선을 두 점으로 돌려준다.
+  /// 지평선(바닥 평면의 무한 원점들) — 기울기까지 넣은 화면 위의 직선을 두 점으로 돌려준다.
   var horizon: (CGPoint, CGPoint) {
-    // 수평 방향의 점은 카메라 좌표에서 y/z = −tan(pitch)라 화면에서는 주점보다 focal·tan(pitch) 아래다.
-    let y = principal.y + focal * tan(pitch)
+    // 수평 방향의 점은 카메라 좌표에서 y/z = −tan(pitch)라 화면에서는 광축보다 focal·tan(pitch) 아래다.
+    let y = focal * tan(pitch)
     let far = 1e5
-    return (tilt(CGPoint(x: principal.x - far, y: y)), tilt(CGPoint(x: principal.x + far, y: y)))
+    return (place(CGPoint(x: -far, y: y)), place(CGPoint(x: far, y: y)))
   }
 }
 
@@ -97,9 +131,9 @@ enum Clipped<P> {
   case whole
   case pieces([[P]])
 
-  func pieces(of original: [P]) -> [(points: [P], closed: Bool)] {
+  func pieces(of original: [P], closed: Bool) -> [(points: [P], closed: Bool)] {
     switch self {
-    case .whole: [(original, true)]
+    case .whole: [(original, closed)]
     case .pieces(let parts): parts.map { ($0, false) }
     }
   }
@@ -216,7 +250,7 @@ func perpendiculars(_ u: Vec3) -> (Vec3, Vec3) {
 
 // MARK: - 크기·위치 맞춤
 
-/// 샷이 정한 몸 범위의 맨 아래(명세 「자동으로 잡히는 것」).
+/// 샷이 정한 몸 범위의 맨 아래(명세 「빠른 구도 규칙」).
 struct ShotRange {
   /// 화면에서 맨 아래로 맞출 점들(전신은 발바닥 네 점, 나머지는 한 점).
   let bottom: [Vec3]
@@ -253,10 +287,25 @@ let headTopMargin = 0.08
 /// 머리 윤곽을 그릴 때와 크기를 맞출 때 같은 점 수를 써야 맞춘 머리 끝과 그린 머리 끝이 같다.
 let headOutlineCount = 72
 
-extension SceneCamera {
-  /// 장면 설정대로 카메라 높이·숙임·거리·렌즈 시프트·더치를 정한다.
-  static func framing(_ body: PosedBody, settings: SceneSettings, size: CGSize) -> SceneCamera {
-    let range = ShotRange(settings.shot, body: body)
+extension SceneCameraState {
+  /// 빠른 구도(명세 「빠른 구도 규칙」): 샷·앵글·방향·렌즈(와 옛 장면의 기울기)로 카메라 값을 만든다.
+  public static func quick(
+    shot: ShotSize, angle: CameraAngle, direction: Double, lens: Lens, roll: Double = 0,
+    motion: Motion, aspect: FrameAspect, proportions: ProportionSet
+  ) -> SceneCameraState {
+    let (w, h) = aspect.canvasSize
+    return quick(
+      shot: shot, angle: angle, direction: direction, lens: lens, roll: roll,
+      body: Skeleton(proportions: proportions).pose(motion),
+      size: CGSize(width: w, height: h))
+  }
+
+  /// 카메라 높이·숙임·거리·렌즈 시프트를 규칙대로 정한다. 마네킹은 돌리지 않고 카메라를 방향만큼 돌려 세운다.
+  static func quick(
+    shot: ShotSize, angle: CameraAngle, direction: Double, lens: Lens, roll: Double,
+    body: PosedBody, size: CGSize
+  ) -> SceneCameraState {
+    let range = ShotRange(shot, body: body)
     let head = body.headCenter
     let radius = body.skeleton.headRadius
     let top = body.headTop
@@ -268,7 +317,7 @@ extension SceneCamera {
     // 하이는 머리 위로 범위의 3분의 1쯤 띄워야 30° 숙였을 때 정수리와 어깨가 함께 보인다.
     let pitchDegrees: Double
     let height: Double
-    switch settings.angle {
+    switch angle {
     case .eye:
       pitchDegrees = 0
       height = topHeight - 0.5
@@ -280,16 +329,19 @@ extension SceneCamera {
       height = topHeight + span * 0.35
     }
 
-    let focal = size.height / 2 / tan(verticalFieldOfView / 2)
+    let turn = normalizedDegrees(direction)
+    let focal = size.height / 2 / tan(lens.verticalFieldOfView * .pi / 360)
     // 몸 중심을 광축 앞에 두고 리드 룸 규칙을 이 점에 적용한다. 얼굴·가슴 위 샷은 담긴 범위의 가운데,
     // 그보다 넓은 샷은 머리 끝과 골반의 가운데다 — 앉아서 앞으로 뻗은 무릎이나 내디딘 발에 끌려 머리가 프레임 옆으로 밀리지 않게.
+    // 이 점이 곧 손으로 돌 때 바라보는 점이다.
     let pelvis = (body.joint(.leftUpperLeg) + body.joint(.rightUpperLeg)) / 2
-    let lower = [.face, .bust].contains(settings.shot) ? range.bottomCenter : pelvis
+    let lower = [.face, .bust].contains(shot) ? range.bottomCenter : pelvis
     let anchor = (top + lower) / 2
+    let back = rotationY(turn * .pi / 180) * Vec3(0, 0, 1)
     func camera(distance: Double) -> SceneCamera {
       SceneCamera(
-        eye: Vec3(anchor.x, height, anchor.z + distance), pitch: pitchDegrees * .pi / 180,
-        focal: focal, principal: .zero, dutch: 0, pivot: .zero)
+        eye: Vec3(anchor.x, height, anchor.z) + back * distance, direction: turn * .pi / 180,
+        pitch: pitchDegrees * .pi / 180, focal: focal)
     }
 
     // 화면에서 머리 끝과 범위 아래 끝 사이 거리(px). 점이 카메라 뒤로 가거나 화각 밖 멀리 벗어나면 「너무 가까움」으로 본다.
@@ -302,7 +354,7 @@ extension SceneCamera {
       var bottomY = -Double.infinity
       for (i, p) in points.enumerated() {
         let v = cam.view(p)
-        guard v.z > Self.near, v.z > 0.4 * length(v) else { return nil }
+        guard v.z > SceneCamera.near, v.z > 0.4 * length(v) else { return nil }
         let y = cam.image(view: v).y
         if i < outline.count { topY = min(topY, y) } else { bottomY = max(bottomY, y) }
       }
@@ -320,14 +372,25 @@ extension SceneCamera {
     while farther < 1e4, excess(farther) > 0 { farther *= 2 }
     let distance = findRoot(excess, between: 0, and: farther, tolerance: target * 1e-12)
 
-    var cam = camera(distance: distance)
+    let cam = camera(distance: distance)
     let measured = measure(cam) ?? (0, 0)
-    let x = leadRoomX(yaw: settings.yaw, width: size.width)
-    cam.principal = CGPoint(x: x, y: size.height * headTopMargin - measured.top)
-    cam.dutch = settings.dutch * .pi / 180
+    let x = leadRoomX(yaw: turn, width: size.width)
+    // 광축이 맺히는 자리(기울이기 전). 머리 끝이 위 8%에 온다.
+    let principal = CGPoint(x: x, y: size.height * headTopMargin - measured.top)
+    let v = cam.view(anchor)
+    let seen = CGPoint(x: principal.x + focal * v.x / v.z, y: principal.y - focal * v.y / v.z)
     // 몸이 놓인 세로선의 가운데를 축으로 기울여야 기울여도 몸이 구도에서 정한 자리에 남는다.
-    cam.pivot = CGPoint(x: x, y: size.height / 2)
-    return cam
+    // 바라보는 점의 자리를 그 축 둘레로 돌려 두면, 바라보는 점 둘레로 기울이는 카메라가 같은 그림을 낸다.
+    let pivot = CGPoint(x: x, y: size.height / 2)
+    let r = roll * .pi / 180
+    let (dx, dy) = (seen.x - pivot.x, seen.y - pivot.y)
+    let placed = CGPoint(
+      x: pivot.x + dx * cos(r) - dy * sin(r), y: pivot.y + dx * sin(r) + dy * cos(r))
+    return SceneCameraState(
+      direction: turn, pitch: pitchDegrees, distance: length(anchor - cam.eye),
+      target: ScenePoint(x: anchor.x, y: anchor.y, z: anchor.z),
+      frame: CGPoint(x: placed.x / size.width, y: placed.y / size.height), roll: roll, lens: lens,
+      axisOffset: CGPoint(x: v.x / v.z, y: v.y / v.z))
   }
 }
 
@@ -366,4 +429,196 @@ func leadRoomX(yaw: Double, width: Double) -> Double {
   if offFrontOrBack <= 30 + 1e-9 { return width / 2 }
   // 0°~180° 사이는 화면 왼쪽을 본다 → 왼쪽을 비우고 오른쪽 3분할 선.
   return a < 180 ? width * 2 / 3 : width / 3
+}
+
+// MARK: - 손동작
+
+/// 캔버스 위 손동작을 카메라 값으로 바꾼다(명세 「구도 잡기와 그리기」의 조작 표). 끄는 동안 몸은 바뀌지 않으므로
+/// 손동작을 시작할 때 한 번 만들어 둔다.
+///
+/// 이동량은 화면에 보이는 프레임의 짧은 변에 대한 비율이다(오른쪽·아래가 +). 캔버스 확대 배율이나 기기 크기와 상관없이
+/// 같은 손놀림이 프레임에 견주어 같은 만큼 움직이게 하려고 — 두 손가락 끌기는 이 비율 그대로 마네킹이 손가락을 따라간다.
+/// 함수마다 손동작을 시작할 때의 카메라와 그때부터 쌓인 양을 받는다. 끝값에서 멈추는 범위와 기울기 0 붙이기가
+/// 쌓인 양에서 정해져야 손을 되돌렸을 때 같은 자리로 돌아오기 때문이다.
+public struct CameraControl: Sendable {
+  /// 프레임 짧은 변만큼 끌면 도는 각도(방향·높이각).
+  public static let degreesPerFrame = 120.0
+  /// 기울기를 0으로 붙이는 범위, 도 — 손가락으로 정확히 0에 돌려놓기 어려워서.
+  public static let rollSnap = 2.0
+  /// 카메라와 몸 겉면 사이에 남기는 틈, 머리 배수.
+  public static let clearance = 0.2
+
+  let size: CGSize
+  let volumes: BodyVolumes
+  /// 아주 멀리 가도 마네킹이 점으로 사라지지 않게 키에 묶어 둔다(망원 전신 거리의 아홉 배쯤).
+  public let maximumDistance: Double
+
+  public init(settings: SceneSettings, proportions: ProportionSet) {
+    let (w, h) = settings.aspect.canvasSize
+    size = CGSize(width: w, height: h)
+    volumes = BodyVolumes(Skeleton(proportions: proportions).pose(settings.motion))
+    maximumDistance = proportions.heads * 40
+  }
+
+  /// 펜슬·한 손가락 끌기. 마네킹을 손으로 잡아 돌리듯 — 오른쪽으로 끌면 마네킹 앞면이 오른쪽으로 돌고(방향이 줄고),
+  /// 아래로 끌면 윗면이 보이게 위에서 내려다본다(높이각이 준다).
+  public func orbit(_ camera: SceneCameraState, by drag: CGVector) -> SceneCameraState {
+    var c = camera
+    c.direction = normalizedDegrees(c.direction - drag.dx * Self.degreesPerFrame)
+    c.pitch = clamp(c.pitch - drag.dy * Self.degreesPerFrame, SceneCameraState.pitchRange)
+    // 돌다가 카메라 앞에 몸이 오면 거리를 밀어낸다. 시작 거리에서 다시 재므로 몸을 지나면 원래 거리로 돌아온다.
+    return limitDistance(c)
+  }
+
+  /// 두 손가락 벌리기(`scale` > 1)·오므리기. 벌린 만큼 가까이 간다.
+  public func zoom(_ camera: SceneCameraState, by scale: Double) -> SceneCameraState {
+    guard scale.isFinite, scale > 0 else { return camera }
+    var c = camera
+    c.distance /= scale
+    return limitDistance(c)
+  }
+
+  /// 두 손가락 끌기. 바라보는 점이 손가락을 따라 프레임 안에서 옮겨 간다. 프레임 밖으로는 나가지 않는다
+  /// (이미 밖에 있던 값은 그 자리에서 더 나가지만 않게).
+  public func pan(_ camera: SceneCameraState, by drag: CGVector) -> SceneCameraState {
+    let short = min(size.width, size.height)
+    var c = camera
+    c.frame.x = limit(c.frame.x + drag.dx * short / size.width, from: camera.frame.x)
+    c.frame.y = limit(c.frame.y + drag.dy * short / size.height, from: camera.frame.y)
+    return c
+  }
+
+  /// 두 손가락 돌리기(도, 시계 방향 +).
+  public func roll(_ camera: SceneCameraState, by degrees: Double) -> SceneCameraState {
+    guard degrees.isFinite else { return camera }
+    var c = camera
+    let r = clamp(camera.roll + degrees, SceneCameraState.rollRange)
+    c.roll = abs(r) < Self.rollSnap ? 0 : r
+    return c
+  }
+
+  /// 렌즈를 바꾸며 바라보는 점 둘레의 크기가 그대로 보이게 거리를 함께 옮긴다.
+  public func changeLens(_ camera: SceneCameraState, to lens: Lens) -> SceneCameraState {
+    var c = camera
+    c.distance *=
+      tan(camera.lens.verticalFieldOfView * .pi / 360) / tan(lens.verticalFieldOfView * .pi / 360)
+    c.lens = lens
+    return limitDistance(c)
+  }
+
+  /// 이 방향·높이각·렌즈에서 가장 가까운 거리. 카메라가 몸 안으로 들어가지 않고, 프레임 짧은 변에 머리 하나는 담긴다 —
+  /// 그보다 가까우면 (특히 망원에서) 몸의 선이 모두 프레임 밖으로 나가 빈 종이만 보이기 쉽다.
+  public func minimumDistance(_ camera: SceneCameraState) -> Double {
+    var probe = camera
+    probe.distance = 1
+    let cam = SceneCamera(probe, size: size)
+    let target = Vec3(camera.target.x, camera.target.y, camera.target.z)
+    let outward = cam.eye - target
+    let halfShort =
+      tan(camera.lens.verticalFieldOfView * .pi / 360) * min(size.width, size.height) / size.height
+    let framed = 0.5 / halfShort
+    // 바라보는 점이 몸 밖에 있어도 렌즈가 그 점에 닿지 않게 한다.
+    return max(
+      volumes.exit(from: target, along: outward, padding: Self.clearance), Self.clearance, framed)
+  }
+
+  func limitDistance(_ camera: SceneCameraState) -> SceneCameraState {
+    var c = camera
+    let lower = minimumDistance(c)
+    c.distance = min(max(c.distance, lower), max(maximumDistance, lower))
+    return c
+  }
+
+  private func limit(_ value: Double, from start: Double) -> Double {
+    min(max(value, min(0, start)), max(1, start))
+  }
+}
+
+private func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double {
+  min(max(value, range.lowerBound), range.upperBound)
+}
+
+/// 카메라가 들어가면 안 되는 몸 부피: 머리·관절·팔다리는 구를 이어 놓고, 가슴·골반은 뼈에 붙은 상자로 둔다.
+/// 그림에 쓰는 굵기를 그대로 쓰므로, 카메라가 그려진 몸 겉선 안으로 들어가지 않는다.
+struct BodyVolumes: Sendable {
+  struct Box: Sendable {
+    /// 몸 좌표 → 상자 좌표(쉬는 자세의 뼈 좌표)로 옮기는 회전과 이동.
+    let rotation: Rotation
+    let origin: Vec3
+    let rest: Vec3
+    let min: Vec3
+    let max: Vec3
+  }
+
+  var spheres: [(center: Vec3, radius: Double)] = []
+  var boxes: [Box] = []
+
+  init(_ body: PosedBody) {
+    let s = body.skeleton
+    spheres.append((body.headCenter, s.headRadius))
+    func tube(_ a: Vec3, _ b: Vec3, _ radii: (Double, Double)) {
+      // 구 사이 간격을 가는 쪽 반지름의 절반으로 두면 이어 놓은 구가 원통을 빈틈없이 덮는다.
+      let n = Int((length(b - a) / max(Swift.min(radii.0, radii.1) * 0.5, 1e-3)).rounded(.up))
+      for i in 0...max(n, 1) {
+        let t = Double(i) / Double(max(n, 1))
+        spheres.append((a + (b - a) * t, radii.0 + (radii.1 - radii.0) * t))
+      }
+    }
+    tube(body.joint(.neck), body.joint(.head), s.radii(.neck))
+    for chain in LimbChain.all {
+      let b = chain.bones
+      tube(body.joint(b[0]), body.joint(b[1]), s.radii(b[0]))
+      tube(body.joint(b[1]), body.joint(b[2]), s.radii(b[1]))
+      if chain.kind == .arm {
+        tube(body.joint(b[2]), body.handTip(chain.side), s.radii(b[2]))
+      } else {
+        tube(body.heelCenter(chain.side), body.toe(chain.side), s.radii(b[2]))
+      }
+      for bone in b { spheres.append((body.joint(bone), s.jointRadius(bone))) }
+    }
+    for block in s.blocks {
+      let x = Swift.max(block.bottomHalf.x, block.topHalf.x)
+      let z = Swift.max(block.bottomHalf.z, block.topHalf.z)
+      boxes.append(
+        Box(
+          rotation: body.rotation[block.bone].transpose, origin: body.joint(block.bone),
+          rest: s.restPosition(block.bone), min: Vec3(-x, block.bottom, -z),
+          max: Vec3(x, block.top, z)))
+    }
+  }
+
+  /// `start`에서 `direction` 쪽으로 나아갈 때 마지막으로 몸(겉면을 `padding`만큼 부풀린 것)을 빠져나오는 거리.
+  /// 몸에 닿지 않으면 0.
+  func exit(from start: Vec3, along direction: Vec3, padding: Double) -> Double {
+    let u = normalize(direction)
+    var far = 0.0
+    for (c, r) in spheres {
+      let m = c - start
+      let t = dot(m, u)
+      let gap = dot(m, m) - t * t
+      let reach = (r + padding) * (r + padding)
+      if gap < reach { far = Swift.max(far, t + (reach - gap).squareRoot()) }
+    }
+    for box in boxes {
+      // 상자 좌표에서 판(slab)마다 들어가고 나오는 거리를 잰다.
+      let o = box.rotation * (start - box.origin) + box.rest
+      let d = box.rotation * u
+      var enter = -Double.infinity
+      var leave = Double.infinity
+      var hit = true
+      for axis in 0..<3 {
+        let lo = box.min[axis] - padding
+        let hi = box.max[axis] + padding
+        if abs(d[axis]) < 1e-12 {
+          if o[axis] < lo || o[axis] > hi { hit = false }
+          continue
+        }
+        let (t1, t2) = ((lo - o[axis]) / d[axis], (hi - o[axis]) / d[axis])
+        enter = Swift.max(enter, Swift.min(t1, t2))
+        leave = Swift.min(leave, Swift.max(t1, t2))
+      }
+      if hit, enter <= leave, leave > 0 { far = Swift.max(far, leave) }
+    }
+    return far
+  }
 }
