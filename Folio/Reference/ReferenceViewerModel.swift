@@ -1,0 +1,126 @@
+import FolioCore
+import Observation
+import SwiftUI
+import UIKit
+
+/// 참고 그림 보기 화면 하나(명세 6단계 「구도 읽기」). 처음 열 때 구도를 읽어 그림 옆에 저장하고, 끌어 고친 값도 저장한다.
+@Observable
+final class ReferenceViewerModel: Identifiable {
+  let image: ReferenceImage
+  let bookID: String
+  @ObservationIgnored let store: ReferenceStore
+  /// 처음에는 썸네일, 큰 그림을 읽으면 바꾼다.
+  private(set) var display: UIImage?
+  private(set) var reading: CompositionReading?
+  private(set) var isReading = false
+  private(set) var failure: String?
+  @ObservationIgnored private var saveTask: Task<Void, Never>?
+
+  /// 보기 화면에 띄울 그림의 긴 변(px). 13인치 화면을 채우고도 남는다.
+  static let displaySide = 2732
+
+  init(image: ReferenceImage, bookID: String, store: ReferenceStore, placeholder: UIImage?) {
+    self.image = image
+    self.bookID = bookID
+    self.store = store
+    display = placeholder
+  }
+
+  var composition: ReadComposition? { reading?.current }
+
+  func load() async {
+    guard let url = await store.originalURL(bookID: bookID, id: image.id) else {
+      failure = "그림 파일을 찾지 못했습니다"
+      return
+    }
+    let side = Self.displaySide
+    if let big = await Task.detached(
+      priority: .userInitiated,
+      operation: { () -> UIImage? in
+        ReferenceImageIO.image(url: url, maxPixel: side).map { UIImage(cgImage: $0) }
+      }
+    ).value {
+      display = big
+    }
+    if let saved = await store.reading(bookID: bookID, id: image.id) {
+      reading = saved
+      return
+    }
+    isReading = true
+    let read = await Task.detached(priority: .userInitiated) {
+      CompositionReader.read(imageAt: url)
+    }.value
+    isReading = false
+    guard let read else {
+      failure = "구도를 읽지 못했습니다"
+      return
+    }
+    reading = read
+    saveSoon(delay: .zero)
+  }
+
+  // MARK: 고치기
+
+  /// 끄는 동안 — 화면만 바꾸고, 손을 떼면 `commit`으로 저장한다.
+  func update(_ change: (inout ReadComposition) -> Void) {
+    guard var current = reading?.current else { return }
+    change(&current)
+    guard current != reading?.current else { return }
+    reading?.current = current
+  }
+
+  func commit() { saveSoon() }
+
+  func setGrid(_ grid: CompositionGrid) {
+    update { $0.grid = grid }
+    if reading?.hiddenOverlays.contains(.grid) == true { reading?.hiddenOverlays.remove(.grid) }
+    saveSoon()
+  }
+
+  func toggle(_ overlay: ReferenceOverlay) {
+    guard reading != nil else { return }
+    if reading!.hiddenOverlays.contains(overlay) {
+      reading!.hiddenOverlays.remove(overlay)
+    } else {
+      reading!.hiddenOverlays.insert(overlay)
+    }
+    saveSoon()
+  }
+
+  /// 「자동으로 되돌리기」 — 끌어 고친 값과 바꾼 구도선을 처음 읽은 값으로.
+  func resetToDetected() {
+    guard let detected = reading?.detected else { return }
+    reading?.current = detected
+    saveSoon()
+  }
+
+  private func saveSoon(delay: Duration = .milliseconds(400)) {
+    saveTask?.cancel()
+    saveTask = Task {
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled else { return }
+      await saveNow()
+    }
+  }
+
+  /// 닫을 때도 부른다 — 끌던 값을 잃지 않게.
+  func saveNow() async {
+    saveTask?.cancel()
+    guard let reading else { return }
+    do {
+      try await store.saveReading(reading, bookID: bookID, id: image.id)
+    } catch {
+      failure = "읽은 구도를 저장하지 못했습니다"
+    }
+  }
+
+  // MARK: 이 구도로 시작하기
+
+  /// 켜 둔 겹침만 새 스케치에 가져간다(구도선은 스케치 자신의 구도선으로 깔린다).
+  var guide: ReferenceGuide? {
+    guard let reading else { return nil }
+    var shows = Set(ReferenceOverlay.allCases).subtracting(reading.hiddenOverlays)
+    shows.remove(.grid)
+    return ReferenceGuide(name: image.name, composition: reading.current, shows: shows)
+  }
+}

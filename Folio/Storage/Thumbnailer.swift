@@ -72,9 +72,15 @@ nonisolated enum Thumbnailer {
         size: Thumbnail.fittedSize(width: rect.width, height: rect.height),
         opacity: Thumbnail.guideOpacity)
     case .scene(let settings, let proportions):
-      image = SceneGuideImage.render(sceneGuide(settings, proportions: proportions), scale: scale)
+      var guideImage = SceneGuideImage.render(
+        sceneGuide(settings, proportions: proportions), scale: scale)
+      ReferenceGuideImage.overlay(
+        settings.reference, canvas: settings.aspect.canvasSize, on: &guideImage)
+      image = guideImage
     case .world(let world):
-      image = WorldGuideImage.render(world, scale: scale)
+      var guideImage = WorldGuideImage.render(world, scale: scale)
+      ReferenceGuideImage.overlay(world.reference, canvas: world.canvasSize, on: &guideImage)
+      image = guideImage
     }
     return encode(
       image.rgba, image.width, image.height, crop: nil,

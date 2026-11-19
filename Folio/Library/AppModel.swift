@@ -5,7 +5,7 @@ import UIKit
 
 /// 책 안의 탭(명세 「서재와 책」).
 enum BookTab: String, CaseIterable, Identifiable {
-  case characters, worlds, stories
+  case characters, worlds, stories, references
   var id: Self { self }
 
   var title: String {
@@ -13,6 +13,7 @@ enum BookTab: String, CaseIterable, Identifiable {
     case .characters: "캐릭터 스케치"
     case .worlds: "세계관 스케치"
     case .stories: "스토리 스케치"
+    case .references: "참고"
     }
   }
 }
@@ -40,6 +41,12 @@ final class AppModel {
   private(set) var counts: [String: (characters: Int, worlds: Int, stories: Int)] = [:]
   private(set) var thumbnails: [SketchRef: (modified: Date, image: UIImage)] = [:]
   var message: String?
+  /// 지금 책의 참고 보드(명세 6단계).
+  let references = ReferenceBoardModel()
+  /// 「가져오기」 폴더를 비우는 중인지 — 앱이 앞으로 올 때마다 부르므로 겹치지 않게.
+  @ObservationIgnored private var isImporting = false
+  /// 준비되기 전에 들어온 「Folio로 열기」.
+  @ObservationIgnored private var pendingOpens: [URL] = []
 
   // MARK: 시작
 
@@ -64,6 +71,9 @@ final class AppModel {
     }
     await refreshCounts()
     isReady = true
+    await importIncoming()
+    for url in pendingOpens { await importOpened(url) }
+    pendingOpens = []
   }
 
   var isEditing: Bool {
@@ -84,7 +94,10 @@ final class AppModel {
     guard library.book(id) != nil else { return }
     contents = BookContents()
     route = .book(id)
+    // 「가져오기」 폴더·「Folio로 열기」로 들어온 그림이 이 책으로 온다(명세 6단계).
+    UserDefaults.standard.set(id, forKey: Self.lastBookKey)
     await refreshContents()
+    await references.load(bookID: id)
   }
 
   func showLibrary() async {
@@ -119,6 +132,7 @@ final class AppModel {
     guard await saveLibrary(next) else { return }
     for character in book.characterIDs { try? await store.deleteCharacter(character) }
     for world in book.worldIDs { try? await store.deleteWorld(world) }
+    try? await references.store.deleteBook(id)
     await refreshCounts()
   }
 
@@ -158,6 +172,7 @@ final class AppModel {
     case .characters: contents.characters
     case .worlds: contents.worlds
     case .stories: contents.scenes
+    case .references: []
     }
   }
 
@@ -203,17 +218,25 @@ final class AppModel {
     return nil
   }
 
-  /// `world`(기본 세계)를 고르면 그 세계에서 구도 잡기로 시작한다.
-  func createWorld(named name: String, aspect: FrameAspect, world base: World? = nil) async
-    -> String?
-  {
+  /// `world`(기본 세계)를 고르면 그 세계에서 구도 잡기로 시작한다. `reference`·`underlay`는 참고 그림에서 시작할 때
+  /// (명세 6단계 「이 구도로 시작하기」) — 3D 세계 없이 2D 「참고 구도」 가이드로 시작한다.
+  func createWorld(
+    named name: String, aspect: FrameAspect, world base: World? = nil,
+    reference: ReferenceGuide? = nil, underlay: UnderlayFile? = nil
+  ) async -> String? {
     guard let book = currentBook else { return nil }
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
-    let world = WorldDocument.new(name: name, aspect: aspect, world: base)
+    var world = WorldDocument.new(name: name, aspect: aspect, world: base)
+    if let reference { world.start(from: reference) }
+    if let underlay { world.underlay = ReferenceUnderlay(fileName: underlay.fileName) }
     var next = library
     next.addWorld(world.id, to: book.id)
     guard await saveLibrary(next) else { return "세계관 스케치를 만들지 못했습니다" }
     do {
+      if let underlay {
+        try await store.writeUnderlay(
+          underlay.data, named: underlay.fileName, for: .world(world.id))
+      }
       try await store.saveWorld(world, layers: [:])
     } catch {
       return "세계관 스케치를 만들지 못했습니다: \(error.localizedDescription)"
@@ -223,13 +246,28 @@ final class AppModel {
   }
 
   /// 스토리 스케치는 고른 캐릭터의 장면으로 저장한다(장면 구조는 그대로).
-  func createStory(named name: String, aspect: FrameAspect, characterID: String) async -> String? {
+  func createStory(
+    named name: String, aspect: FrameAspect, characterID: String,
+    reference: ReferenceGuide? = nil, underlay: UnderlayFile? = nil
+  ) async -> String? {
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
     guard currentBook?.characterIDs.contains(characterID) == true else {
       return "책 안의 캐릭터를 골라 주세요"
     }
-    let scene = SceneDocument.new(name: name, characterID: characterID, aspect: aspect)
+    var scene = SceneDocument.new(name: name, characterID: characterID, aspect: aspect)
+    if let reference {
+      // 마네킹 크기에 맞춰 카메라를 물리므로 그 캐릭터의 비율이 있어야 한다.
+      let proportions =
+        await store.load(characterID)?.0.proportions ?? .defaults(heads: Format.headsDefault)
+      scene.settings.start(from: reference, proportions: proportions)
+    }
+    if let underlay { scene.underlay = ReferenceUnderlay(fileName: underlay.fileName) }
     do {
+      if let underlay {
+        try await store.writeUnderlay(
+          underlay.data, named: underlay.fileName,
+          for: .scene(characterID: characterID, id: scene.id))
+      }
       try await store.saveScene(scene, layers: [:])
     } catch {
       return "장면을 만들지 못했습니다: \(error.localizedDescription)"
@@ -243,6 +281,7 @@ final class AppModel {
     case .characters: ""
     case .worlds: WorldDocument.defaultName(existing: contents.worlds.map(\.name))
     case .stories: SceneDocument.defaultName(existing: contents.scenes.map(\.name))
+    case .references: ""
     }
   }
 
@@ -334,6 +373,101 @@ final class AppModel {
       await refreshContents()
     } else {
       await showLibrary()
+    }
+  }
+
+  // MARK: 참고 보드 (명세 6단계)
+
+  private static let lastBookKey = "lastBookID"
+
+  /// 밑깔림으로 쓸 그림 파일(이미 캔버스 비율로 잘라 둔 것)과 문서 폴더 안 이름.
+  struct UnderlayFile: Sendable {
+    var data: Data
+    var fileName: String
+  }
+
+  /// 「가져오기」·「Folio로 열기」로 들어온 그림을 담을 책. 마지막으로 연 책도 「첫 번째 책」도 없으면 「첫 번째 책」을 만든다.
+  private func importBook() async -> Book? {
+    let last = UserDefaults.standard.string(forKey: Self.lastBookKey)
+    if let book = library.referenceImportBook(lastOpenedID: last) { return book }
+    var next = library
+    guard let book = next.addBook(title: Library.firstBookTitle, cover: .rust, now: Date()),
+      await saveLibrary(next)
+    else { return nil }
+    await refreshCounts()
+    return book
+  }
+
+  /// 파일 앱의 「Folio › 가져오기」 폴더 — 앱을 열 때와 앞으로 올 때 비운다.
+  func importIncoming() async {
+    guard isReady, !isImporting else { return }
+    isImporting = true
+    defer { isImporting = false }
+    let store = references.store
+    guard await store.hasImportCandidates(), let book = await importBook() else {
+      await store.prepareImportFolder()
+      return
+    }
+    let summary = await store.importFolder(into: book.id)
+    await announce(summary, into: book)
+  }
+
+  /// 다른 앱의 「Folio로 열기」.
+  func importOpened(_ url: URL) async {
+    guard isReady else {
+      pendingOpens.append(url)
+      return
+    }
+    guard let book = await importBook() else { return }
+    var summary = ReferenceStore.ImportSummary()
+    switch await references.store.importFile(at: url, into: book.id) {
+    case .added: summary.added = 1
+    case .duplicate: summary.duplicates = 1
+    case .unreadable: summary.failed = [url.lastPathComponent]
+    }
+    await announce(summary, into: book)
+  }
+
+  private func announce(_ summary: ReferenceStore.ImportSummary, into book: Book) async {
+    guard !summary.isEmpty else { return }
+    if currentBook?.id == book.id { await references.refresh() }
+    var parts: [String] = []
+    if summary.added > 0 { parts.append("「\(book.title)」 참고 보드에 그림 \(summary.added)장을 담았습니다") }
+    if summary.duplicates > 0 { parts.append("이미 담긴 그림 \(summary.duplicates)장은 건너뛰었습니다") }
+    if !summary.failed.isEmpty {
+      parts.append("읽지 못한 그림: \(summary.failed.joined(separator: ", "))")
+    }
+    notify(parts.joined(separator: " · "))
+  }
+
+  /// 편집 화면은 제 알림을 따로 띄우므로 그쪽으로 보낸다.
+  func notify(_ text: String) {
+    if isEditing { editor?.message = text } else { message = text }
+  }
+
+  /// 「이 구도로 시작하기」 — 새 스케치를 만들어 연다. 실패하면 그 까닭을 돌려준다.
+  func startSketch(_ request: ReferenceStartRequest) async -> String? {
+    var underlay: UnderlayFile?
+    if request.includesUnderlay {
+      guard
+        let url = await references.store.originalURL(
+          bookID: request.bookID, id: request.referenceID)
+      else { return "참고 그림 파일을 찾지 못했습니다" }
+      let canvas = request.aspect.canvasSize
+      let made = await Task.detached(priority: .userInitiated) {
+        ReferenceImageIO.underlay(from: url, canvas: canvas)
+      }.value
+      guard let made else { return "참고 그림을 밑깔림으로 만들지 못했습니다" }
+      underlay = UnderlayFile(data: made.data, fileName: "underlay.\(made.fileExtension)")
+    }
+    switch request.kind {
+    case .world:
+      return await createWorld(
+        named: request.name, aspect: request.aspect, reference: request.guide, underlay: underlay)
+    case .story:
+      return await createStory(
+        named: request.name, aspect: request.aspect, characterID: request.characterID ?? "",
+        reference: request.guide, underlay: underlay)
     }
   }
 }

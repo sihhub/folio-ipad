@@ -67,6 +67,8 @@ final class Renderer {
   private var guideTexture: MTLTexture?
   /// 비율 손잡이를 끄는 동안 기초선 대신 보이는 작은 그림. 캔버스 전체에 늘려 그린다.
   private var guidePreviewTexture: MTLTexture?
+  /// 참고 그림 밑깔림(명세 6단계). 캔버스 비율로 잘라 둔 그림을 캔버스 전체에 늘려, 가이드보다도 아래에 깐다.
+  private var underlayTexture: MTLTexture?
   private var strokeTexture: MTLTexture
   /// 예측 터치로 찍은 점만 담는다. 획 버퍼와 나눠 두어야 다음 입력이 올 때 흔적 없이 버릴 수 있다.
   private var predictionTexture: MTLTexture
@@ -201,6 +203,7 @@ final class Renderer {
     layers.removeAll()
     guideTexture = nil
     guidePreviewTexture = nil
+    underlayTexture = nil
     guard width != self.width || height != self.height else { return }
     let stroke = try Self.makeTexture(
       device, format: .r8Unorm, mipmapped: false, width: width, height: height)
@@ -302,6 +305,36 @@ final class Renderer {
   func clearGuidePreview() {
     guidePreviewTexture = nil
   }
+
+  /// 밑깔림 그림을 올린다(nil이면 걷는다). 그림 크기 그대로 텍스처를 만들어 캔버스 전체에 늘려 그린다.
+  func setUnderlay(_ image: CGImage?) throws {
+    guard let image else {
+      underlayTexture = nil
+      return
+    }
+    let (w, h) = (image.width, image.height)
+    let texture = try Self.makeTexture(
+      device, format: .rgba8Unorm, mipmapped: true, width: w, height: h)
+    var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    bytes.withUnsafeMutableBytes { buffer in
+      guard
+        let ctx = CGContext(
+          data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return }
+      ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    }
+    bytes.withUnsafeBytes {
+      texture.replace(
+        region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!,
+        bytesPerRow: w * 4)
+    }
+    generateMipmaps(texture)
+    underlayTexture = texture
+  }
+
+  var hasUnderlay: Bool { underlayTexture != nil }
 
   var showsGuidePreview: Bool { guidePreviewTexture != nil }
 
@@ -495,11 +528,13 @@ final class Renderer {
 
   // MARK: 화면
 
-  /// 화면에 그릴 것: 그림 레이어와 그 아래 기초선(설정화) 또는 구도 가이드(장면).
+  /// 화면에 그릴 것: 그림 레이어와 그 아래 기초선(설정화) 또는 구도 가이드(장면), 맨 아래 참고 그림 밑깔림.
   struct Content {
     var layers: [LayerInfo]
     var guideVisible: Bool
     var guideOpacity: Double
+    var underlayVisible = false
+    var underlayOpacity = 1.0
   }
 
   /// `beforeCommit`는 이 프레임을 GPU에 넘기기 직전에 한 번 불린다(드로어블 present용).
@@ -541,6 +576,10 @@ final class Renderer {
 
     enc.setRenderPipelineState(layerPipeline)
     enc.setFragmentSamplerState(linearSampler, index: 0)
+    // 밑깔림은 화면에만 그린다 — 추출·썸네일은 그림 레이어만 합치므로(`drawLayers`) 들어가지 않는다.
+    if content.underlayVisible, let underlay = underlayTexture {
+      drawLayer(enc, underlay, style: LayerStyle(opacity: Float(content.underlayOpacity)))
+    }
     if content.guideVisible, let guide = guidePreviewTexture ?? guideTexture {
       drawLayer(enc, guide, style: LayerStyle(opacity: Float(content.guideOpacity)))
     }

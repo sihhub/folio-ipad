@@ -20,6 +20,10 @@ public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var blockWorld: WorldSketchState?
   /// 구도 잡기 · 그리기. nil이면 그리기 — 이 칸이 생기기 전 문서는 이미 그 위에 그리던 것이라서.
   public var mode: SceneMode?
+  /// 참고 그림에서 읽어 온 구도(명세 6단계 「이 구도로 시작하기」). 없던 문서는 nil로 읽힌다.
+  public var reference: ReferenceGuide?
+  /// 참고 그림 밑깔림 레이어.
+  public var underlay: ReferenceUnderlay?
 
   public init(
     id: String, name: String, aspect: FrameAspect, composition: CompositionGrid = .thirds,
