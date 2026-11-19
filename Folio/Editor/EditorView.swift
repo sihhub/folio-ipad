@@ -24,10 +24,13 @@ struct EditorView: View {
         await m.load()
         model = m
         #if DEBUG
-          if CommandLine.arguments.contains("-demo") {
-            await m.runDemo(
-              exportTo: CommandLine.arguments.contains("-demoExport")
-                ? URL.documentsDirectory.appending(path: "DemoExport") : nil)
+          let args = CommandLine.arguments
+          let demoFolder = URL.documentsDirectory.appending(path: "DemoExport")
+          if args.contains("-demoScene") {
+            await m.runSceneDemo(exportTo: args.contains("-demoSceneExport") ? demoFolder : nil)
+            if args.contains("-demoSceneShare") { await m.export() }
+          } else if args.contains("-demo") {
+            await m.runDemo(exportTo: args.contains("-demoExport") ? demoFolder : nil)
           }
         #endif
       } catch {
@@ -48,6 +51,10 @@ private struct EditorScreen: View {
     VStack(spacing: 0) {
       topBar
       Divider()
+      if model.isScene {
+        SceneBar(model: model)
+        Divider()
+      }
       toolBar
       Divider()
       HStack(spacing: 0) {
@@ -92,7 +99,7 @@ private struct EditorScreen: View {
           Button {
             Task { await model.switchCharacter(id) }
           } label: {
-            if id == model.document.id { Label(id, systemImage: "checkmark") } else { Text(id) }
+            if id == model.character.id { Label(id, systemImage: "checkmark") } else { Text(id) }
           }
         }
         Divider()
@@ -101,25 +108,30 @@ private struct EditorScreen: View {
           showNewCharacter = true
         }
       } label: {
-        Label(model.document.id, systemImage: "person.crop.rectangle").font(.headline)
+        Label(model.character.id, systemImage: "person.crop.rectangle").font(.headline)
       }
+      .disabled(model.isSwitching)
 
-      Menu {
-        Picker(
-          "등신",
-          selection: Binding(get: { model.document.heads }, set: { model.setHeads($0) })
-        ) {
-          ForEach(Format.headsOptions, id: \.self) { Text("\(formatHeight($0))등신").tag($0) }
+      PageButton(model: model)
+
+      if !model.isScene {
+        Menu {
+          Picker(
+            "등신",
+            selection: Binding(get: { model.character.heads }, set: { model.setHeads($0) })
+          ) {
+            ForEach(Format.headsOptions, id: \.self) { Text("\(formatHeight($0))등신").tag($0) }
+          }
+        } label: {
+          Text("\(formatHeight(model.character.heads))등신")
         }
-      } label: {
-        Text("\(formatHeight(model.document.heads))등신")
-      }
 
-      Toggle(
-        "기초선",
-        isOn: Binding(get: { model.document.guideVisible }, set: { model.setGuideVisible($0) })
-      )
-      .toggleStyle(.button)
+        Toggle(
+          "기초선",
+          isOn: Binding(get: { model.page.guideVisible }, set: { model.setGuideVisible($0) })
+        )
+        .toggleStyle(.button)
+      }
 
       Spacer()
 
@@ -145,7 +157,8 @@ private struct EditorScreen: View {
         Label("추출", systemImage: "square.and.arrow.up")
       }
       .buttonStyle(.borderedProminent)
-      .disabled(model.isExporting)
+      .disabled(model.isExporting || model.isSwitching)
+      .background(ShareSheetAnchor(url: $model.shareURL))
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 8)
