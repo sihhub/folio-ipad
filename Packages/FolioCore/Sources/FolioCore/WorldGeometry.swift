@@ -658,7 +658,18 @@ extension WorldGeometry {
       let t = -origin.y / direction.y
       if t <= limit { nearest = t }
     }
+    // 축과 나란한 광선도 0 × ∞가 생기지 않게 아주 작은 값으로 나눈다.
+    let safe = P3(
+      abs(direction.x) < 1e-12 ? 1e-12 : direction.x, abs(direction.y) < 1e-12 ? 1e-12 : direction.y,
+      abs(direction.z) < 1e-12 ? 1e-12 : direction.z)
+    let inverse = P3(1 / safe.x, 1 / safe.y, 1 / safe.z)
     for c in colliders {
+      // 둘레 상자부터 본다 — 대부분의 조각은 여기서 빠진다(실시간 보기가 프레임마다 쏜다).
+      let t0 = (c.lower - origin) * inverse
+      let t1 = (c.upper - origin) * inverse
+      let near = simd_reduce_max(simd_min(t0, t1))
+      let far = simd_reduce_min(simd_max(t0, t1))
+      guard far >= max(near, 0), near <= (nearest ?? limit) else { continue }
       var enter = 0.0
       var exit = nearest ?? limit
       var hit = true
