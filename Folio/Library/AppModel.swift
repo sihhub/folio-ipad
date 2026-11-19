@@ -195,8 +195,27 @@ final class AppModel {
   // MARK: 새로 만들기
 
   /// 만든 뒤 바로 편집 화면을 연다. 실패하면 그 까닭을 돌려준다.
-  func createCharacter(named name: String) async -> String? {
+  /// `proportions`는 참고 그림에서 잰 비율로 만들 때(명세 6단계 「이 비율로 캐릭터 만들기」).
+  func createCharacter(named name: String, proportions: ProportionSet? = nil) async -> String? {
     guard let book = currentBook else { return nil }
+    let id = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let problem = await characterNameProblem(id) { return problem }
+    var next = library
+    next.addCharacter(id, to: book.id)
+    guard await saveLibrary(next) else { return "캐릭터를 만들지 못했습니다" }
+    var document = CharacterDocument.new(id: id)
+    if let proportions { document.proportions = proportions }
+    do {
+      try await store.save(document, layers: [:])
+    } catch {
+      return "캐릭터를 만들지 못했습니다: \(error.localizedDescription)"
+    }
+    await open(.character(id))
+    return nil
+  }
+
+  /// 캐릭터 이름으로 쓸 수 없는 까닭. 쓸 수 있으면 nil.
+  func characterNameProblem(_ name: String) async -> String? {
     let id = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard CharacterDocument.isValidID(id) else {
       return "이름은 비워 둘 수 없고, / : \\ 를 쓸 수 없으며 .으로 시작할 수 없습니다"
@@ -206,15 +225,6 @@ final class AppModel {
     guard !taken, library.book(containingCharacter: id) == nil else {
       return "「\(id)」은 이미 있는 캐릭터입니다"
     }
-    var next = library
-    next.addCharacter(id, to: book.id)
-    guard await saveLibrary(next) else { return "캐릭터를 만들지 못했습니다" }
-    do {
-      try await store.save(CharacterDocument.new(id: id), layers: [:])
-    } catch {
-      return "캐릭터를 만들지 못했습니다: \(error.localizedDescription)"
-    }
-    await open(.character(id))
     return nil
   }
 
@@ -246,15 +256,19 @@ final class AppModel {
   }
 
   /// 스토리 스케치는 고른 캐릭터의 장면으로 저장한다(장면 구조는 그대로).
+  /// `motion`·`direction`은 참고 그림 속 자세로 시작할 때(명세 6단계 「이 자세로 시작하기」).
   func createStory(
     named name: String, aspect: FrameAspect, characterID: String,
-    reference: ReferenceGuide? = nil, underlay: UnderlayFile? = nil
+    reference: ReferenceGuide? = nil, underlay: UnderlayFile? = nil, motion: Motion? = nil,
+    direction: Double? = nil
   ) async -> String? {
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
     guard currentBook?.characterIDs.contains(characterID) == true else {
       return "책 안의 캐릭터를 골라 주세요"
     }
     var scene = SceneDocument.new(name: name, characterID: characterID, aspect: aspect)
+    if let motion { scene.settings.motion = motion }
+    if let direction { scene.settings.direction = normalizedDegrees(direction) }
     if let reference {
       // 마네킹 크기에 맞춰 카메라를 물리므로 그 캐릭터의 비율이 있어야 한다.
       let proportions =
@@ -467,7 +481,17 @@ final class AppModel {
     case .story:
       return await createStory(
         named: request.name, aspect: request.aspect, characterID: request.characterID ?? "",
-        reference: request.guide, underlay: underlay)
+        reference: request.guide, underlay: underlay, motion: request.motion,
+        direction: request.direction)
+    }
+  }
+
+  /// 참고 그림 보기 화면에서 고른 일.
+  func perform(_ action: ReferenceAction) async -> String? {
+    switch action {
+    case .sketch(let request): await startSketch(request)
+    case .character(let name, let proportions):
+      await createCharacter(named: name, proportions: proportions)
     }
   }
 }

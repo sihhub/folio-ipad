@@ -140,6 +140,26 @@ actor ReferenceStore {
       to: base.appending(path: ReferenceImage.readingFileName), options: .atomic)
   }
 
+  // MARK: 캐릭터 그림 읽기
+
+  /// 저장된 인물 읽기. 읽는 규칙이 바뀌기 전에 읽은 것은 없는 것으로 본다(다시 읽는다).
+  func pose(bookID: String, id: String) -> PoseReading? {
+    guard let base = folder.referenceDir(bookID: bookID, id: id),
+      let data = try? Data(contentsOf: base.appending(path: ReferenceImage.poseFileName)),
+      let pose = try? JSONDecoder.reference.decode(PoseReading.self, from: data),
+      pose.version >= PoseReading.currentVersion
+    else { return nil }
+    return pose
+  }
+
+  func savePose(_ pose: PoseReading, bookID: String, id: String) throws {
+    guard let base = folder.referenceDir(bookID: bookID, id: id), exists(base) else {
+      throw CocoaError(.fileNoSuchFile)
+    }
+    try JSONEncoder.reference.encode(pose).write(
+      to: base.appending(path: ReferenceImage.poseFileName), options: .atomic)
+  }
+
   // MARK: 가져오기 폴더 · Folio로 열기
 
   /// 파일 앱에 「Folio › 가져오기」가 늘 보이게 만들어 둔다.

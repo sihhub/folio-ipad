@@ -12,7 +12,7 @@ struct ReferenceBoardView: View {
   @State private var renameText = ""
   @State private var deleting: ReferenceImage?
   @State private var viewing: ReferenceViewerModel?
-  @State private var pendingStart: ReferenceStartRequest?
+  @State private var pendingAction: ReferenceAction?
   @State private var dropTargeted = false
 
   private var board: ReferenceBoardModel { app.references }
@@ -22,17 +22,17 @@ struct ReferenceBoardView: View {
       .fullScreenCover(
         item: $viewing,
         onDismiss: {
-          // 보기 화면이 다 닫힌 뒤에 새 스케치를 연다 — 덮개가 열린 채로 화면이 편집으로 바뀌지 않게.
-          guard let request = pendingStart else { return }
-          pendingStart = nil
-          Task { if let error = await app.startSketch(request) { app.message = error } }
+          // 보기 화면이 다 닫힌 뒤에 새 스케치·캐릭터를 연다 — 덮개가 열린 채로 화면이 편집으로 바뀌지 않게.
+          guard let action = pendingAction else { return }
+          pendingAction = nil
+          Task { if let error = await app.perform(action) { app.message = error } }
         }
       ) { viewer in
         ReferenceViewer(
           app: app, model: viewer,
           onClose: { viewing = nil },
-          onStart: { request in
-            pendingStart = request
+          onAction: { action in
+            pendingAction = action
             viewing = nil
           })
       }

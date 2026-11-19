@@ -14,14 +14,26 @@ struct ReferenceStartRequest: Sendable {
   var guide: ReferenceGuide
   var bookID: String
   var referenceID: String
+  /// 「이 자세로 시작하기」의 모션과 카메라 방향.
+  var motion: Motion?
+  var direction: Double?
+}
+
+/// 참고 그림 보기 화면이 고른 일 — 보기 화면이 닫힌 뒤에 한다.
+enum ReferenceAction: Sendable {
+  case sketch(ReferenceStartRequest)
+  /// 「이 비율로 캐릭터 만들기」.
+  case character(name: String, proportions: ProportionSet)
 }
 
 /// 세계관·스토리 스케치 가운데 고르고(스토리는 캐릭터도), 이름·화면 비율·밑깔림을 정한다.
+/// `pose`가 있으면 「이 자세로 시작하기」 — 스토리 스케치만 만든다.
 struct StartFromReferenceSheet: View {
   @Bindable var app: AppModel
   let image: ReferenceImage
   let bookID: String
   let guide: ReferenceGuide
+  var pose: MotionMatch?
   let onStart: (ReferenceStartRequest) -> Void
   @State private var kind = ReferenceStartRequest.Kind.world
   @State private var name = ""
@@ -35,8 +47,9 @@ struct StartFromReferenceSheet: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
-        Text("이 구도로 시작하기").font(.title2.weight(.bold)).foregroundStyle(Theme.text)
-        kindPicker
+        Text(pose == nil ? "이 구도로 시작하기" : "이 자세로 시작하기").font(.title2.weight(.bold))
+          .foregroundStyle(Theme.text)
+        if pose == nil { kindPicker }
         field
         aspectPicker
         if kind == .story { characterPicker }
@@ -65,6 +78,7 @@ struct StartFromReferenceSheet: View {
     .presentationBackground(Theme.surface)
     .onAppear {
       if name.isEmpty { name = image.name }
+      if pose != nil { kind = .story }
       aspect = .nearest(to: image.aspect)
       if characterID == nil { characterID = characters.first.flatMap(characterIDOf) }
     }
@@ -165,10 +179,17 @@ struct StartFromReferenceSheet: View {
     if guide.shows.contains(.subject) { parts.append("주인공 자리") }
     let tilt = Int((c.horizon?.tilt ?? 0).rounded())
     return VStack(alignment: .leading, spacing: 4) {
+      if let pose {
+        Text("자세").font(.subheadline).foregroundStyle(Theme.secondaryText)
+        Text("가장 가까운 모션 \(pose.motion.label) · 방향 \(Int(pose.direction.rounded()))°")
+          .font(.callout).foregroundStyle(Theme.text)
+          .padding(.bottom, 6)
+      }
       Text("가이드에 깔리는 것").font(.subheadline).foregroundStyle(Theme.secondaryText)
       Text(parts.joined(separator: " · ")).font(.callout).foregroundStyle(Theme.text)
       if kind == .story {
-        Text("카메라 처음 값: \(c.angle.label) · \(c.lens.label) · 기울기 \(tilt)° · 주인공 자리에 마네킹")
+        let place = pose == nil ? "주인공 자리에 마네킹" : "그림 속 사람 자리에 마네킹"
+        Text("카메라 처음 값: \(c.angle.label) · \(c.lens.label) · 기울기 \(tilt)° · \(place)")
           .font(.callout).foregroundStyle(Theme.text)
       }
     }
@@ -184,7 +205,8 @@ struct StartFromReferenceSheet: View {
     onStart(
       ReferenceStartRequest(
         kind: kind, name: name, aspect: aspect, characterID: kind == .story ? characterID : nil,
-        includesUnderlay: underlay, guide: guide, bookID: bookID, referenceID: image.id))
+        includesUnderlay: underlay, guide: guide, bookID: bookID, referenceID: image.id,
+        motion: pose?.motion, direction: pose?.direction))
     dismiss()
   }
 }

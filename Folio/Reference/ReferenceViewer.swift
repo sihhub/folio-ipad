@@ -1,15 +1,27 @@
 import FolioCore
 import SwiftUI
 
-/// 참고 그림 보기 화면(명세 6단계 「구도 읽기」). 그림 위에 읽은 구도(구도선·지평선·소실점과 원근선·주인공 자리)를 겹치고
-/// 각각 켜고 끈다. 지평선·소실점·주인공 자리는 손가락이나 펜슬로 끌어 고친다.
+/// 참고 그림 보기 화면(명세 6단계). 위쪽 가운데 「구도 | 인물」로 무엇을 겹쳐 볼지 바꾼다.
+/// - 구도: 읽은 구도(구도선·지평선·소실점과 원근선·주인공 자리)를 겹치고 각각 켜고 끈다. 지평선·소실점·주인공 자리는 끌어 고친다.
+/// - 인물(「캐릭터 그림 읽기」): 자세 뼈대·행동선·등신 재기 점을 겹친다. 관절과 등신 점은 끌어 고친다.
+/// 손가락과 펜슬 모두 끈다.
 struct ReferenceViewer: View {
   @Bindable var app: AppModel
   @Bindable var model: ReferenceViewerModel
   let onClose: () -> Void
-  let onStart: (ReferenceStartRequest) -> Void
-  @State private var starting = false
-  @State private var request: ReferenceStartRequest?
+  let onAction: (ReferenceAction) -> Void
+  @State private var mode = Mode.composition
+  @State private var sheet: Sheet?
+  @State private var action: ReferenceAction?
+
+  enum Mode: Hashable {
+    case composition, figure
+  }
+
+  private enum Sheet: Identifiable {
+    case composition, pose, character
+    var id: Self { self }
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -19,54 +31,90 @@ struct ReferenceViewer: View {
         summary.padding(.top, 10)
       }
       .overlay(alignment: .bottom) {
-        if model.reading != nil {
-          ReferenceOverlayBar(model: model).padding(.bottom, 16)
+        Group {
+          switch mode {
+          case .composition: if model.reading != nil { ReferenceOverlayBar(model: model) }
+          case .figure: if model.pose != nil { FigureOverlayBar(model: model) }
+          }
         }
+        .padding(.bottom, 16)
       }
     }
     .background(Theme.background)
     .task { await model.load() }
+    .task(id: mode) {
+      if mode == .figure { await model.loadPose() }
+    }
     .sheet(
-      isPresented: $starting,
+      item: $sheet,
       onDismiss: {
         // 시트가 다 닫힌 뒤에 넘긴다 — 보기 화면이 시트를 띄운 채로 닫히지 않게.
-        if let request {
-          self.request = nil
-          onStart(request)
+        if let action {
+          self.action = nil
+          onAction(action)
         }
       }
-    ) {
-      if let guide = model.guide {
-        StartFromReferenceSheet(
-          app: app, image: model.image, bookID: model.bookID, guide: guide
-        ) { request = $0 }
+    ) { sheet in
+      switch sheet {
+      case .composition:
+        if let guide = model.guide {
+          StartFromReferenceSheet(
+            app: app, image: model.image, bookID: model.bookID, guide: guide
+          ) { action = .sketch($0) }
+        }
+      case .pose:
+        if let guide = model.poseGuide, let match = model.motionMatch {
+          StartFromReferenceSheet(
+            app: app, image: model.image, bookID: model.bookID, guide: guide, pose: match
+          ) { action = .sketch($0) }
+        }
+      case .character:
+        if let measurement = model.pose?.measurement {
+          CharacterFromReferenceSheet(app: app, measurement: measurement) { name, proportions in
+            action = .character(name: name, proportions: proportions)
+          }
+        }
       }
     }
   }
 
   private var topBar: some View {
-    HStack(spacing: 12) {
-      Button {
-        Task {
-          await model.saveNow()
-          onClose()
+    CenteredBarLayout(spacing: 12) {
+      HStack(spacing: 12) {
+        Button {
+          Task {
+            await model.saveNow()
+            onClose()
+          }
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "chevron.left").font(.body.weight(.semibold))
+            Text("참고")
+          }
+          .foregroundStyle(Theme.secondaryText)
+          .frame(height: 36)
+          .contentShape(Rectangle())
         }
-      } label: {
-        HStack(spacing: 4) {
-          Image(systemName: "chevron.left").font(.body.weight(.semibold))
-          Text("참고")
-        }
-        .foregroundStyle(Theme.secondaryText)
-        .frame(height: 36)
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        Text(model.image.name).font(.headline).foregroundStyle(Theme.text).lineLimit(1)
       }
-      .buttonStyle(.plain)
-      Text(model.image.name).font(.headline).foregroundStyle(Theme.text).lineLimit(1)
-      Spacer()
-      Button("이 구도로 시작하기", systemImage: "square.and.pencil") { starting = true }
-        .buttonStyle(PillButtonStyle(prominent: true))
-        .disabled(model.reading == nil)
-        .fixedSize()
+      modeSwitch
+      HStack(spacing: 8) {
+        switch mode {
+        case .composition:
+          Button("이 구도로 시작하기", systemImage: "square.and.pencil") { sheet = .composition }
+            .buttonStyle(PillButtonStyle(prominent: true))
+            .disabled(model.reading == nil)
+        case .figure:
+          Button("이 비율로 캐릭터 만들기", systemImage: "figure.stand") { sheet = .character }
+            .buttonStyle(PillButtonStyle())
+            .disabled(model.pose?.measurement == nil)
+          Button("이 자세로 시작하기", systemImage: "square.and.pencil") { sheet = .pose }
+            .buttonStyle(PillButtonStyle(prominent: true))
+            .disabled(model.motionMatch == nil || model.reading == nil)
+        }
+      }
+      .fixedSize()
     }
     .padding(.horizontal, 24)
     .padding(.vertical, 12)
@@ -77,21 +125,40 @@ struct ReferenceViewer: View {
     }
   }
 
-  /// 읽은 결과 한 줄. 예: 「3분할 · 로우 앵글 · 광각 · 소실점 2개 · 기울기 4°」
-  @ViewBuilder private var summary: some View {
-    let text: String? =
-      if model.isReading {
-        "구도를 읽는 중…"
-      } else if let failure = model.failure {
-        failure
-      } else {
-        model.composition?.summary
+  /// 편집 화면의 상태 전환과 같은 모양.
+  private var modeSwitch: some View {
+    HStack(spacing: 2) {
+      ForEach([(Mode.composition, "구도"), (.figure, "인물")], id: \.0) { option, title in
+        let selected = mode == option
+        Button {
+          mode = option
+        } label: {
+          Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(selected ? Color.black : Theme.secondaryText)
+            .padding(.horizontal, 18)
+            .frame(height: 32)
+            .background { if selected { Capsule().fill(Color.white) } }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) 겹침")
+        .accessibilityAddTraits(selected ? .isSelected : [])
       }
-    if let text {
+    }
+    .fixedSize()
+    .padding(3)
+    .background(Capsule().fill(Theme.raised))
+  }
+
+  /// 읽은 결과 한 줄. 예: 「3분할 · 로우 앵글 · 광각 · 소실점 2개 · 기울기 4°」, 「6.5등신 · 어깨 5.2 · … · 가까운 모션 달리기」
+  @ViewBuilder private var summary: some View {
+    let line = summaryLine
+    if let text = line.text {
       HStack(spacing: 8) {
-        if model.isReading { ProgressView().controlSize(.small) }
+        if line.busy { ProgressView().controlSize(.small) }
         Text(text).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text)
-        if model.reading?.isEdited == true {
+        if line.edited {
           Text("고침").font(.caption2.weight(.semibold)).foregroundStyle(Theme.secondaryText)
         }
       }
@@ -101,6 +168,31 @@ struct ReferenceViewer: View {
       .allowsHitTesting(false)
     }
   }
+
+  private var summaryLine: (text: String?, busy: Bool, edited: Bool) {
+    if let failure = model.failure { return (failure, false, false) }
+    switch mode {
+    case .composition:
+      if model.isReading { return ("구도를 읽는 중…", true, false) }
+      return (model.composition?.summary, false, model.reading?.isEdited == true)
+    case .figure:
+      if model.isReadingPose { return ("인물을 읽는 중…", true, false) }
+      guard let pose = model.pose else { return (nil, false, false) }
+      var parts: [String] = []
+      if !pose.foundPerson, !pose.isEdited { parts.append("사람을 찾지 못했습니다 — 관절을 끌어 맞추세요") }
+      if let m = pose.measurement {
+        parts.append(
+          "\(formatHeight((m.heads * 10).rounded() / 10))등신 · 어깨 \(oneDecimal(m.shoulder)) · 가랑이 \(oneDecimal(m.crotch)) · 무릎 \(oneDecimal(m.knee))"
+        )
+      }
+      if let match = model.motionMatch {
+        parts.append("가까운 모션 \(match.motion.label) · 방향 \(Int(match.direction.rounded()))°")
+      }
+      return (parts.joined(separator: " · "), false, pose.isEdited)
+    }
+  }
+
+  private func oneDecimal(_ v: Double) -> String { formatHeight((v * 10).rounded() / 10) }
 
   private var stage: some View {
     GeometryReader { geo in
@@ -118,11 +210,19 @@ struct ReferenceViewer: View {
           Theme.surface.frame(width: rect.width, height: rect.height)
             .position(x: rect.midX, y: rect.midY)
         }
-        if let reading = model.reading {
-          ReferenceOverlayCanvas(
-            composition: reading.current, hidden: reading.hiddenOverlays, imageRect: rect,
-            bounds: bounds)
-          ReferenceHandles(model: model, imageRect: rect, bounds: bounds)
+        switch mode {
+        case .composition:
+          if let reading = model.reading {
+            ReferenceOverlayCanvas(
+              composition: reading.current, hidden: reading.hiddenOverlays, imageRect: rect,
+              bounds: bounds)
+            ReferenceHandles(model: model, imageRect: rect, bounds: bounds)
+          }
+        case .figure:
+          if let pose = model.pose {
+            FigureOverlayCanvas(pose: pose, imageRect: rect)
+            FigureHandles(model: model, imageRect: rect, bounds: bounds)
+          }
         }
       }
     }
