@@ -8,12 +8,16 @@ struct MannequinDrawing {
   let support: PosePreset.Support
   let camera: SceneCamera
   let clip: CGRect
+  /// 모션의 손 모양·발가락 젖힘(`PosePreset`). 적지 않은 손은 느슨히 굽힌 손, 발가락은 펴 둔다.
+  var hands: [Side: HandShape] = [:]
+  var toeBend: [Side: Double] = [:]
 
   var strokes: [GuideStroke] {
-    let limbs = LimbChain.all.flatMap { limbStrokes($0) + jointStrokes($0) }
+    let limbs = LimbChain.all.flatMap { limbStrokes($0) + jointStrokes($0) + detailStrokes($0) }
     // 뒤쪽 선을 먼저 내보내 앞쪽 선이 그 위에 그려지게 한다.
     let ordered = limbs.filter(\.isBehind) + torsoStrokes + limbs.filter { !$0.isBehind }
-    return ordered + neckStrokes + headStrokes + faceCrossStrokes + actionLineStrokes
+    return ordered + neckStrokes + headStrokes + headDetailStrokes + faceCrossStrokes
+      + actionLineStrokes
   }
 
   // MARK: 뒤쪽 판정
@@ -39,16 +43,10 @@ struct MannequinDrawing {
 
   // MARK: 팔다리
 
-  /// 마디의 양 끝: 뼈 시작 → 다음 뼈 시작, 손은 손목 → 손끝, 발은 뒤꿈치 → 발끝.
+  /// 마디의 양 끝: 뼈 시작 → 다음 뼈 시작. 손·발은 원통 대신 세부 모양(`detailStrokes`)으로 그린다.
   private func segments(_ chain: LimbChain) -> [(bone: Bone, from: Vec3, to: Vec3)] {
     let b = chain.bones
-    let side = chain.side
-    let last =
-      chain.kind == .arm
-      ? (b[2], body.joint(b[2]), body.handTip(side)) : (b[2], body.heelCenter(side), body.toe(side))
-    return [
-      (b[0], body.joint(b[0]), body.joint(b[1])), (b[1], body.joint(b[1]), body.joint(b[2])), last,
-    ]
+    return [(b[0], body.joint(b[0]), body.joint(b[1])), (b[1], body.joint(b[1]), body.joint(b[2]))]
   }
 
   func limbStrokes(_ chain: LimbChain) -> [GuideStroke] {
@@ -70,9 +68,9 @@ struct MannequinDrawing {
   }
 
   /// 원통의 양옆 윤곽선. 축과 시선에 모두 수직인 방향으로 반지름만큼 벌린 두 선이다.
-  private func cylinder(_ a: Vec3, _ b: Vec3, radii: (Double, Double), isBehind: Bool)
-    -> [GuideStroke]
-  {
+  private func cylinder(
+    _ a: Vec3, _ b: Vec3, radii: (Double, Double), kind: GuideStroke.Kind = .limb, isBehind: Bool
+  ) -> [GuideStroke] {
     let axis = b - a
     guard length(axis) > 1e-9 else { return [] }
     func side(_ p: Vec3) -> Vec3 {
@@ -83,7 +81,7 @@ struct MannequinDrawing {
     let (sa, sb) = (side(a), side(b))
     return [1.0, -1.0].flatMap { s in
       camera.strokes(
-        [a + sa * (radii.0 * s), b + sb * (radii.1 * s)], kind: .limb, isBehind: isBehind,
+        [a + sa * (radii.0 * s), b + sb * (radii.1 * s)], kind: kind, isBehind: isBehind,
         clip: clip)
     }
   }
@@ -95,7 +93,7 @@ struct MannequinDrawing {
 
   // MARK: 몸통
 
-  /// 가슴·골반 상자. 모서리는 붙은 두 면이 모두 카메라 반대쪽을 볼 때만 가려진다(볼록한 상자라서).
+  /// 가슴·골반 상자.
   var torsoStrokes: [GuideStroke] {
     var visible: [GuideStroke] = []
     var hidden: [GuideStroke] = []
@@ -106,29 +104,131 @@ struct MannequinDrawing {
           body.attached(Vec3(sx * half.x, y, sz * half.z), to: block.bone)
         }
       }
-      let center = corners.reduce(Vec3(0, 0, 0), +) / Double(corners.count)
-      let faces = [
-        [0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7],
-      ]
-      let facing = faces.map { face -> Bool in
-        let p = face.map { corners[$0] }
-        let faceCenter = p.reduce(Vec3(0, 0, 0), +) / 4
-        var normal = cross(p[1] - p[0], p[3] - p[0])
-        if dot(normal, faceCenter - center) < 0 { normal = -normal }
-        return dot(normal, camera.eye - faceCenter) > 0
-      }
-      let edges =
-        [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4)]
-        + (0..<4).map { ($0, $0 + 4) }
-      for (a, b) in edges {
-        let touching = faces.indices.filter { faces[$0].contains(a) && faces[$0].contains(b) }
-        let shown = touching.contains { facing[$0] }
-        let stroke = camera.strokes(
-          [corners[a], corners[b]], kind: .torso, isBehind: !shown, clip: clip)
-        if shown { visible += stroke } else { hidden += stroke }
-      }
+      let box = boxStrokes(corners, kind: .torso)
+      visible += box.visible
+      hidden += box.hidden
     }
     return hidden + visible
+  }
+
+  /// 꼭짓점 8개 상자(아래 면 0–3, 위 면 4–7)의 모서리. 모서리는 붙은 두 면이 모두 카메라 반대쪽을 볼 때만 가려진다
+  /// (볼록한 상자라서). `behind`면 줄기째 몸 뒤라 모두 가려진 선이다.
+  func boxStrokes(_ corners: [Vec3], kind: GuideStroke.Kind, behind: Bool = false) -> (
+    visible: [GuideStroke], hidden: [GuideStroke]
+  ) {
+    let center = corners.reduce(Vec3(0, 0, 0), +) / Double(corners.count)
+    let faces = [
+      [0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7],
+    ]
+    let facing = faces.map { face -> Bool in
+      let p = face.map { corners[$0] }
+      let faceCenter = p.reduce(Vec3(0, 0, 0), +) / 4
+      var normal = cross(p[1] - p[0], p[3] - p[0])
+      if dot(normal, faceCenter - center) < 0 { normal = -normal }
+      return dot(normal, camera.eye - faceCenter) > 0
+    }
+    var visible: [GuideStroke] = []
+    var hidden: [GuideStroke] = []
+    for (a, b) in DetailBox.edges {
+      let touching = faces.indices.filter { faces[$0].contains(a) && faces[$0].contains(b) }
+      let shown = !behind && touching.contains { facing[$0] }
+      let stroke = camera.strokes(
+        [corners[a], corners[b]], kind: kind, isBehind: !shown, clip: clip)
+      if shown { visible += stroke } else { hidden += stroke }
+    }
+    return (visible, hidden)
+  }
+
+  // MARK: 손·발·머리 세부
+
+  /// 손목 아래 손(손 모양은 모션을 따른다), 발목 아래 발(발가락 젖힘도).
+  func detailStrokes(_ chain: LimbChain) -> [GuideStroke] {
+    let bone = chain.bones[2]
+    let side = chain.side
+    switch chain.kind {
+    case .arm:
+      let shapes = handDetail(
+        wrist: body.joint(bone), rotation: body.rotation[bone], side: side,
+        size: body.skeleton.handSize, pose: (hands[side] ?? .relaxed).pose)
+      return detailStrokes(shapes, kind: .hand) { isBehind($0, in: chain) }
+    case .leg:
+      let shapes = footDetail(
+        ankle: body.joint(bone), rotation: body.rotation[bone], side: side,
+        size: body.skeleton.footSize, toeBend: toeBend[side] ?? 0)
+      return detailStrokes(shapes, kind: .foot) { isBehind($0, in: chain) }
+    }
+  }
+
+  /// 머리 구에 붙인 옆면·턱선·얼굴 가운데선·눈코입 높이선·귀. 머리 구 윤곽은 `headStrokes`가 긋는다.
+  var headDetailStrokes: [GuideStroke] {
+    let shapes = headDetail(
+      bone: body.joint(.head), rotation: body.rotation[.head], size: body.skeleton.headSize)
+    return detailStrokes(shapes, kind: .headDetail) { _ in false }
+  }
+
+  /// 세부 모양을 획으로. `behind`는 줄기 단위 뒤쪽 판정(먼 쪽 팔다리가 몸통 뒤로 간 곳)이고, 상자 모서리와 겉면 방향이 있는
+  /// 곡선은 거기에 더해 스스로 카메라 반대쪽을 보는 부분을 가려진 선으로 나눈다.
+  func detailStrokes(
+    _ shapes: DetailShapes, kind: GuideStroke.Kind, behind: (Vec3) -> Bool
+  ) -> [GuideStroke] {
+    var result: [GuideStroke] = []
+    for box in shapes.boxes {
+      let center = box.corners.reduce(Vec3(0, 0, 0), +) / Double(box.corners.count)
+      let edges = boxStrokes(box.corners, kind: kind, behind: behind(center))
+      result += edges.hidden + edges.visible
+    }
+    for c in shapes.cylinders {
+      result += cylinder(
+        c.from, c.to, radii: (c.fromRadius, c.toRadius), kind: kind,
+        isBehind: behind((c.from + c.to) / 2))
+    }
+    for sphere in shapes.spheres where sphere.role != .mass {
+      let ring = sphereOutline(
+        center: sphere.center, radius: sphere.radius, eye: camera.eye, count: 16)
+      result += camera.strokes(
+        ring, closed: true, kind: kind, isBehind: behind(sphere.center), clip: clip)
+    }
+    for curve in shapes.curves {
+      result += curveStrokes(curve, kind: kind, behind: behind)
+    }
+    return result
+  }
+
+  /// 겉면 방향이 카메라 쪽(살짝 넘어간 윤곽 근처까지)인 점이 이어진 구간은 실선, 나머지는 가려진 선.
+  private func curveStrokes(
+    _ curve: DetailCurve, kind: GuideStroke.Kind, behind: (Vec3) -> Bool
+  ) -> [GuideStroke] {
+    let points = curve.points
+    guard points.count >= 2 else { return [] }
+    let middle = points.reduce(Vec3(0, 0, 0), +) / Double(points.count)
+    let chainBehind = behind(middle)
+    guard let normals = curve.normals, !chainBehind else {
+      return camera.strokes(
+        points, closed: curve.closed, kind: kind, isBehind: chainBehind, clip: clip)
+    }
+    func shown(_ i: Int) -> Bool {
+      dot(normals[i], normalize(camera.eye - points[i])) > -0.1
+    }
+    let order = Array(points.indices) + (curve.closed ? [0] : [])
+    if order.allSatisfy(shown) {
+      return camera.strokes(points, closed: curve.closed, kind: kind, clip: clip)
+    }
+    var result: [GuideStroke] = []
+    var run = [points[order[0]]]
+    var state = shown(order[0])
+    for i in order.dropFirst() {
+      if shown(i) != state {
+        // 바뀌는 점 사이 가운데에서 잘라 두 구간이 끊기지 않게 잇는다.
+        let joint = (run[run.count - 1] + points[i]) / 2
+        run.append(joint)
+        result += camera.strokes(run, kind: kind, isBehind: !state, clip: clip)
+        run = [joint]
+        state.toggle()
+      }
+      run.append(points[i])
+    }
+    result += camera.strokes(run, kind: kind, isBehind: !state, clip: clip)
+    return result
   }
 
   // MARK: 머리

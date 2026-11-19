@@ -69,7 +69,8 @@ extension Skeleton {
 }
 
 /// 머리 하나의 3D 세부: 머리 구, 옆면(로미스식으로 잘라 낸 원), 턱선(옆면 아래 귀 앞에서 턱 끝까지),
-/// 얼굴 가운데선, 눈·코·입 높이선, 양쪽 귀. `bone`·`rotation`은 머리 뼈의 원점과 월드 회전이다.
+/// 눈썹에서 턱까지의 얼굴 가운데선, 눈·코·입 높이선, 양쪽 귀. 곡선마다 점의 겉면 방향을 붙인다.
+/// `bone`·`rotation`은 머리 뼈의 원점과 월드 회전이다.
 func headDetail(bone: Vec3, rotation: Rotation, size: HeadSize) -> DetailShapes {
   let anatomy = HeadAnatomy(heads: size.heads)
   let frame = DetailFrame(
@@ -86,13 +87,16 @@ func headDetail(bone: Vec3, rotation: Rotation, size: HeadSize) -> DetailShapes 
 
   var shapes = DetailShapes()
   shapes.spheres.append(DetailSphere(center: frame.point(Vec3(0, c, 0)), radius: r, role: .mass))
+  // 옆면 원은 구와 평면이 만나는 모서리라, 겉면 방향을 두 면의 가운데로 둔다.
   for s in [1.0, -1] {
+    let circle = (0..<32).map { i in
+      let a = Double(i) / 32 * 2 * .pi
+      return Vec3(s * r * cut, c + cutRadius * sin(a), cutRadius * cos(a))
+    }
     shapes.curves.append(
       frame.curve(
-        (0..<32).map { i in
-          let a = Double(i) / 32 * 2 * .pi
-          return Vec3(s * r * cut, c + cutRadius * sin(a), cutRadius * cos(a))
-        }, closed: true))
+        circle, closed: true,
+        normals: circle.map { normalize(($0 - Vec3(0, c, 0)) / r + Vec3(s, 0, 0)) }))
   }
 
   // 턱선: 귀 앞 아래 → 턱모서리 → 턱 끝 → 반대쪽. 귀 앞에서 시작해 귀가 턱 뒤에 오게 한다.
@@ -100,19 +104,23 @@ func headDetail(bone: Vec3, rotation: Rotation, size: HeadSize) -> DetailShapes 
     Vec3(r * 0.7, noseY, -r * 0.02), Vec3(r * 0.66, mouthY - (mouthY - chinY) * 0.35, -r * 0.06),
     Vec3(r * 0.5, chinY + (mouthY - chinY) * 0.3, r * 0.42), Vec3(r * 0.2, chinY + 0.01, r * 0.76),
   ]
-  let jaw =
-    half + [Vec3(0, chinY, r * 0.8)] + half.reversed().map { Vec3(-$0.x, $0.y, $0.z) }
-  shapes.curves.append(frame.curve(catmullRom(jaw, samples: 6)))
+  let jaw = catmullRom(
+    half + [Vec3(0, chinY, r * 0.8)] + half.reversed().map { Vec3(-$0.x, $0.y, $0.z) },
+    samples: 6)
+  // 턱선은 얼굴 옆·아래를 감싸므로 바깥(수평)과 아래 사이를 본다.
+  shapes.curves.append(
+    frame.curve(
+      jaw, normals: jaw.map { normalize(normalize(Vec3($0.x, 0, $0.z)) + Vec3(0, -0.6, 0)) }))
 
-  // 얼굴 가운데선: 이마(머리 구 위) → 눈 → 코 → 입 → 턱 끝.
+  // 얼굴 가운데선: 눈썹(머리 구의 가로 가운데) → 눈 → 코 → 입 → 턱 끝. 그 위 이마의 세로선은 마네킹의 얼굴 십자가 긋는다.
   func onSphere(_ y: Double) -> Double { (max(r * r - (y - c) * (y - c), 0)).squareRoot() }
   let faceFront: [(y: Double, z: Double)] = [
-    (c + r * sin(degrees(55)), r * cos(degrees(55))),
-    (c + r * sin(degrees(25)), r * cos(degrees(25))),
-    (eyeY, onSphere(eyeY)), (noseY, r * 0.96), (mouthY, r * 0.9), (chinY, r * 0.8),
+    (c, r), (eyeY, onSphere(eyeY)), (noseY, r * 0.96), (mouthY, r * 0.9), (chinY, r * 0.8),
   ]
   shapes.curves.append(
-    frame.curve(catmullRom(faceFront.map { Vec3(0, $0.y, $0.z) }, samples: 6)))
+    frame.curve(
+      catmullRom(faceFront.map { Vec3(0, $0.y, $0.z) }, samples: 6),
+      normals: [normalize(Vec3(0, 0.15, 1))]))
 
   // 눈·코·입 높이선: 얼굴 앞을 감싸는 가로 호. 눈은 머리 구 위, 코·입은 턱 쪽으로 좁아지는 얼굴 면 위다.
   let eyeRadius = onSphere(eyeY)
@@ -122,12 +130,11 @@ func headDetail(bone: Vec3, rotation: Rotation, size: HeadSize) -> DetailShapes 
     (mouthY, r * 0.62, r * 0.9, degrees(58)),
   ]
   for row in rows {
+    let angles = (0...16).map { -row.span + 2 * row.span * Double($0) / 16 }
     shapes.curves.append(
       frame.curve(
-        (0...16).map { i in
-          let a = -row.span + 2 * row.span * Double(i) / 16
-          return Vec3(row.width * sin(a), row.y, row.depth * cos(a))
-        }))
+        angles.map { Vec3(row.width * sin($0), row.y, row.depth * cos($0)) },
+        normals: angles.map { normalize(Vec3(sin($0) / row.width, 0, cos($0) / row.depth)) }))
   }
 
   // 귀: 옆면 바로 바깥, 눈높이와 코 밑 사이. 뒤로 갈수록 머리에서 조금 벌어진다.
@@ -140,10 +147,13 @@ func headDetail(bone: Vec3, rotation: Rotation, size: HeadSize) -> DetailShapes 
         -r * 0.08 - v * earWidth - u * HeadAnatomy.earTilt * earHeight)
     }
   }
+  // 귀는 머리 옆에서 벌어져 있어 앞·뒤에서도 보이고, 반대쪽 옆에서만 머리에 가린다.
   for s in [1.0, -1] {
-    shapes.curves.append(frame.curve(ear(HeadAnatomy.earOutline, side: s), closed: true))
+    let side = [Vec3(s, 0, 0)]
+    shapes.curves.append(
+      frame.curve(ear(HeadAnatomy.earOutline, side: s), closed: true, normals: side))
     for line in HeadAnatomy.earInner {
-      shapes.curves.append(frame.curve(ear(line, side: s)))
+      shapes.curves.append(frame.curve(ear(line, side: s), normals: side))
     }
   }
   return shapes

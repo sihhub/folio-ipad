@@ -16,7 +16,8 @@ nonisolated enum SceneGuideImage {
   private static let accent = (r: 0.851, g: 0.216, b: 0.31)
   private static let body = (r: 0.38, g: 0.333, b: 0.29)
 
-  /// 명세 「깔리는 선」의 진하기 순서: 행동선 > 머리·얼굴 > 몸통 > 팔다리·관절. 구도선·바닥은 밑에 옅게 깐다.
+  /// 명세 「깔리는 선」의 진하기 순서: 행동선 > 머리·얼굴 > 몸통 > 팔다리·관절 > 머리 세부 > 손 > 발.
+  /// 세부는 가늘게 — 손가락·발가락 선이 팔다리 윤곽보다 굵으면 덩어리가 먼저 읽히지 않는다. 구도선·바닥은 밑에 옅게 깐다.
   static func style(_ kind: GuideStroke.Kind, behind: Bool) -> Style {
     var style: Style
     switch kind {
@@ -29,6 +30,9 @@ nonisolated enum SceneGuideImage {
     case .torso: style = Style(color: body, alpha: 0.8, width: 6)
     case .limb: style = Style(color: body, alpha: 0.75, width: 6)
     case .joint: style = Style(color: body, alpha: 0.75, width: 5)
+    case .headDetail: style = Style(color: body, alpha: 0.68, width: 4.5)
+    case .hand: style = Style(color: body, alpha: 0.64, width: 4)
+    case .foot: style = Style(color: body, alpha: 0.6, width: 4)
     }
     if behind { style.alpha *= 0.4 }
     return style

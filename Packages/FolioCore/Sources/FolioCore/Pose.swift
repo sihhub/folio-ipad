@@ -11,13 +11,21 @@ struct PosePreset {
   let airborne: Bool
   /// 디딤발이 아닌 발도 바닥에 닿는 자세(걷기·휘두르기·돌아보기·가리키기).
   let plantsBoth: Bool
+  /// 손 모양(명세 「손」). 적지 않은 손은 힘을 뺀 손(느슨히 굽힘)이다.
+  let hands: [Side: HandShape]
+  /// 발가락을 위로 젖힌 각(도). 발볼로 딛거나 땅을 박차는 발만 적는다.
+  let toeBend: [Side: Double]
 
-  init(turns: [Bone: Rotation], support: Support, airborne: Bool = false, plantsBoth: Bool = false)
-  {
+  init(
+    turns: [Bone: Rotation], support: Support, airborne: Bool = false, plantsBoth: Bool = false,
+    hands: [Side: HandShape] = [:], toeBend: [Side: Double] = [:]
+  ) {
     self.turns = turns
     self.support = support
     self.airborne = airborne
     self.plantsBoth = plantsBoth
+    self.hands = hands
+    self.toeBend = toeBend
   }
 }
 
@@ -30,7 +38,10 @@ private func r(x: Double = 0, y: Double = 0, z: Double = 0) -> Rotation {
   rotation(x: x, y: -y, z: -z)
 }
 
-// 각도 읽는 법(왼쪽 기준): 팔은 z −80이면 옆에 내린 것, x −면 앞으로·+면 뒤로 흔든 것, 아래팔 y −면 팔꿈치를 굽힌 것.
+// 손 모양: 달리기는 가볍게 쥔 주먹, 휘두르기는 무기를 쥔 주먹, 점프는 벌려 올린 편 손, 가리키기는 오른손 검지만 편 손.
+// 발가락 젖힘: 걷기·달리기·휘두르기의 뒷발은 땅을 박차며, 돌아보기의 왼발은 발볼로 딛어 발가락이 젖혀진다.
+// 각도 읽는 법(왼쪽 기준): 팔은 z −80이면 옆에 내린 것, x −면 앞으로·+면 뒤로 흔든 것, 아래팔 y −면 팔꿈치를 굽힌 것,
+// 손 x −면 손목을 긴 축으로 돌려 엄지를 위로 세운 것.
 // 다리는 x −면 허벅지를 앞으로 든 것, 아래다리 x +면 무릎을 굽힌 것, 발 x +면 발끝을 내린 것.
 // 몸통·머리는 x +면 앞으로 숙임, y +면 왼쪽으로 돎. 값은 그리기 보조용이라 약속에 들지 않는다.
 func preset(_ motion: Motion) -> PosePreset {
@@ -53,7 +64,7 @@ func preset(_ motion: Motion) -> PosePreset {
         .rightUpperLeg: r(x: 16), .rightLowerLeg: r(x: 30), .rightFoot: r(x: -12),
         .leftUpperArm: l(x: 20, z: -80), .leftLowerArm: l(y: -15),
         .rightUpperArm: r(x: -24, z: -80), .rightLowerArm: r(y: -35),
-      ], support: .left, plantsBoth: true)
+      ], support: .left, plantsBoth: true, toeBend: [.right: 20])
   case .run:
     // 뒷발로 바닥을 밀고 앞 무릎을 높이 끌어 올린 순간.
     return PosePreset(
@@ -64,7 +75,7 @@ func preset(_ motion: Motion) -> PosePreset {
         .rightUpperLeg: r(x: 22), .rightLowerLeg: r(x: 18), .rightFoot: r(x: 12),
         .leftUpperArm: l(x: 50, z: -78), .leftLowerArm: l(y: -85),
         .rightUpperArm: r(x: -55, z: -78), .rightLowerArm: r(y: -95),
-      ], support: .right)
+      ], support: .right, hands: [.left: .fist, .right: .fist], toeBend: [.right: 30])
   case .jumpReady:
     // 뛰기 직전: 엉덩이·무릎을 깊이 접어 웅크리고 상체를 앞으로 숙이며, 두 팔을 몸 뒤로 크게 젖힌다. 얼굴은 뛸 쪽(앞)을 본다.
     // 두 발은 바닥에 평평하게 딛는다 — 발목을 정강이가 기운 만큼 되돌린다(−70 + 115 − 45 = 0).
@@ -86,7 +97,7 @@ func preset(_ motion: Motion) -> PosePreset {
         .rightUpperLeg: r(x: 5, z: 4), .rightLowerLeg: r(x: 70), .rightFoot: r(x: 35),
         .leftUpperArm: l(x: -20, z: 28), .rightUpperArm: r(x: -20, z: 28),
         .leftLowerArm: l(y: -25), .rightLowerArm: r(y: -25),
-      ], support: .left, airborne: true)
+      ], support: .left, airborne: true, hands: [.left: .open, .right: .open])
   case .sit:
     // 보이지 않는 의자: 허벅지는 수평, 정강이는 수직, 손은 허벅지 위.
     return PosePreset(
@@ -109,7 +120,8 @@ func preset(_ motion: Motion) -> PosePreset {
         .rightUpperLeg: r(x: 20, y: 30, z: 12), .rightLowerLeg: r(x: 34), .rightFoot: r(x: 0),
         .leftUpperArm: l(y: -70, z: -8), .leftLowerArm: l(y: -10),
         .rightUpperArm: r(y: -130, z: -8), .rightLowerArm: r(y: -15),
-      ], support: .left, plantsBoth: true)
+      ], support: .left, plantsBoth: true, hands: [.left: .fist, .right: .fist],
+      toeBend: [.right: 30])
   case .lookBack:
     // 얼굴이 「방향」을 보게 두고 몸을 반대로 돌린다 — 방향 0°에서 등을 보이며 왼쪽 어깨 너머로 카메라를 돌아본다.
     // 멈춰 서서 돌아보는 순간이라 곧게 편 오른다리에 체중을 싣고, 왼다리는 무릎을 풀어 발볼로 딛는다.
@@ -122,17 +134,18 @@ func preset(_ motion: Motion) -> PosePreset {
         .rightUpperLeg: r(z: 3), .rightLowerLeg: r(x: 2), .rightFoot: r(x: -2),
         .leftUpperArm: l(x: 12, z: -80), .leftLowerArm: l(y: -14),
         .rightUpperArm: r(x: -8, z: -78), .rightLowerArm: r(y: -22),
-      ], support: .right, plantsBoth: true)
+      ], support: .right, plantsBoth: true, toeBend: [.left: 25])
   case .point:
-    // 오른팔을 앞 위로 곧게 뻗어 가리키고, 고개도 그쪽을 본다.
+    // 오른팔을 앞 위로 곧게 뻗어 가리키고, 고개도 그쪽을 본다. 팔만 돌리면 손바닥이 바닥을 보고 엄지가 몸 쪽으로 눕는다 —
+    // 손목을 긴 축으로 35° 돌려 엄지를 위로 세운다(손바닥은 아래 안쪽). 사람이 가리킬 때의 손목이 이쯤이다.
     return PosePreset(
       turns: [
         .spine: l(y: 4), .chest: l(y: 10), .neck: l(y: -4), .head: l(x: -4, y: -14),
-        .rightUpperArm: r(y: -62, z: 18), .rightLowerArm: r(y: -4),
+        .rightUpperArm: r(y: -62, z: 18), .rightLowerArm: r(y: -4), .rightHand: r(x: -35),
         .leftUpperArm: l(x: 6, z: -76), .leftLowerArm: l(y: -18),
         .rightUpperLeg: r(x: -14, z: 3), .rightLowerLeg: r(x: 8), .rightFoot: r(x: -2, y: 6),
         .leftUpperLeg: l(x: 2, z: 2), .leftLowerLeg: l(x: 10), .leftFoot: l(x: -6, y: 10),
-      ], support: .left, plantsBoth: true)
+      ], support: .left, plantsBoth: true, hands: [.right: .point])
   }
 }
 

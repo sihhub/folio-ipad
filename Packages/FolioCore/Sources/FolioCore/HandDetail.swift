@@ -210,8 +210,17 @@ struct HandAnatomy: Sendable {
   }
 }
 
+extension HandPose {
+  /// 주먹처럼 말아 쥔 손가락 — 밑동과 가운데 마디를 합쳐 150° 넘게 굽혔다. 느슨한 손(가장 굽은 새끼도 80°)과 확실히 갈린다.
+  func isCurled(_ finger: Finger) -> Bool {
+    let b = bend(finger)
+    return finger != .thumb && b[0] + b[1] >= 150
+  }
+}
+
 /// 손 하나의 3D 세부: 손바닥 상자, 엄지두덩(엄지 손허리뼈)과 손가락 마디 원통, 마디마다 관절 구, 손가락 끝 구,
-/// 손등의 손가락 밑동 줄(곡선). `wrist`·`rotation`은 손 뼈의 원점과 월드 회전이다.
+/// 손등의 손가락 밑동 줄(곡선). 말아 쥔 손가락들은 마디를 하나씩 그리지 않고 한 덩어리로 묶는다(`curledBundle`).
+/// `wrist`·`rotation`은 손 뼈의 원점과 월드 회전이다.
 func handDetail(
   wrist: Vec3, rotation: Rotation, side: Side, size: HandSize, pose: HandPose
 ) -> DetailShapes {
@@ -220,8 +229,18 @@ func handDetail(
   var shapes = DetailShapes()
   shapes.boxes.append(frame.box(anatomy.palmCorners))
   var knuckles: [Vec3] = []
+  var run: [Finger] = []
   for spec in anatomy.fingers {
-    let joints = anatomy.joints(spec.finger, pose: pose)
+    let finger = spec.finger
+    if pose.isCurled(finger) {
+      run.append(finger)
+      continue
+    }
+    if !run.isEmpty {
+      shapes.append(curledBundle(run, anatomy: anatomy, pose: pose, frame: frame))
+      run = []
+    }
+    let joints = anatomy.joints(finger, pose: pose)
     for i in 0..<3 {
       shapes.cylinders.append(
         DetailCylinder(
@@ -229,7 +248,7 @@ func handDetail(
           fromRadius: spec.radii[i], toRadius: spec.radii[i + 1]))
     }
     // 엄지의 CMC는 손바닥 상자 안이라 관절 구를 그리지 않는다 — 명세의 엄지 2마디(MCP·IP)만 표시한다.
-    for i in (spec.finger == .thumb ? 1 : 0)..<3 {
+    for i in (finger == .thumb ? 1 : 0)..<3 {
       shapes.spheres.append(
         DetailSphere(center: frame.point(joints[i]), radius: spec.radii[i] * 0.75, role: .joint))
     }
@@ -237,10 +256,75 @@ func handDetail(
     shapes.spheres.append(
       DetailSphere(
         center: frame.point(joints[3] - last * spec.radii[3]), radius: spec.radii[3], role: .tip))
-    if spec.finger != .thumb {
+    if finger != .thumb {
       knuckles.append(joints[0] - Vec3(0, 0, spec.radii[0]))
     }
   }
-  shapes.curves.append(frame.curve(knuckles))
+  if !run.isEmpty {
+    shapes.append(curledBundle(run, anatomy: anatomy, pose: pose, frame: frame))
+  }
+  // 손등의 손가락 밑동 줄은 손등(−n)을 볼 때만 보인다.
+  if knuckles.count > 1 {
+    shapes.curves.append(frame.curve(knuckles, normals: [Vec3(0, 0, -1)]))
+  }
+  return shapes
+}
+
+/// 말아 쥔 이웃 손가락들의 덩어리. 손가락마다 옆에서 본 단면을 네 모서리로 잡는다:
+/// A 손등 쪽 밑동 관절(주먹의 손가락 뿌리 관절 선), B 가운데 마디 관절의 바깥(주먹 앞면과 아랫면의 모서리),
+/// C 끝마디 관절의 바깥, D 손바닥에 닿는 손끝. 바깥 두 손가락의 단면이 덩어리의 옆면이고, 네 모서리를 손가락마다 잇는
+/// 가로선이 덩어리의 모서리가 된다. 앞면(A–B)과 아랫면(B–C)에는 손가락 사이 선을 그어 몇 개인지 읽게 한다.
+/// 안쪽 마디(손가락끼리 맞닿은 면, 손바닥 쪽으로 접힌 끝마디)는 그리지 않는다 — 원통을 하나씩 그리면 이 선들이 엉켜
+/// 주먹으로 읽히지 않는다. 점마다 겉면 방향을 붙여 카메라 반대쪽 모서리는 가려진 선으로 그리게 한다.
+func curledBundle(
+  _ fingers: [Finger], anatomy: HandAnatomy, pose: HandPose, frame: DetailFrame
+) -> DetailShapes {
+  let a = Vec3(1, 0, 0)
+  let n = Vec3(0, 0, 1)
+  let palm = anatomy.thickness.knuckle / 2
+  // 손가락마다 단면 네 모서리(엄지 쪽 옆으로 `shift`만큼 옮긴 것).
+  func section(_ finger: Finger, shift: Double = 0) -> [Vec3] {
+    let j = anatomy.joints(finger, pose: pose)
+    let r = anatomy.spec(finger).radii
+    let t = Vec3(0, shift, 0)
+    return [
+      j[0] + a * (r[0] * 0.35) - n * r[0],
+      j[1] + (a + n) * (r[1] * 0.75),
+      j[2] + (n * 0.8 - a * 0.6) * r[2],
+      Vec3(j[3].x - r[3], j[3].y, max(j[3].z, palm)),
+    ].map { $0 + t }
+  }
+  let lateral = fingers[0]
+  let medial = fingers[fingers.count - 1]
+  let outer = section(lateral, shift: anatomy.spec(lateral).radii[0])
+  let inner = section(medial, shift: -anatomy.spec(medial).radii[0])
+  // 단면 네 변(A–B 앞면, B–C 아랫면, C–D 손바닥 쪽, D–A 손바닥 안)의 바깥 방향. 단면 가운데에서 멀어지는 쪽이다.
+  let center = outer.reduce(Vec3(0, 0, 0), +) / 4
+  let faces = (0..<4).map { i -> Vec3 in
+    let (p, q) = (outer[i], outer[(i + 1) % 4])
+    let along = q - p
+    var normal = normalize(Vec3(along.z, 0, -along.x))
+    if dot(normal, (p + q) / 2 - center) < 0 { normal = -normal }
+    return normal
+  }
+  /// 모서리 k(A·B·C·D)의 바깥 방향 — 맞닿은 두 면의 가운데.
+  func corner(_ k: Int) -> Vec3 { normalize(faces[(k + 3) % 4] + faces[k]) }
+
+  var shapes = DetailShapes()
+  shapes.curves.append(frame.curve(outer, closed: true, normals: [Vec3(0, 1, 0)]))
+  shapes.curves.append(frame.curve(inner, closed: true, normals: [Vec3(0, -1, 0)]))
+  let middles = fingers.map { section($0) }
+  for k in 0..<4 {
+    shapes.curves.append(
+      frame.curve(
+        [outer[k]] + middles.map { $0[k] } + [inner[k]], normals: [corner(k)]))
+  }
+  // 손가락 사이 선: 앞면(A→B)에서 아랫면(B→C)으로 모서리를 넘어간다.
+  for (f, g) in zip(fingers, fingers.dropFirst()) {
+    let (rf, rg) = (anatomy.spec(f).radii[0], anatomy.spec(g).radii[0])
+    let (sf, sg) = (section(f, shift: -rf), section(g, shift: rg))
+    let line = (0..<3).map { (sf[$0] + sg[$0]) / 2 }
+    shapes.curves.append(frame.curve(line, normals: [faces[0], corner(1), faces[1]]))
+  }
   return shapes
 }

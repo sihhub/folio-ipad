@@ -275,6 +275,8 @@ public func normalizedDegrees(_ degrees: Double) -> Double {
 public struct GuideStroke: Equatable, Sendable {
   public enum Kind: Sendable, Equatable {
     case composition, horizon, floor, actionLine, head, faceCross, torso, limb, joint
+    /// 명세 「깔리는 선」 5·6·7: 머리 세부(귀·눈코입 높이선·턱선), 손, 발.
+    case headDetail, hand, foot
   }
 
   public var kind: Kind
@@ -321,9 +323,11 @@ public func sceneGuide(_ settings: SceneSettings, proportions: ProportionSet) ->
   if settings.showsFloor {
     strokes += floorStrokes(body, facing: settings.direction, camera: camera, clip: clip)
   }
+  let pose = preset(settings.motion)
   strokes +=
     MannequinDrawing(
-      body: body, support: preset(settings.motion).support, camera: camera, clip: clip
+      body: body, support: pose.support, camera: camera, clip: clip, hands: pose.hands,
+      toeBend: pose.toeBend
     ).strokes
   return SceneGuide(canvasSize: size, strokes: strokes)
 }

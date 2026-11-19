@@ -158,9 +158,8 @@ struct SceneCameraTests {
   }
 
   // 계산 값: 크기를 이분 탐색으로 맞추므로 투영한 점이 목표에 1e-6(프레임 높이 비율) 안으로 온다.
-  // 획 값: 머리 원 획은 크기를 맞출 때와 같은 점으로 그리므로 똑같다. 발은 접점(뒤꿈치·발끝 아래)이 아니라 그 위를 지나는
-  // 원통 윤곽으로 그어지므로, 그린 발 아래 끝은 접점보다 발 반지름쯤 위에 온다 — 모든 비율·모션·등신에서 재 보면 프레임 높이의
-  // 0.4% 안이라 허용 오차를 1%로 둔다.
+  // 획 값: 머리 원 획은 크기를 맞출 때와 같은 점으로 그리므로 똑같다. 발은 세부 모양(뒤꿈치·발볼 상자, 엄지발가락 끝 구)으로
+  // 그려 아래 면이 발바닥에 닿지만, 발가락을 젖힌 발과 구 윤곽의 원근 때문에 접점과 조금 다르다 — 허용 오차를 1%로 둔다.
   @Test(arguments: FrameAspect.allCases)
   func 전신_눈높이에서_머리_끝은_위_8퍼센트_발바닥은_아래_8퍼센트(aspect: FrameAspect) {
     let h = canvas(aspect).height
@@ -174,7 +173,7 @@ struct SceneCameraTests {
 
         let guide = sceneGuide(settings, proportions: .defaults(heads: heads))
         let drawnTop = points(guide, [.head]).map(\.y).min()!
-        let drawnBottom = points(guide, [.limb, .joint, .torso]).map(\.y).max()!
+        let drawnBottom = points(guide, [.limb, .joint, .torso, .foot]).map(\.y).max()!
         #expect(abs(drawnTop / h - 0.08) < 1e-6)
         #expect(abs(drawnBottom / h - 0.92) < 0.01)
       }
@@ -335,9 +334,11 @@ struct SceneHorizonTests {
 struct SceneMannequinStrokeTests {
   private func drawing(_ settings: SceneSettings, heads: Double = 7) -> MannequinDrawing {
     let (body, camera) = scene(settings, heads: heads)
+    let pose = preset(settings.motion)
     return MannequinDrawing(
-      body: body, support: preset(settings.motion).support, camera: camera,
-      clip: CGRect(origin: .zero, size: canvas(settings.aspect)))
+      body: body, support: pose.support, camera: camera,
+      clip: CGRect(origin: .zero, size: canvas(settings.aspect)), hands: pose.hands,
+      toeBend: pose.toeBend)
   }
 
   @Test func 정면과_뒤에서는_팔다리가_뒤쪽으로_가지_않는다() {
@@ -420,14 +421,56 @@ struct SceneMannequinStrokeTests {
 
   @Test func 마네킹_획이_모두_있다() {
     let guide = sceneGuide(SceneSettings(), proportions: .defaults(heads: 7))
-    for kind in [GuideStroke.Kind.actionLine, .head, .faceCross, .torso, .limb, .joint] {
+    for kind in [
+      GuideStroke.Kind.actionLine, .head, .faceCross, .torso, .limb, .joint, .headDetail, .hand,
+      .foot,
+    ] {
       #expect(!strokes(guide, [kind]).isEmpty)
     }
     #expect(strokes(guide, [.head]).count == 1)
     #expect(strokes(guide, [.head])[0].closed)
-    // 팔다리 마디 12개 × 양옆 두 줄 + 목 두 줄, 관절 12개.
-    #expect(strokes(guide, [.limb]).count == 26)
+    // 위팔·아래팔·허벅지·정강이 8마디 × 양옆 두 줄 + 목 두 줄(손·발은 세부 모양으로 그린다), 관절 12개.
+    #expect(strokes(guide, [.limb]).count == 18)
     #expect(strokes(guide, [.joint]).count == 12)
+  }
+
+  @Test func 모션마다_손_모양과_발가락_젖힘이_프리셋을_따른다() {
+    #expect(preset(.point).hands[.right] == .point)
+    #expect(preset(.run).hands[.left] == .fist && preset(.run).hands[.right] == .fist)
+    #expect(preset(.jump).hands[.left] == .open)
+    #expect(preset(.stand).hands.isEmpty && preset(.stand).toeBend.isEmpty)
+    #expect((preset(.run).toeBend[.right] ?? 0) > 0)
+    // 가리키기의 오른손은 검지만 편다 — 왼손(느슨히 굽힘)보다 원통이 적고, 말아 쥔 손가락 묶음이 있다.
+    let d = drawing(SceneSettings(motion: .point, direction: 30))
+    let right = d.detailStrokes(LimbChain(kind: .arm, side: .right))
+    let left = d.detailStrokes(LimbChain(kind: .arm, side: .left))
+    #expect(right.count < left.count)
+    #expect(right.allSatisfy { $0.kind == .hand } && left.allSatisfy { $0.kind == .hand })
+  }
+
+  @Test func 머리_세부는_반대쪽_귀와_뒤통수_쪽_선이_가려진_선이다() {
+    for direction in [0.0, 90, 180, 270] {
+      let guide = sceneGuide(SceneSettings(direction: direction), proportions: .defaults(heads: 7))
+      let detail = strokes(guide, [.headDetail])
+      #expect(detail.contains { !$0.isBehind })
+      // 정면이 아니면 얼굴 반대쪽(먼 귀·먼 옆면)이 가려진다.
+      if direction != 0 { #expect(detail.contains { $0.isBehind }) }
+    }
+  }
+
+  @Test func 주먹은_마디를_하나씩_긋지_않고_한_덩어리로_긋는다() {
+    // 달리기의 두 주먹: 엄지 원통(3마디 × 양옆) + 손바닥 상자 12모서리 + 덩어리 곡선. 손가락 원통은 없다.
+    let d = drawing(SceneSettings(motion: .run, direction: 30))
+    for side in Side.allCases {
+      let hand = d.detailStrokes(LimbChain(kind: .arm, side: side))
+      let shapes = handDetail(
+        wrist: d.body.joint(LimbChain(kind: .arm, side: side).bones[2]),
+        rotation: d.body.rotation[LimbChain(kind: .arm, side: side).bones[2]], side: side,
+        size: d.body.skeleton.handSize, pose: HandShape.fist.pose)
+      #expect(shapes.cylinders.count == 3)
+      #expect(shapes.joints.count == 2)
+      #expect(!hand.isEmpty)
+    }
   }
 
   // 3·5·9등신 × 샷 × 앵글 × 비율 × 방향 다섯 개, 더치는 −20·0·20을 번갈아 넣는다.
