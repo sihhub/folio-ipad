@@ -318,9 +318,15 @@ extension SceneSettings {
       shot: start.shot, pitch: .degrees(start.pitch), direction: start.direction, lens: start.lens,
       roll: start.roll, body: body, size: size)
     camera.distance *= start.distanceScale
+    // 전신이면 몸 전체가, 그보다 좁은 샷이면 머리가 프레임 안에 남게 한다 — 큰 머리(낮은 등신)나 세로 화면, 센 더치에서
+    // 리드 룸 자리에 둔 몸의 머리가 옆으로 넘칠 수 있다. 바라보는 점은 그대로 두고 멀어지기만 한다.
     if start.shot == .full {
       camera = camera.fitting(
         body, size: size, margin: 0.04, centerX: false, centerY: true, tighten: false)
+    } else {
+      camera = camera.fitting(
+        { SceneCameraState.headOutline(body, $0) }, size: size, margin: 0.01, centerX: false,
+        centerY: false, tighten: false)
     }
     settings.camera = camera
     return settings

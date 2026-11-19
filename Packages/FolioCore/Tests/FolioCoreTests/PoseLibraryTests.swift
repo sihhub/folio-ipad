@@ -283,26 +283,6 @@ struct PoseAngleTests {
     }
   }
 
-  @Test(arguments: Motion.allCases)
-  func 카드는_몸_전체를_프레임_안에_담는다(motion: Motion) {
-    let p = ProportionSet.library
-    let body = Skeleton(proportions: p).pose(motion)
-    for angle in PoseAngle.allCases {
-      let settings = SceneSettings.library(motion, angle: angle, aspect: .square, proportions: p)
-      let camera = SceneCamera(settings.camera!, size: canvas(.square))
-      var points = Bone.allCases.map(body.joint) + [body.headTop]
-      for side in Side.allCases { points += [body.handTip(side), body.toe(side)] }
-      for point in points {
-        let q = camera.project(point)
-        #expect(q != nil, "\(motion) \(angle)")
-        guard let q else { continue }
-        #expect(q.x > 0 && q.x < 3840 && q.y > 0 && q.y < 3840, "\(motion) \(angle) \(q)")
-      }
-      #expect(settings.shot == .full && settings.camera?.lens == .standard)
-      #expect(settings.camera?.pitch == angle.pitch)
-    }
-  }
-
   /// 싸움 포즈는 상대(+z) 쪽이 정면이라(옆차기는 골반이 상대를 옆으로 본다) 빼고 본다.
   @Test func 정면_앵글은_몸이_카메라를_본다() {
     for motion in Motion.allCases where motion.category != .fight {
@@ -421,24 +401,6 @@ struct StartCameraTests {
     }
   }
 
-  @Test func 전신_시작_카메라는_몸_전체를_담는다() {
-    for motion in Motion.allCases where motion.startCamera.shot == .full {
-      let p = ProportionSet.library
-      let settings = SceneSettings.starting(motion, proportions: p)
-      let body = Skeleton(proportions: p).pose(motion)
-      let camera = SceneCamera(settings.camera!, size: canvas(.wide))
-      var points = Bone.allCases.map(body.joint) + [body.headTop]
-      for side in Side.allCases { points += [body.handTip(side), body.toe(side)] }
-      for point in points {
-        guard let q = camera.project(point) else {
-          Issue.record("\(motion): 카메라 뒤")
-          continue
-        }
-        #expect(q.x > 0 && q.x < 3840 && q.y > 0 && q.y < 2160, "\(motion) \(q)")
-      }
-    }
-  }
-
   /// 모션 메뉴는 새 포즈의 시작 카메라로 옮기지 않는다 — 사용자가 잡은 구도(샷·높이각·렌즈·더치·방향)가 그대로 남는다.
   /// 빠른 구도 메뉴에 없는 시작 카메라(로우 40°·하이 −45°·멀리)는 손으로 잡은 카메라처럼 값 그대로 둔다.
   @Test func 모션_메뉴로_포즈를_바꿔도_구도를_그대로_둔다() {
@@ -461,6 +423,72 @@ struct StartCameraTests {
     // 메뉴에 없는 높이각이나 멀리 잡은 시작 카메라는 손댄 카메라로 본다.
     for motion in [Motion.anger, .despair, .runFlight, .shy] {
       #expect(!SceneSettings.starting(motion, proportions: p).cameraIsQuick(proportions: p))
+    }
+  }
+}
+
+/// 투영한 점들이 프레임 가장자리에서 `margin`(짧은 변의 몫) 안쪽에 드는지. 카메라 뒤로 간 점은 들지 않은 것으로 본다.
+private func inside(
+  _ points: [Vec3], _ camera: SceneCamera, _ size: CGSize, margin: Double
+) -> [CGPoint?] {
+  let inset = margin * min(size.width, size.height)
+  return points.map { p in
+    guard let q = camera.project(p) else { return nil }
+    let ok =
+      q.x >= inset && q.x <= size.width - inset && q.y >= inset && q.y <= size.height - inset
+    return ok ? nil : q
+  }
+}
+
+/// 몸 전체: 관절, 머리 윤곽, 손끝, 발끝·뒤꿈치·발바닥.
+private func wholeBody(_ body: PosedBody, _ camera: SceneCamera) -> [Vec3] {
+  var points = Bone.allCases.map(body.joint)
+  points += sphereOutline(
+    center: body.headCenter, radius: body.skeleton.headRadius, eye: camera.eye,
+    count: headOutlineCount)
+  for side in Side.allCases {
+    points += [body.handTip(side), body.toe(side), body.heelCenter(side)] + body.soles(side)
+  }
+  return points
+}
+
+@Suite("포즈 라이브러리 — 프레임 안")
+struct PoseFramingTests {
+  /// 카드 6앵글과 시작 카메라 모두: 전신 샷이면 몸 전체가 여백을 두고 프레임 안에, 그보다 좁은 샷이면 머리가 프레임 안에 든다.
+  @Test(arguments: Motion.allCases)
+  func 전신이면_몸_전체가_좁은_샷이면_머리가_프레임_안이다(motion: Motion) {
+    func check(_ settings: SceneSettings, _ p: ProportionSet, _ note: String) {
+      let body = Skeleton(proportions: p).pose(motion)
+      let size = canvas(settings.aspect)
+      let camera = SceneCamera(settings.resolvedCamera(proportions: p), size: size)
+      let points: [Vec3]
+      if settings.shot == .full {
+        points = wholeBody(body, camera)
+      } else {
+        points = sphereOutline(
+          center: body.headCenter, radius: body.skeleton.headRadius, eye: camera.eye,
+          count: headOutlineCount)
+        #expect(!points.isEmpty, "\(motion) \(note): 카메라가 머리 안")
+      }
+      let outside = inside(points, camera, size, margin: settings.shot == .full ? 0.02 : 0)
+      let missed = outside.enumerated().filter {
+        $0.element != nil || camera.project(points[$0.offset]) == nil
+      }
+      #expect(
+        missed.isEmpty,
+        "\(motion) \(note): \(missed.count)점 밖 \(missed.first.map { "\($0.element.map { "\($0)" } ?? "카메라 뒤")" } ?? "")"
+      )
+    }
+    for angle in PoseAngle.allCases {
+      let p = ProportionSet.library
+      check(
+        SceneSettings.library(motion, angle: angle, aspect: .square, proportions: p), p, "\(angle)")
+    }
+    for heads in [3.0, 7, 9] {
+      for aspect in [FrameAspect.wide, .tall] {
+        let p = ProportionSet.defaults(heads: heads)
+        check(.starting(motion, aspect: aspect, proportions: p), p, "시작 \(heads) \(aspect)")
+      }
     }
   }
 }

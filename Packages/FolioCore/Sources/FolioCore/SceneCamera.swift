@@ -479,22 +479,36 @@ extension SceneCameraState {
   func fitting(
     _ body: PosedBody, size: CGSize, margin: Double, centerX: Bool, centerY: Bool, tighten: Bool
   ) -> SceneCameraState {
+    fitting(
+      { camera in
+        var points = Bone.allCases.map(body.joint)
+        for side in Side.allCases {
+          points += [body.handTip(side), body.toe(side), body.heelCenter(side)] + body.soles(side)
+        }
+        return points + Self.headOutline(body, camera)
+      }, size: size, margin: margin, centerX: centerX, centerY: centerY, tighten: tighten)
+  }
+
+  /// 그 카메라에서 본 머리 윤곽(머리 구에 접하는 원).
+  static func headOutline(_ body: PosedBody, _ camera: SceneCamera) -> [Vec3] {
+    sphereOutline(
+      center: body.headCenter, radius: body.skeleton.headRadius, eye: camera.eye,
+      count: headOutlineCount)
+  }
+
+  /// `points`(그 카메라에서 정한 점들)가 프레임 안에 들어오게 맞춘다.
+  func fitting(
+    _ points: (SceneCamera) -> [Vec3], size: CGSize, margin: Double, centerX: Bool,
+    centerY: Bool, tighten: Bool
+  ) -> SceneCameraState {
     var state = self
     let inset = margin * min(size.width, size.height)
     let room = (width: size.width - 2 * inset, height: size.height - 2 * inset)
-    for _ in 0..<16 {
+    for _ in 0..<24 {
       let camera = SceneCamera(state, size: size)
-      let r = body.skeleton.headRadius
-      var points = Bone.allCases.map(body.joint)
-      for side in Side.allCases {
-        points += [body.handTip(side), body.toe(side), body.heelCenter(side)]
-      }
-      points += [
-        body.headCenter + camera.up * r, body.headCenter - camera.up * r,
-        body.headCenter + camera.right * r, body.headCenter - camera.right * r,
-      ]
+      let points = points(camera)
       let projected = points.compactMap(camera.project)
-      guard projected.count == points.count else {
+      guard !points.isEmpty, projected.count == points.count else {
         state.distance *= 1.3
         continue
       }

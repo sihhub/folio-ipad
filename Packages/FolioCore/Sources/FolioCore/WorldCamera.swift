@@ -145,8 +145,8 @@ public struct WorldControl: Sendable {
   public static let walkSpeed = 4.0
   /// 돌기: 프레임 높이만큼 끌면 도는 각도(4단계와 같다).
   public static let degreesPerFrame = 120.0
-  /// 기울기를 0으로 붙이는 범위, 도.
-  public static let rollSnap = 2.0
+  /// 기울기를 0으로 붙이는 범위, 도 — 장면 카메라와 같은 규칙(명세: 두 손가락으로 돌릴 때 ±5° 안은 0°).
+  public static let rollSnap = CameraControl.rollSnap
   /// 돌기에서 바라보는 점까지 거리의 범위, 미터.
   public static let orbitDistance: ClosedRange<Double> = 0.4...3000
 
