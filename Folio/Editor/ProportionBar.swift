@@ -85,7 +85,7 @@ struct ProportionBar: View {
     }
     .padding(.horizontal, 10)
     .frame(height: EditorLayout.barHeight)
-    .glassPanel(cornerRadius: EditorLayout.barHeight / 2)
+    .floatingPanel(cornerRadius: EditorLayout.barHeight / 2)
     .fixedSize()
   }
 
@@ -163,7 +163,7 @@ struct ProportionNumbers: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         VStack(alignment: .leading, spacing: 4) {
-          Text("비율 숫자로 고치기").font(.headline).foregroundStyle(Theme.ink)
+          Text("비율 숫자로 고치기").font(.headline).foregroundStyle(Theme.text)
           Text("\(formatHeight(p.heads))등신 · 턱 \(formatHeight(p.chin)) (늘 등신 − 1)")
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -178,17 +178,16 @@ struct ProportionNumbers: View {
       }
       .padding(16)
     }
-    .tint(Theme.accent)
   }
 
   private func group(_ title: String, _ measures: [ProportionSet.Measure]) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-      Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+      Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
       ForEach(measures, id: \.self) { MeasureRow(model: model, measure: $0) }
     }
     .padding(12)
     .background(
-      RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.accent.opacity(0.06)))
+      RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.raised))
   }
 }
 

@@ -548,7 +548,7 @@
         afterDelete?.preset(preset?.id ?? UUID()) == nil && keptOther == edited
           && character.proportions == edited,
         "프리셋을 지워도 이미 입힌 캐릭터의 비율은 그대로")
-      await switchCharacter(id)
+      await open(.character(id))
       r.check(character.proportions == edited, "다시 연 \(id)의 비율이 저장한 값과 같음")
       setEditingProportions(true)
 
@@ -604,7 +604,7 @@
 
       // 10. 비율이 들어오기 전에 저장한 document.json(proportions 키 없음)이 그대로 열린다.
       await checkLegacyDocument(&r)
-      await switchCharacter(id)
+      await open(.character(id))
       setEditingProportions(true)
       await saveNow()
       await waitForGuide()
@@ -641,7 +641,7 @@
         r.check(false, "옛 형식 문서를 쓰지 못함: \(error)")
         return
       }
-      await switchCharacter(legacyID)
+      await open(.character(legacyID))
       r.check(
         character.id == legacyID && character.proportions == .defaults(heads: 5.5),
         "옛 형식 document.json(proportions 없음, heads 5.5)이 열리고 비율은 5.5등신 기본값")
@@ -675,7 +675,7 @@
 
     /// 스크린샷용: 정면 오른쪽 어깨 손잡이를 잡고 끄는 도중(손을 떼지 않음) — 미리보기와 값 표시를 본다.
     func holdProportionDragForDemo() async {
-      if character.id != Self.proportionsDemoID { await switchCharacter(Self.proportionsDemoID) }
+      if character.id != Self.proportionsDemoID { await open(.character(Self.proportionsDemoID)) }
       setEditingProportions(true)
       guard let canvas = await waitForCanvas() else { return }
       canvas.fit()
@@ -694,7 +694,7 @@
     /// 스크린샷용: 그 캐릭터의 장면(정면, 서기, 전신). `edited`가 아니면 기본 비율 캐릭터로 같은 장면을 만든다.
     func showProportionSceneForDemo(edited: Bool) async {
       if edited {
-        if character.id != Self.proportionsDemoID { await switchCharacter(Self.proportionsDemoID) }
+        if character.id != Self.proportionsDemoID { await open(.character(Self.proportionsDemoID)) }
       } else {
         await openFreshDemoCharacter("시연-기본")
       }

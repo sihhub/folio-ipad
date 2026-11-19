@@ -1,63 +1,6 @@
 import FolioCore
 import SwiftUI
 
-struct EditorView: View {
-  @State private var model: EditorModel?
-  @State private var failure: String?
-
-  var body: some View {
-    Group {
-      if let model {
-        EditorScreen(model: model)
-      } else if let failure {
-        Text(failure).padding()
-      } else {
-        ProgressView()
-      }
-    }
-    .task {
-      guard model == nil else { return }
-      do {
-        let m = EditorModel(renderer: try Renderer())
-        await m.load()
-        model = m
-        #if DEBUG
-          let args = CommandLine.arguments
-          let demoFolder = URL.documentsDirectory.appending(path: "DemoExport")
-          if args.contains("-demoProportions") {
-            await m.runProportionsDemo(reportTo: demoFolder)
-          } else if args.contains("-demoProportionsHandles") {
-            await m.showProportionHandlesForDemo()
-          } else if args.contains("-demoProportionsDrag") {
-            await m.holdProportionDragForDemo()
-          } else if args.contains("-demoProportionsScene") {
-            await m.showProportionSceneForDemo(edited: !args.contains("-demoDefaultCharacter"))
-          } else if args.contains("-demoSceneFraming") {
-            await m.runSceneFramingDemo(
-              reportTo: demoFolder, pose: args.contains("-demoJumpReady"),
-              draw: args.contains("-demoSceneDraw"))
-          } else if args.contains("-demoEmptyScenes") {
-            await m.openFreshDemoCharacter("시연-빈목록")
-          } else if let i = args.firstIndex(of: "-demoSceneSetup"), i + 1 < args.count {
-            await m.runSceneSetupDemo(args[i + 1])
-          } else if args.contains("-demoScene") {
-            await m.runSceneDemo(exportTo: args.contains("-demoSceneExport") ? demoFolder : nil)
-            if args.contains("-demoSceneShare") { await m.export() }
-          } else if args.contains("-demoUndo") {
-            await m.runUndoDemo(reportTo: demoFolder)
-          } else if args.contains("-demoPencil") {
-            await m.runPencilDemo(reportTo: demoFolder)
-          } else if args.contains("-demo") {
-            await m.runDemo(exportTo: args.contains("-demoExport") ? demoFolder : nil)
-          }
-        #endif
-      } catch {
-        failure = "그리기 엔진(Metal)을 시작하지 못했습니다: \(error)"
-      }
-    }
-  }
-}
-
 /// 편집 화면의 상태(명세 「화면 구성」). 설정화는 그리기 | 비율, 장면은 구도 | 그리기. 상태마다 펜슬이 하는 일과 보이는 조절이 다르다.
 enum EditorMode: Hashable {
   case drawing, proportions, framing
@@ -70,8 +13,11 @@ extension EditorModel {
   }
 }
 
-private struct EditorScreen: View {
+/// 편집 화면. 왼쪽 위 「‹ 책 이름」으로 책으로 돌아간다(돌아갈 때 저장을 마친다).
+struct EditorScreen: View {
   @Bindable var model: EditorModel
+  let backTitle: String
+  let onBack: () async -> Void
   @Environment(\.scenePhase) private var scenePhase
   /// 파일 고르기는 한 곳에서만 띄운다 — 한 화면에 여러 개를 달면 SwiftUI가 하나만 띄우는 일이 있어서.
   @State private var picking = false
@@ -95,10 +41,7 @@ private struct EditorScreen: View {
         canvasArea
       }
     }
-    .background(Theme.paper)
-    .fontDesign(.rounded)
-    .tint(Theme.accent)
-    .preferredColorScheme(.light)
+    .background(Theme.background)
     .overlay(alignment: .bottom) { toast }
     .fileImporter(
       isPresented: $picking,
@@ -146,18 +89,23 @@ private struct EditorScreen: View {
     }
   }
 
-  /// 위쪽 한 줄: 문서 메뉴 · 상태 전환(가운데) · 도구.
+  /// 위쪽 한 줄: 책으로 돌아가기와 스케치 이름 · 상태 전환(가운데) · 도구.
+  /// 세계관 스케치는 상태가 그리기 하나뿐이라 상태 전환을 두지 않는다.
   private func topBar(compact: Bool) -> some View {
-    TopBarLayout(spacing: compact ? 8 : 12) {
-      DocumentMenuButton(model: model)
-      ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
+    CenteredBarLayout(spacing: compact ? 8 : 12) {
+      SketchTitle(model: model, backTitle: backTitle, onBack: onBack)
+      if model.isWorld {
+        Color.clear.frame(width: 0, height: 0)
+      } else {
+        ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
+      }
       TopBarTools(model: model, compact: compact) { pick(.exchangeFolder) }
     }
     .padding(.horizontal, EditorLayout.edge)
     .padding(.vertical, 8)
     .background {
-      Color.white.opacity(0.55)
-        .overlay(alignment: .bottom) { Theme.crystal.frame(height: 1.5).opacity(0.8) }
+      Theme.background
+        .overlay(alignment: .bottom) { Theme.hairline.frame(height: 1) }
         .ignoresSafeArea(edges: .top)
     }
   }
@@ -167,15 +115,8 @@ private struct EditorScreen: View {
     return CanvasView(model: model)
       // 그리기가 아닐 때는 테두리를 강조색으로 둘러 「지금은 그리지 않는다」를 알린다.
       .overlay {
-        RoundedRectangle(cornerRadius: 22, style: .continuous)
-          .strokeBorder(
-            LinearGradient(
-              colors: [
-                Theme.accent.opacity(0.6), Theme.pink.opacity(0.5), Theme.accent.opacity(0.6),
-              ],
-              startPoint: .topLeading, endPoint: .bottomTrailing),
-            lineWidth: 5
-          )
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .strokeBorder(Theme.signal.opacity(0.85), lineWidth: 3)
           .padding(3)
           .opacity(mode == .drawing ? 0 : 1)
           .allowsHitTesting(false)
@@ -230,51 +171,11 @@ private struct EditorScreen: View {
     }
   }
 
-  @ViewBuilder
   private var toast: some View {
-    if let message = model.message {
-      Text(message)
-        .font(.callout.weight(.medium))
-        .foregroundStyle(Theme.ink)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .glassPanel(cornerRadius: 20)
-        // 아래 막대가 떠 있으면 그 위에 띄운다.
-        .padding(
-          .bottom, model.mode == .drawing ? 24 : EditorLayout.barHeight + EditorLayout.edge * 2
-        )
-        .task(id: message) {
-          try? await Task.sleep(for: .seconds(4))
-          if model.message == message { model.message = nil }
-        }
-    }
-  }
-}
-
-/// 위쪽 줄 배치: 상태 전환을 화면 가운데에 두고, 오른쪽 도구와 겹치면 그만큼 왼쪽으로 민다. 문서 메뉴는 남은 자리에서 줄어든다.
-private struct TopBarLayout: Layout {
-  var spacing: CGFloat
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
-    return CGSize(width: proposal.width ?? 800, height: height)
-  }
-
-  func placeSubviews(
-    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-  ) {
-    guard subviews.count == 3 else { return }
-    let (left, center, right) = (subviews[0], subviews[1], subviews[2])
-    let middle = center.sizeThatFits(.unspecified)
-    let tools = right.sizeThatFits(.unspecified)
-    let x = min(bounds.midX, bounds.maxX - tools.width - spacing - middle.width / 2)
-    let leftWidth = max(x - middle.width / 2 - spacing - bounds.minX, 0)
-    left.place(
-      at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
-      proposal: ProposedViewSize(width: leftWidth, height: bounds.height))
-    center.place(at: CGPoint(x: x, y: bounds.midY), anchor: .center, proposal: .unspecified)
-    right.place(
-      at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+    // 아래 막대가 떠 있으면 그 위에 띄운다.
+    Toast(
+      message: $model.message,
+      bottomPadding: model.mode == .drawing ? 24 : EditorLayout.barHeight + EditorLayout.edge * 2)
   }
 }
 
@@ -303,14 +204,13 @@ private struct ModeSwitch: View {
             if !compact { Image(systemName: option.icon) }
             Text(option.title)
           }
-          .font(.subheadline.weight(.bold))
-          .foregroundStyle(selected ? Color.white : Theme.ink)
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(selected ? Color.black : Theme.secondaryText)
           .padding(.horizontal, compact ? 14 : 18)
-          .frame(height: 34)
+          .frame(height: 32)
           .background {
             if selected {
-              Capsule().fill(Theme.candy)
-                .shadow(color: Theme.accent.opacity(0.45), radius: 6, y: 2)
+              Capsule().fill(Color.white)
                 .matchedGeometryEffect(id: "selected", in: selection)
             }
           }
@@ -323,9 +223,8 @@ private struct ModeSwitch: View {
     }
     .fixedSize()
     .padding(3)
-    .background(Capsule().fill(Color.white.opacity(0.9)))
-    .overlay(Capsule().strokeBorder(Theme.crystal, lineWidth: 1.5))
-    .animation(.spring(response: 0.32, dampingFraction: 0.72), value: current)
+    .background(Capsule().fill(Theme.raised))
+    .animation(.spring(response: 0.3, dampingFraction: 0.85), value: current)
   }
 
   private func choose(_ mode: EditorMode) {
@@ -365,23 +264,19 @@ private struct PencilLine: View {
     let drawing = mode == .drawing
     VStack(spacing: 6) {
       Label(line.text, systemImage: line.icon)
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(drawing ? Theme.ink : Color.white)
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(drawing ? Theme.text : Color.black)
         .padding(.horizontal, 14)
         .frame(height: 30)
-        .background {
-          Capsule().fill(
-            drawing ? AnyShapeStyle(Color.white.opacity(0.88)) : AnyShapeStyle(Theme.candy))
-        }
-        .overlay(Capsule().strokeBorder(Theme.crystal.opacity(0.7), lineWidth: 1))
-        .shadow(color: Theme.accent.opacity(0.2), radius: 6, y: 2)
+        .background(Capsule().fill(drawing ? Theme.surface.opacity(0.92) : Theme.signal))
+        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
       if mode == .framing, showsGestureHint {
         Text("두 손가락으로 가까이·옮기기·기울이기")
           .font(.caption.weight(.medium))
-          .foregroundStyle(Theme.ink)
+          .foregroundStyle(Theme.text)
           .padding(.horizontal, 12)
           .padding(.vertical, 5)
-          .glassPanel(cornerRadius: 14)
+          .floatingPanel(cornerRadius: 14)
           .transition(.opacity)
       }
     }
@@ -410,22 +305,21 @@ private struct TopBarTools: View {
   var body: some View {
     HStack(spacing: compact ? 4 : 8) {
       Button("되돌리기", systemImage: "arrow.uturn.backward") { model.undo() }
-        .buttonStyle(BubbleButtonStyle())
+        .buttonStyle(IconButtonStyle())
         .disabled(!model.canUndo)
       Button("다시 하기", systemImage: "arrow.uturn.forward") { model.redo() }
-        .buttonStyle(BubbleButtonStyle())
+        .buttonStyle(IconButtonStyle())
         .disabled(!model.canRedo)
       gap
       Button("레이어", systemImage: "square.3.layers.3d") { showingLayers = true }
-        .buttonStyle(BubbleButtonStyle(selected: showingLayers))
+        .buttonStyle(IconButtonStyle(selected: showingLayers))
         .popover(isPresented: $showingLayers) { LayerPopover(model: model) }
       Button("브러시", systemImage: "paintbrush.pointed") { showingBrushes = true }
-        .buttonStyle(BubbleButtonStyle(selected: showingBrushes))
+        .buttonStyle(IconButtonStyle(selected: showingBrushes))
         .popover(isPresented: $showingBrushes) { BrushPopover(model: model) }
       ColorPicker("색", selection: $model.color, supportsOpacity: false)
         .labelsHidden()
         .frame(width: 40, height: 40)
-        .background(BubbleFill())
       gap
       exportButton
       Menu {
@@ -439,10 +333,9 @@ private struct TopBarTools: View {
       } label: {
         Label("더보기", systemImage: "ellipsis")
           .labelStyle(.iconOnly)
-          .font(.system(size: 17, weight: .bold, design: .rounded))
-          .foregroundStyle(Theme.ink)
+          .font(.system(size: 17, weight: .semibold))
+          .foregroundStyle(Theme.text)
           .frame(width: 40, height: 40)
-          .background(BubbleFill())
           .contentShape(Circle())
       }
     }
@@ -460,7 +353,7 @@ private struct TopBarTools: View {
     .disabled(model.isExporting || model.isSwitching)
     .background(ShareSheetAnchor(url: $model.shareURL))
     if compact {
-      button.buttonStyle(BubbleButtonStyle(selected: true))
+      button.buttonStyle(IconButtonStyle(selected: true))
     } else {
       button.buttonStyle(PillButtonStyle(prominent: true))
     }

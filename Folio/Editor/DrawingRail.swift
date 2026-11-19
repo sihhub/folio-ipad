@@ -9,7 +9,7 @@ struct DrawingRail: View {
     VStack(spacing: 10) {
       toolButton(.brush, systemImage: "paintbrush.pointed.fill")
       toolButton(.eraser, systemImage: "eraser.fill")
-      Capsule().fill(Theme.accent.opacity(0.15)).frame(width: 28, height: 2)
+      Capsule().fill(Theme.hairline).frame(width: 28, height: 1)
       // 작은 크기를 자주 쓰므로 아래쪽을 촘촘하게(제곱) 둔다 — 1~500 px를 고르게 펴면 몇 px짜리를 고르기 어렵다.
       VerticalSlider(
         title: "크기", value: brushValue(\.size), range: Brush.sizeRange, exponent: 2
@@ -18,8 +18,8 @@ struct DrawingRail: View {
         "\(Int(($0 * 100).rounded()))%"
       }
       Text(model.currentBrush.name)
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(Theme.accent)
+        .font(.caption2.weight(.medium))
+        .foregroundStyle(Theme.secondaryText)
         .multilineTextAlignment(.center)
         .lineLimit(2)
         .minimumScaleFactor(0.8)
@@ -28,7 +28,7 @@ struct DrawingRail: View {
     }
     .padding(.vertical, 12)
     .frame(width: EditorLayout.railWidth)
-    .glassPanel(cornerRadius: 28)
+    .floatingPanel(cornerRadius: 28)
   }
 
   private func toolButton(_ tool: Tool, systemImage: String) -> some View {
@@ -37,7 +37,7 @@ struct DrawingRail: View {
     } label: {
       Label(tool.label, systemImage: systemImage)
     }
-    .buttonStyle(BubbleButtonStyle(selected: model.tool == tool, size: 44))
+    .buttonStyle(IconButtonStyle(selected: model.tool == tool, size: 44))
     .accessibilityAddTraits(model.tool == tool ? .isSelected : [])
   }
 
@@ -78,7 +78,7 @@ struct VerticalSlider: View {
     VStack(spacing: 6) {
       Text(format(value))
         .font(.caption2.monospacedDigit().weight(.bold))
-        .foregroundStyle(Theme.ink)
+        .foregroundStyle(Theme.text)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
         .frame(width: EditorLayout.railWidth - 6)
@@ -87,18 +87,14 @@ struct VerticalSlider: View {
         let travel = max(geo.size.height - w, 1)
         let t = fraction
         ZStack(alignment: .bottom) {
-          Capsule().fill(Theme.accent.opacity(0.12))
+          Capsule().fill(Color.white.opacity(0.1))
           Capsule()
-            .fill(
-              LinearGradient(
-                colors: [Theme.accent.opacity(0.85), Theme.pink], startPoint: .bottom,
-                endPoint: .top)
-            )
+            .fill(Color.white.opacity(0.78))
             .frame(height: w + travel * t)
           Circle()
             .fill(.white)
-            .overlay(Circle().strokeBorder(Theme.accent.opacity(0.6), lineWidth: 1.5))
-            .shadow(color: Theme.accent.opacity(0.35), radius: 3, y: 1)
+            .overlay(Circle().strokeBorder(Color.black.opacity(0.3), lineWidth: 1))
+            .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
             .padding(3)
             .frame(width: w, height: w)
             .offset(y: -travel * t)

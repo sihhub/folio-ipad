@@ -513,9 +513,10 @@ final class Renderer {
     encodePendingStamps(cb)
     encodePrediction(cb)
     passDescriptor.colorAttachments[0].loadAction = .clear
-    // 화면 바탕(`Theme.paper`)과 같은 색 — 문서 밖이 바탕과 이어져 보이게.
+    // 화면 바탕(`Theme.background`)과 같은 색 — 문서 밖이 바탕과 이어져 보이게.
+    let ground = Theme.backgroundRGB
     passDescriptor.colorAttachments[0].clearColor = MTLClearColor(
-      red: 0.961, green: 0.945, blue: 0.984, alpha: 1)
+      red: ground.r, green: ground.g, blue: ground.b, alpha: 1)
     guard let enc = cb.makeRenderCommandEncoder(descriptor: passDescriptor) else {
       // 위에서 찍은 획 점은 화면에 못 그려도 획 버퍼에는 남아야 한다.
       cb.commit()
@@ -606,5 +607,39 @@ final class Renderer {
     cb.commit()
     cb.waitUntilCompleted()
     return readBytes(target)
+  }
+
+  /// 보이는 그림 레이어를 `scale`만큼 줄여 합친다(썸네일용, 미리 곱한 RGBA). 레이어의 밉맵을 읽으므로
+  /// 캔버스 전체를 읽어 내 줄이는 것보다 훨씬 가볍다 — 저장할 때마다 부른다.
+  func thumbnailDrawing(layers infos: [LayerInfo], scale: Double) -> Thumbnailer.Drawing? {
+    let w = max(1, Int((Double(width) * scale).rounded()))
+    let h = max(1, Int((Double(height) * scale).rounded()))
+    guard
+      let target = try? Self.makeTexture(
+        device, format: .rgba8Unorm, mipmapped: false, width: w, height: h),
+      let cb = queue.makeCommandBuffer()
+    else { return nil }
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = target
+    pass.colorAttachments[0].loadAction = .clear
+    pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+    pass.colorAttachments[0].storeAction = .store
+    guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+    enc.setRenderPipelineState(exportPipeline)
+    var view = canvasTargetView()
+    var quad = SIMD4<Float>(0, 0, Float(canvasSize.width), Float(canvasSize.height))
+    enc.setVertexBytes(&view, length: MemoryLayout<ViewUniforms>.stride, index: 0)
+    enc.setVertexBytes(&quad, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+    enc.setFragmentSamplerState(linearSampler, index: 0)
+    drawLayers(enc, infos, liveStroke: false)
+    enc.endEncoding()
+    cb.commit()
+    cb.waitUntilCompleted()
+    var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    bytes.withUnsafeMutableBytes {
+      target.getBytes(
+        $0.baseAddress!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+    }
+    return Thumbnailer.Drawing(rgba: bytes, width: w, height: h)
   }
 }

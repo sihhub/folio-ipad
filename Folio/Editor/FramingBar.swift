@@ -45,7 +45,7 @@ struct FramingBar: View {
     }
     .padding(.horizontal, 10)
     .frame(height: EditorLayout.barHeight)
-    .glassPanel(cornerRadius: EditorLayout.barHeight / 2)
+    .floatingPanel(cornerRadius: EditorLayout.barHeight / 2)
     .fixedSize()
   }
 

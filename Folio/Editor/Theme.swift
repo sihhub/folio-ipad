@@ -1,31 +1,29 @@
 import SwiftUI
 
-/// 화면의 색과 모양. 연보라를 강조색으로 두고 분홍·민트를 곁들인다. 떠 있는 판은 반투명 유리에 무지갯빛 가장자리를 두른다.
+/// 화면의 색과 모양(명세 「화면 구성」의 색). 거의 검정 바탕에 조금 밝은 검정 판, 흰·회색 글자, 흰 캡슐 주 버튼.
+/// 그림이 돋보이도록 장식을 덜고, 강조색은 「지금 그리지 않는다」를 알리는 한 곳에만 쓴다. 서재·책·편집 화면이 함께 쓴다.
 enum Theme {
-  static let accent = Color.accentColor
-  static let pink = Color(red: 1.0, green: 0.56, blue: 0.78)
-  static let mint = Color(red: 0.45, green: 0.86, blue: 0.8)
-  static let lilac = Color(red: 0.72, green: 0.65, blue: 1.0)
-  static let ink = Color(red: 0.24, green: 0.2, blue: 0.36)
-  /// 캔버스 둘레 바탕. `Renderer`가 문서 밖을 칠하는 색과 같아야 경계가 보이지 않는다.
-  static let paper = Color(red: 0.961, green: 0.945, blue: 0.984)
-
-  /// 가장자리용 무지갯빛.
-  static let crystal = LinearGradient(
-    colors: [pink, lilac, mint], startPoint: .topLeading, endPoint: .bottomTrailing)
-  /// 고른 것·주 버튼의 채움. 흰 글씨가 읽히도록(대비 4.5 이상) 진하게 둔다.
-  static let candy = LinearGradient(
-    colors: [
-      Color(red: 0.478, green: 0.353, blue: 0.878), Color(red: 0.69, green: 0.3, blue: 0.71),
-    ],
-    startPoint: .leading, endPoint: .trailing)
+  /// 바탕. 캔버스 둘레도 이 색이다(`Renderer`가 문서 밖을 칠하는 색) — 경계가 보이지 않게.
+  static let backgroundRGB = (r: 0.047, g: 0.047, b: 0.051)
+  static let background = Color(red: backgroundRGB.r, green: backgroundRGB.g, blue: backgroundRGB.b)
+  /// 카드·떠 있는 판.
+  static let surface = Color(red: 0.106, green: 0.106, blue: 0.114)
+  /// 판 위의 칸·고른 줄.
+  static let raised = Color(red: 0.165, green: 0.165, blue: 0.173)
+  static let text = Color.white
+  static let secondaryText = Color(white: 0.64)
+  static let tertiaryText = Color(white: 0.42)
+  static let hairline = Color.white.opacity(0.09)
+  /// 그리기가 아닌 상태(구도·비율)의 캔버스 테두리와 안내 줄.
+  static let signal = Color(red: 0.95, green: 0.68, blue: 0.3)
+  static let danger = Color(red: 1.0, green: 0.42, blue: 0.38)
 }
 
 /// 캔버스 위에 떠 있는 조절이 덮는 자리. 화면 맞추기는 이 안쪽에 맞춘다(덮인 곳에 그림이 숨지 않게).
 enum EditorLayout {
   static let pencilLineHeight: CGFloat = 40
   static let railWidth: CGFloat = 64
-  static let barHeight: CGFloat = 64
+  static let barHeight: CGFloat = 60
   static let edge: CGFloat = 12
 
   /// 상태마다 떠 있는 조절이 다르지만, 상태를 바꿀 때 그림이 움직이지 않게 모든 상태의 자리를 한 번에 뺀다.
@@ -34,31 +32,28 @@ enum EditorLayout {
 }
 
 extension View {
-  /// 떠 있는 판: 반투명 유리 + 무지갯빛 가장자리 + 연보라 그림자.
-  func glassPanel(cornerRadius: CGFloat = 22) -> some View {
+  /// 떠 있는 판: 조금 밝은 검정 + 가는 테두리. 캔버스 종이 위에 떠도 경계가 보이게 그림자를 둔다.
+  func floatingPanel(cornerRadius: CGFloat = 20) -> some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     return
       self
-      .background {
-        shape.fill(.ultraThinMaterial)
-        shape.fill(Color.white.opacity(0.6))
-      }
-      .overlay(shape.strokeBorder(Theme.crystal.opacity(0.9), lineWidth: 1.5))
-      .shadow(color: Theme.accent.opacity(0.18), radius: 14, y: 6)
+      .background(shape.fill(Theme.surface))
+      .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
+      .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
   }
 }
 
-/// 위쪽 줄·왼쪽 막대의 동그란 아이콘 단추. `selected`면 진한 연보라로 채운다.
-struct BubbleButtonStyle: ButtonStyle {
+/// 아이콘 단추. 평소에는 바탕 없이 흰 아이콘, `selected`면 흰 원에 검정 아이콘.
+struct IconButtonStyle: ButtonStyle {
   var selected = false
   var size: CGFloat = 40
 
   func makeBody(configuration: Configuration) -> some View {
-    BubbleBody(
+    IconBody(
       label: configuration.label, pressed: configuration.isPressed, selected: selected, size: size)
   }
 
-  private struct BubbleBody<Label: View>: View {
+  private struct IconBody<Label: View>: View {
     let label: Label
     let pressed: Bool
     let selected: Bool
@@ -68,37 +63,29 @@ struct BubbleButtonStyle: ButtonStyle {
     var body: some View {
       label
         .labelStyle(.iconOnly)
-        .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
-        .foregroundStyle(selected ? Color.white : Theme.ink)
+        .font(.system(size: size * 0.4, weight: .medium))
+        .foregroundStyle(selected ? Color.black : Theme.text)
         .frame(width: size, height: size)
-        .background(BubbleFill(selected: selected, pressed: pressed))
+        .background(IconFill(selected: selected, pressed: pressed))
         .contentShape(Circle())
-        .scaleEffect(pressed ? 0.9 : 1)
-        .opacity(isEnabled ? 1 : 0.35)
-        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: pressed)
+        .opacity(isEnabled ? 1 : 0.3)
+        .animation(.easeOut(duration: 0.15), value: pressed)
     }
   }
 }
 
-/// 동그란 단추의 바탕 — 메뉴 단추(`Menu` 라벨)도 같은 모양으로 쓴다.
-struct BubbleFill: View {
+/// 아이콘 단추의 바탕 — 메뉴 단추(`Menu` 라벨)도 같은 모양으로 쓴다.
+struct IconFill: View {
   var selected = false
   var pressed = false
 
   var body: some View {
-    ZStack {
-      if selected {
-        Circle().fill(Theme.candy)
-          .shadow(color: Theme.accent.opacity(0.45), radius: 6, y: 2)
-      } else {
-        Circle().fill(Color.white.opacity(pressed ? 0.55 : 0.9))
-      }
-      Circle().strokeBorder(Theme.crystal.opacity(selected ? 0.9 : 0.7), lineWidth: 1)
-    }
+    Circle().fill(
+      selected ? Color.white : Color.white.opacity(pressed ? 0.16 : 0.0001))
   }
 }
 
-/// 알약 모양 단추. `prominent`는 주 버튼(진한 채움 + 흰 글씨), 아니면 옅은 연보라.
+/// 캡슐 단추. `prominent`는 주 버튼(흰 캡슐 + 검정 글자), 아니면 조금 밝은 검정 캡슐.
 struct PillButtonStyle: ButtonStyle {
   var prominent = false
 
@@ -116,22 +103,17 @@ struct PillButtonStyle: ButtonStyle {
       label
         .font(.subheadline.weight(.semibold))
         .lineLimit(1)
-        .foregroundStyle(prominent ? Color.white : Theme.ink)
-        .padding(.horizontal, 14)
-        .frame(minHeight: 38)
-        .background {
-          if prominent {
-            Capsule().fill(Theme.candy)
-              .shadow(color: Theme.accent.opacity(0.4), radius: 8, y: 3)
-          } else {
-            Capsule().fill(Theme.accent.opacity(pressed ? 0.2 : 0.1))
-          }
-        }
-        .overlay(Capsule().strokeBorder(Theme.crystal.opacity(prominent ? 0.8 : 0.5), lineWidth: 1))
+        .foregroundStyle(prominent ? Color.black : Theme.text)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 36)
+        .background(
+          Capsule().fill(
+            prominent
+              ? Color.white.opacity(pressed ? 0.8 : 1) : Theme.raised.opacity(pressed ? 0.7 : 1))
+        )
         .contentShape(Capsule())
-        .scaleEffect(pressed ? 0.95 : 1)
-        .opacity(isEnabled ? 1 : 0.4)
-        .animation(.spring(response: 0.25, dampingFraction: 0.65), value: pressed)
+        .opacity(isEnabled ? 1 : 0.35)
+        .animation(.easeOut(duration: 0.15), value: pressed)
     }
   }
 }
@@ -144,24 +126,23 @@ struct ChipLabel: View {
   var compact = false
 
   var body: some View {
-    HStack(spacing: 5) {
-      Image(systemName: systemImage).foregroundStyle(Theme.accent)
+    HStack(spacing: 6) {
+      Image(systemName: systemImage).foregroundStyle(Theme.secondaryText)
       if !compact || value == nil {
         Text(title).font(value == nil ? .subheadline.weight(.semibold) : .caption)
-          .foregroundStyle(value == nil ? Theme.ink : .secondary)
+          .foregroundStyle(value == nil ? Theme.text : Theme.secondaryText)
       }
       if let value {
-        Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+        Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
       }
-      Image(systemName: "chevron.down").font(.caption2.weight(.bold))
-        .foregroundStyle(Theme.accent.opacity(0.7))
+      Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+        .foregroundStyle(Theme.tertiaryText)
     }
     .lineLimit(1)
     .fixedSize()
     .padding(.horizontal, 12)
-    .frame(height: 38)
-    .background(Capsule().fill(Theme.accent.opacity(0.1)))
-    .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.2), lineWidth: 1))
+    .frame(height: 36)
+    .background(Capsule().fill(Theme.raised))
     .contentShape(Capsule())
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(value.map { "\(title), \($0)" } ?? title)
@@ -177,7 +158,7 @@ struct ChipLabel: View {
   /// 시뮬레이터에서는 누를 수가 없어, 팝오버를 실행 인자(`-demoPopover 이름`)로 바로 띄워 확인한다.
   func demoPopover(_ name: String) -> Bool {
     let args = CommandLine.arguments
-    if name == "document", args.contains("-demoSceneList") { return true }
+    if name == "scenes", args.contains("-demoSceneList") { return true }
     guard let i = args.firstIndex(of: "-demoPopover"), i + 1 < args.count else { return false }
     return args[i + 1] == name
   }
