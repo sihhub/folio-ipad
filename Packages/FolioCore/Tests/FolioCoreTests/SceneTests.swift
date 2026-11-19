@@ -22,7 +22,7 @@ private func canvas(_ aspect: FrameAspect) -> CGSize {
 
 /// sceneGuide와 같은 순서로 몸·카메라를 만든다 — 계산 쪽 값을 직접 재려고.
 private func scene(_ settings: SceneSettings, heads: Double) -> (PosedBody, SceneCamera) {
-  let body = Skeleton(lines: .defaults(heads: heads)).pose(settings.motion).turned(
+  let body = Skeleton(proportions: .defaults(heads: heads)).pose(settings.motion).turned(
     yaw: settings.yaw)
   return (body, SceneCamera.framing(body, settings: settings, size: canvas(settings.aspect)))
 }
@@ -40,7 +40,7 @@ struct SceneSkeletonTests {
     for heads in headsSamples {
       let l = HeightLines.defaults(heads: heads)
       let w = widthScale(heads)
-      let rest = Skeleton(lines: l).posed([:])
+      let rest = Skeleton(proportions: .defaults(heads: heads)).posed([:])
       let (ls, rs) = (rest.joint(.leftUpperArm), rest.joint(.rightUpperArm))
       let (lh, rh) = (rest.joint(.leftUpperLeg), rest.joint(.rightUpperLeg))
       #expect(abs(ls.y - l.shoulder) < 1e-12 && abs(rs.y - l.shoulder) < 1e-12)
@@ -56,7 +56,10 @@ struct SceneSkeletonTests {
   }
 
   @Test func 어깨_폭과_골반_폭은_따로_줄_수_있다() {
-    let rest = Skeleton(lines: .defaults(heads: 6), shoulderWidth: 2, hipWidth: 0.9).posed([:])
+    var p = ProportionSet.defaults(heads: 6)
+    p.set(.shoulderWidth, to: 2)
+    p.set(.hipWidth, to: 0.9)
+    let rest = Skeleton(proportions: p).posed([:])
     #expect(abs(distance(rest.joint(.leftUpperArm), rest.joint(.rightUpperArm)) - 2) < 1e-12)
     #expect(abs(distance(rest.joint(.leftUpperLeg), rest.joint(.rightUpperLeg)) - 0.9) < 1e-12)
   }
@@ -76,7 +79,7 @@ struct SceneSkeletonTests {
       return bones + tips + [distance(b.headTop, b.joint(.head))]
     }
     for heads in headsSamples {
-      let skeleton = Skeleton(lines: .defaults(heads: heads))
+      let skeleton = Skeleton(proportions: .defaults(heads: heads))
       for yaw in [0.0, 37, 210] {
         let posed = lengths(skeleton.pose(motion).turned(yaw: yaw))
         for (a, b) in zip(lengths(skeleton.posed([:])), posed) {
@@ -90,7 +93,7 @@ struct SceneSkeletonTests {
   func 디딤발은_바닥에_닿고_점프만_뜬다(motion: Motion) {
     for heads in headsSamples {
       let l = HeightLines.defaults(heads: heads)
-      let body = Skeleton(lines: l).pose(motion)
+      let body = Skeleton(proportions: .defaults(heads: heads)).pose(motion)
       let (left, right) = (body.lowestSole(.left), body.lowestSole(.right))
       switch motion {
       case .jump:
@@ -111,7 +114,7 @@ struct SceneSkeletonTests {
   @Test func 앉기는_엉덩이가_무릎_높이쯤에_있다() {
     for heads in headsSamples {
       let l = HeightLines.defaults(heads: heads)
-      let body = Skeleton(lines: l).pose(.sit)
+      let body = Skeleton(proportions: .defaults(heads: heads)).pose(.sit)
       let hip = body.joint(.leftUpperLeg)
       let knee = body.joint(.leftLowerLeg)
       // 허벅지가 수평에 가깝고(보이지 않는 의자), 엉덩이는 서 있을 때보다 확실히 낮다.
@@ -121,7 +124,7 @@ struct SceneSkeletonTests {
   }
 
   @Test func 방향_90도는_화면_왼쪽을_본다() {
-    let skeleton = Skeleton(lines: .defaults(heads: 7))
+    let skeleton = Skeleton(proportions: .defaults(heads: 7))
     let front = skeleton.pose(.stand).turned(yaw: 0)
     let side = skeleton.pose(.stand).turned(yaw: 90)
     let face = { (b: PosedBody) in b.rotation[.head] * Vec3(0, 0, 1) }
@@ -130,7 +133,7 @@ struct SceneSkeletonTests {
   }
 
   @Test func 돌아보기는_몸은_돌아서고_얼굴은_방향을_본다() {
-    let body = Skeleton(lines: .defaults(heads: 7)).pose(.lookBack).turned(yaw: 0)
+    let body = Skeleton(proportions: .defaults(heads: 7)).pose(.lookBack).turned(yaw: 0)
     #expect((body.rotation[.head] * Vec3(0, 0, 1)).z > 0.95)
     #expect((body.rotation[.hips] * Vec3(0, 0, 1)).z < -0.3)
   }
@@ -161,7 +164,7 @@ struct SceneCameraTests {
         #expect(abs(headTopY(body, camera) / h - 0.08) < 1e-6)
         #expect(abs(soles.max()! / h - 0.92) < 1e-6)
 
-        let guide = sceneGuide(settings, lines: .defaults(heads: heads))
+        let guide = sceneGuide(settings, proportions: .defaults(heads: heads))
         let drawnTop = points(guide, [.head]).map(\.y).min()!
         let drawnBottom = points(guide, [.limb, .joint, .torso]).map(\.y).max()!
         #expect(abs(drawnTop / h - 0.08) < 1e-6)
@@ -221,7 +224,8 @@ struct SceneCameraTests {
     let tolerance = canvas(aspect).height * 0.01
     func torsoX(_ yaw: Double) -> Double {
       let p = points(
-        sceneGuide(SceneSettings(aspect: aspect, yaw: yaw), lines: .defaults(heads: 7)), [.torso])
+        sceneGuide(SceneSettings(aspect: aspect, yaw: yaw), proportions: .defaults(heads: 7)),
+        [.torso])
       return p.map(\.x).reduce(0, +) / Double(p.count)
     }
     #expect(abs(torsoX(0) - w / 2) < tolerance)
@@ -240,7 +244,7 @@ struct SceneHorizonTests {
         for shot in ShotSize.allCases {
           let guide = sceneGuide(
             SceneSettings(aspect: aspect, motion: motion, shot: shot, angle: .eye),
-            lines: .defaults(heads: 6))
+            proportions: .defaults(heads: 6))
           let horizon = strokes(guide, [.horizon])
           #expect(horizon.count == 1)
           guard let line = horizon.first else { continue }
@@ -254,7 +258,7 @@ struct SceneHorizonTests {
 
   @Test(arguments: [-20.0, -7, 12, 20])
   func 지평선은_더치만큼_기운다(dutch: Double) {
-    let guide = sceneGuide(SceneSettings(dutch: dutch), lines: .defaults(heads: 7))
+    let guide = sceneGuide(SceneSettings(dutch: dutch), proportions: .defaults(heads: 7))
     let line = strokes(guide, [.horizon]).first!
     let (a, b) = (line.points[0], line.points[1])
     // 양수 더치는 시계 방향이라 y가 아래로 +인 화면에서 오른쪽이 내려간다.
@@ -263,9 +267,9 @@ struct SceneHorizonTests {
 
   @Test(arguments: ShotSize.allCases)
   func 로우_앵글은_지평선이_낮고_하이_앵글은_높다(shot: ShotSize) {
-    let lines = HeightLines.defaults(heads: 7)
+    let proportions = ProportionSet.defaults(heads: 7)
     func horizonY(_ angle: CameraAngle) -> Double? {
-      let guide = sceneGuide(SceneSettings(shot: shot, angle: angle), lines: lines)
+      let guide = sceneGuide(SceneSettings(shot: shot, angle: angle), proportions: proportions)
       let horizon: [GuideStroke] = strokes(guide, [.horizon])
       return horizon.first.map { Double($0.points[0].y) }
     }
@@ -276,13 +280,13 @@ struct SceneHorizonTests {
   }
 
   @Test func 지평선이_프레임_밖이면_긋지_않는다() {
-    let guide = sceneGuide(SceneSettings(angle: .high), lines: .defaults(heads: 7))
+    let guide = sceneGuide(SceneSettings(angle: .high), proportions: .defaults(heads: 7))
     #expect(strokes(guide, [.horizon]).isEmpty)
   }
 
   @Test func 바닥_원근선은_켜고_끈다() {
-    let on = sceneGuide(SceneSettings(showsFloor: true), lines: .defaults(heads: 7))
-    let off = sceneGuide(SceneSettings(showsFloor: false), lines: .defaults(heads: 7))
+    let on = sceneGuide(SceneSettings(showsFloor: true), proportions: .defaults(heads: 7))
+    let off = sceneGuide(SceneSettings(showsFloor: false), proportions: .defaults(heads: 7))
     #expect(!strokes(on, [.floor]).isEmpty)
     #expect(strokes(off, [.floor]).isEmpty)
   }
@@ -293,7 +297,7 @@ struct SceneHorizonTests {
     let (_, camera) = scene(settings, heads: 7)
     let vanishing = CGPoint(
       x: camera.principal.x, y: camera.principal.y + camera.focal * tan(camera.pitch))
-    let guide = sceneGuide(settings, lines: .defaults(heads: 7))
+    let guide = sceneGuide(settings, proportions: .defaults(heads: 7))
     let receding = strokes(guide, [.floor]).filter {
       abs($0.points[0].y - $0.points[1].y) > 1e-6
     }
@@ -311,7 +315,7 @@ struct SceneHorizonTests {
     let settings = SceneSettings(shot: .face, angle: .low)
     let (_, camera) = scene(settings, heads: 7)
     #expect(camera.view(Vec3(0, 0, camera.eye.z + 1)).z < 0)
-    let guide = sceneGuide(settings, lines: .defaults(heads: 7))
+    let guide = sceneGuide(settings, proportions: .defaults(heads: 7))
     for p in points(guide, [.floor]) { #expect(p.x.isFinite && p.y.isFinite) }
   }
 }
@@ -328,7 +332,8 @@ struct SceneMannequinStrokeTests {
   @Test func 정면과_뒤에서는_팔다리가_뒤쪽으로_가지_않는다() {
     for yaw in [0.0, 180] {
       for motion in [Motion.stand, .walk, .run] {
-        let guide = sceneGuide(SceneSettings(motion: motion, yaw: yaw), lines: .defaults(heads: 7))
+        let guide = sceneGuide(
+          SceneSettings(motion: motion, yaw: yaw), proportions: .defaults(heads: 7))
         #expect(strokes(guide, [.limb, .joint]).allSatisfy { !$0.isBehind })
       }
     }
@@ -344,7 +349,7 @@ struct SceneMannequinStrokeTests {
     #expect(right.isFarSide(LimbChain(kind: .arm, side: .left)))
     #expect(!right.isFarSide(LimbChain(kind: .arm, side: .right)))
 
-    let guide = sceneGuide(SceneSettings(yaw: 90), lines: .defaults(heads: 7))
+    let guide = sceneGuide(SceneSettings(yaw: 90), proportions: .defaults(heads: 7))
     let limbs = strokes(guide, [.limb, .joint])
     #expect(limbs.contains { $0.isBehind } && limbs.contains { !$0.isBehind })
   }
@@ -362,7 +367,7 @@ struct SceneMannequinStrokeTests {
   // 고개를 조금만 숙여도 짧게 뒤집힐 수 있어서, 가려진 길이의 비율로 잰다.
   @Test func 얼굴이_카메라_반대쪽이면_얼굴_십자가_뒤쪽이다() {
     func hiddenShare(_ settings: SceneSettings) -> Double {
-      let cross = strokes(sceneGuide(settings, lines: .defaults(heads: 7)), [.faceCross])
+      let cross = strokes(sceneGuide(settings, proportions: .defaults(heads: 7)), [.faceCross])
       func length(_ s: GuideStroke) -> Double {
         zip(s.points, s.points.dropFirst()).map { hypot($1.x - $0.x, $1.y - $0.y) }.reduce(0, +)
       }
@@ -376,7 +381,7 @@ struct SceneMannequinStrokeTests {
   }
 
   @Test func 몸통_상자는_세_면이_보이면_모서리_셋이_가려진다() {
-    let guide = sceneGuide(SceneSettings(yaw: 30), lines: .defaults(heads: 7))
+    let guide = sceneGuide(SceneSettings(yaw: 30), proportions: .defaults(heads: 7))
     let torso = strokes(guide, [.torso])
     #expect(torso.count == 24)
     #expect(torso.filter(\.isBehind).count == 6)
@@ -403,7 +408,7 @@ struct SceneMannequinStrokeTests {
   }
 
   @Test func 마네킹_획이_모두_있다() {
-    let guide = sceneGuide(SceneSettings(), lines: .defaults(heads: 7))
+    let guide = sceneGuide(SceneSettings(), proportions: .defaults(heads: 7))
     for kind in [GuideStroke.Kind.actionLine, .head, .faceCross, .torso, .limb, .joint] {
       #expect(!strokes(guide, [kind]).isEmpty)
     }
@@ -428,7 +433,7 @@ struct SceneMannequinStrokeTests {
               let guide = sceneGuide(
                 SceneSettings(
                   aspect: aspect, motion: motion, shot: shot, angle: angle, dutch: dutch, yaw: yaw),
-                lines: .defaults(heads: heads))
+                proportions: .defaults(heads: heads))
               #expect(!strokes(guide, [.head]).isEmpty)
               for stroke in guide.strokes {
                 #expect(stroke.points.count >= 2)
@@ -439,5 +444,79 @@ struct SceneMannequinStrokeTests {
         }
       }
     }
+  }
+}
+
+@Suite("장면 마네킹 — 고친 비율 (명세 3단계)")
+struct SceneProportionTests {
+  /// 어깨 폭·팔 길이를 늘리고 가랑이를 내린 비율(시연과 같은 방향의 고침).
+  private func edited(_ heads: Double) -> ProportionSet {
+    var p = ProportionSet.defaults(heads: heads)
+    p.set(.shoulderWidth, to: p.shoulderWidth * 1.3)
+    p.set(.hipWidth, to: p.hipWidth * 1.2)
+    p.set(.armReach, to: p.armReach * 1.25)
+    p.set(.hand, to: p.hand * 1.2)
+    p.set(.foot, to: p.foot * 1.3)
+    p.set(.crotch, to: p.crotch - 0.2)
+    p.set(.knee, to: p.knee - 0.1)
+    return p
+  }
+
+  @Test func 쉬는_자세의_뼈대가_고친_비율을_따른다() {
+    for heads in headsSamples {
+      let p = edited(heads)
+      let rest = Skeleton(proportions: p).posed([:])
+      let (ls, rs) = (rest.joint(.leftUpperArm), rest.joint(.rightUpperArm))
+      let (lh, rh) = (rest.joint(.leftUpperLeg), rest.joint(.rightUpperLeg))
+      #expect(abs(ls.x - rs.x - p.shoulderWidth) < 1e-12)
+      #expect(abs(lh.x - rh.x - p.hipWidth) < 1e-12)
+      #expect(abs(ls.y - p.shoulder) < 1e-12 && abs(lh.y - p.crotch) < 1e-12)
+      #expect(abs(rest.joint(.leftLowerLeg).y - p.knee) < 1e-12)
+      #expect(abs(distance(ls, rest.joint(.leftHand)) - p.armReach) < 1e-12)
+      #expect(abs(distance(rest.joint(.leftHand), rest.handTip(.left)) - p.hand) < 1e-12)
+      let sole = rest.soles(.left)
+      #expect(abs(sole[1].z - sole[0].z - p.foot) < 1e-12)
+      #expect(abs(rest.headTop.y - heads) < 1e-12)
+    }
+  }
+
+  @Test func 몸통_덩어리는_어깨_폭과_함께_넓어진다() {
+    let base = Skeleton(proportions: .defaults(heads: 7)).blocks
+    let p = edited(7)
+    let wide = Skeleton(proportions: p).blocks
+    let move = (p.shoulderWidth - ProportionSet.defaults(heads: 7).shoulderWidth) / 2
+    #expect(abs(wide[0].topHalf.x - base[0].topHalf.x - move) < 1e-12)
+    #expect(wide[1].bottomHalf.x > base[1].bottomHalf.x)
+  }
+
+  @Test(arguments: Motion.allCases)
+  func 고친_비율에서도_디딤발이_바닥에_닿고_선이_유한하다(motion: Motion) {
+    for heads in headsSamples {
+      let p = edited(heads)
+      let body = Skeleton(proportions: p).pose(motion)
+      let (left, right) = (body.lowestSole(.left), body.lowestSole(.right))
+      switch motion {
+      case .jump: #expect(min(left, right) > 0)
+      case .run: #expect(abs(right) < 1e-9)
+      case .stand, .walk, .sit, .swing, .lookBack, .point:
+        #expect(abs(left) < 1e-6 && abs(right) < 1e-6)
+      }
+      for yaw in [0.0, 90, 210] {
+        let guide = sceneGuide(SceneSettings(motion: motion, yaw: yaw), proportions: p)
+        #expect(!strokes(guide, [.head]).isEmpty)
+        #expect(
+          guide.strokes.allSatisfy { $0.points.allSatisfy { $0.x.isFinite && $0.y.isFinite } })
+      }
+    }
+  }
+
+  @Test func 비율을_고치면_마네킹_선이_바뀌고_기본값이면_그대로다() {
+    let settings = SceneSettings(yaw: 0)
+    let base = sceneGuide(settings, proportions: .defaults(heads: 7))
+    #expect(sceneGuide(settings, proportions: .defaults(heads: 7)) == base)
+    let changed = sceneGuide(settings, proportions: edited(7))
+    #expect(points(changed, [.limb, .joint]) != points(base, [.limb, .joint]))
+    // 구도선은 비율과 상관없다.
+    #expect(strokes(changed, [.composition]) == strokes(base, [.composition]))
   }
 }

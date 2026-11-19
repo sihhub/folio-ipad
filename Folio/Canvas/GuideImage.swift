@@ -1,18 +1,29 @@
 import CoreGraphics
+import CoreText
 import FolioCore
-import UIKit
+import Foundation
 
-/// 기초선 레이어(높이선·칸·실루엣)를 캔버스 크기 RGBA(미리 곱한 알파)로 그린다.
-enum GuideImage {
-  private static let line = UIColor(red: 0.184, green: 0.365, blue: 0.541, alpha: 1)
-  private static let guide = UIColor(red: 0.184, green: 0.365, blue: 0.541, alpha: 0.55)
-  private static let panelLine = UIColor(red: 0.184, green: 0.365, blue: 0.541, alpha: 0.22)
-  private static let figureFill = UIColor(red: 0.588, green: 0.549, blue: 0.49, alpha: 0.16)
-  private static let figureLine = UIColor(red: 0.412, green: 0.373, blue: 0.333, alpha: 0.7)
+/// 기초선 레이어(높이선·칸·실루엣)를 RGBA(미리 곱한 알파)로 그린다.
+/// 비율 손잡이를 끄는 동안 메인 스레드 밖에서 다시 그리므로 UIKit을 쓰지 않는다.
+nonisolated enum GuideImage {
+  private static let blue = (r: 0.184, g: 0.365, b: 0.541)
 
-  static func render(heads: Double) -> [UInt8] {
-    let w = Format.canvasWidth
-    let h = Format.canvasHeight
+  private static var line: CGColor { color(blue, 1) }
+  private static var guide: CGColor { color(blue, 0.55) }
+  private static var panelLine: CGColor { color(blue, 0.22) }
+  private static var figureFill: CGColor { color((0.588, 0.549, 0.49), 0.16) }
+  private static var figureLine: CGColor { color((0.412, 0.373, 0.333), 0.7) }
+
+  private static func color(_ c: (Double, Double, Double), _ alpha: Double) -> CGColor {
+    CGColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: alpha)
+  }
+
+  /// `scale`은 캔버스 px에 대한 배율이다. 1이면 캔버스 크기 그대로, 끄는 동안의 미리보기는 그보다 작게 그린다.
+  static func render(proportions: ProportionSet, scale: Double = 1) -> (
+    rgba: [UInt8], width: Int, height: Int
+  ) {
+    let w = Int((Double(Format.canvasWidth) * scale).rounded())
+    let h = Int((Double(Format.canvasHeight) * scale).rounded())
     var bytes = [UInt8](repeating: 0, count: w * h * 4)
     bytes.withUnsafeMutableBytes { buffer in
       guard
@@ -21,21 +32,19 @@ enum GuideImage {
           space: CGColorSpace(name: CGColorSpace.sRGB)!,
           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
       else { return }
-      // 캔버스 좌표(위가 0)로 그리고, UIKit 글자 그리기도 같은 방향을 쓰게 뒤집는다.
+      // 캔버스 좌표(위가 0)로 그린다.
       ctx.translateBy(x: 0, y: CGFloat(h))
-      ctx.scaleBy(x: 1, y: -1)
-      UIGraphicsPushContext(ctx)
-      defer { UIGraphicsPopContext() }
-      let lines = HeightLines.defaults(heads: heads)
-      for panel in Format.panels { drawFigure(ctx, panel: panel, lines: lines) }
+      ctx.scaleBy(
+        x: Double(w) / Double(Format.canvasWidth), y: -Double(h) / Double(Format.canvasHeight))
+      for panel in Format.panels { drawFigure(ctx, panel: panel, proportions: proportions) }
       drawPanels(ctx)
-      drawHeightLines(ctx, lines: lines)
+      drawHeightLines(ctx, lines: proportions.lines)
     }
-    return bytes
+    return (bytes, w, h)
   }
 
   private static func drawPanels(_ ctx: CGContext) {
-    ctx.setStrokeColor(panelLine.cgColor)
+    ctx.setStrokeColor(panelLine)
     ctx.setLineWidth(2)
     for panel in Format.panels {
       ctx.setLineDash(phase: 0, lengths: [])
@@ -44,40 +53,74 @@ enum GuideImage {
       vertical(ctx, x: panel.centerX, from: Format.headTopY, to: Format.soleY)
     }
     ctx.setLineDash(phase: 0, lengths: [])
-    let font = UIFont.systemFont(ofSize: 40, weight: .semibold)
     for panel in Format.panels {
-      (panel.label as NSString).draw(
-        at: CGPoint(x: panel.left + 24, y: 70 - font.ascender),
-        withAttributes: [.font: font, .foregroundColor: line])
+      drawText(
+        ctx, panel.label, font: font(size: 40, semibold: true), color: line,
+        baseline: CGPoint(x: panel.left + 24, y: 70), width: Format.panelWidth)
     }
   }
 
   private static func drawHeightLines(_ ctx: CGContext, lines: HeightLines) {
+    let regular = font(size: 32, semibold: false)
+    let semibold = font(size: 32, semibold: true)
     for item in lines.labeled {
       let y = Format.heightToY(item.height, heads: lines.heads)
       let isGuide = item.kind == .guide
       let color = isGuide ? guide : line
-      ctx.setStrokeColor(color.cgColor)
+      ctx.setStrokeColor(color)
       ctx.setLineWidth(item.kind == .edge ? 6 : isGuide ? 3 : 4)
       ctx.setLineDash(phase: 0, lengths: isGuide ? [20, 14] : [])
       ctx.move(to: CGPoint(x: 0, y: y))
       ctx.addLine(to: CGPoint(x: Double(Format.canvasWidth), y: y))
       ctx.strokePath()
-      let font = UIFont.systemFont(ofSize: 32, weight: isGuide ? .regular : .semibold)
-      let text = "\(item.name) \(formatHeight(item.height))" as NSString
-      text.draw(
-        in: CGRect(x: 16, y: y - 10 - font.ascender, width: Format.labelGutter - 24, height: 44),
-        withAttributes: [.font: font, .foregroundColor: color])
+      drawText(
+        ctx, "\(item.name) \(formatHeight(item.height))", font: isGuide ? regular : semibold,
+        color: color, baseline: CGPoint(x: 16, y: y - 10), width: Format.labelGutter - 24)
     }
     ctx.setLineDash(phase: 0, lengths: [])
   }
 
-  private static func drawFigure(_ ctx: CGContext, panel: Panel, lines: HeightLines) {
-    let unit = Format.headPx(heads: lines.heads)
+  private static func font(size: CGFloat, semibold: Bool) -> CTFont {
+    let base = CTFontCreateUIFontForLanguage(.system, size, nil)!
+    guard semibold else { return base }
+    // UIFont.Weight.semibold와 같은 값.
+    let traits = [kCTFontWeightTrait: 0.3] as CFDictionary
+    let descriptor = CTFontDescriptorCreateCopyWithAttributes(
+      CTFontCopyFontDescriptor(base), [kCTFontTraitsAttribute: traits] as CFDictionary)
+    return CTFontCreateWithFontDescriptor(descriptor, size, nil)
+  }
+
+  /// 선 이름 칸을 넘는 글자는 잘라 낸다 — 옆 칸의 그림 위로 번지지 않게.
+  private static func drawText(
+    _ ctx: CGContext, _ text: String, font: CTFont, color: CGColor, baseline: CGPoint,
+    width: Double
+  ) {
+    let attributes: [NSAttributedString.Key: Any] = [
+      NSAttributedString.Key(kCTFontAttributeName as String): font,
+      NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+    ]
+    let line = CTLineCreateWithAttributedString(
+      NSAttributedString(string: text, attributes: attributes))
+    let size = CTFontGetSize(font)
+    ctx.saveGState()
+    ctx.clip(
+      to: CGRect(x: baseline.x, y: baseline.y - size * 1.2, width: width, height: size * 1.6))
+    // 캔버스 좌표는 아래로 늘어나므로 글자만 다시 뒤집어 바로 세운다.
+    ctx.textMatrix = .identity
+    ctx.translateBy(x: baseline.x, y: baseline.y)
+    ctx.scaleBy(x: 1, y: -1)
+    ctx.textPosition = .zero
+    CTLineDraw(line, ctx)
+    ctx.restoreGState()
+  }
+
+  private static func drawFigure(_ ctx: CGContext, panel: Panel, proportions: ProportionSet) {
+    let heads = proportions.heads
+    let unit = Format.headPx(heads: heads)
     let toPx = { (p: FigurePoint) in
-      CGPoint(x: panel.centerX + p.x * unit, y: Format.heightToY(p.y, heads: lines.heads))
+      CGPoint(x: panel.centerX + p.x * unit, y: Format.heightToY(p.y, heads: heads))
     }
-    let shapes = silhouette(view: panel.view, lines: lines)
+    let shapes = silhouette(view: panel.view, proportions: proportions)
     let head = CGMutablePath()
     let body = CGMutablePath()
     for shape in shapes {
@@ -93,8 +136,10 @@ enum GuideImage {
       }
     }
     ctx.saveGState()
-    ctx.setFillColor(figureFill.cgColor)
-    ctx.setStrokeColor(figureLine.cgColor)
+    // 팔다리를 범위 끝까지 늘이면 칸을 넘을 수 있다 — 옆 칸 그림과 겹치지 않게 제 칸 안에만 그린다.
+    ctx.clip(to: panel.rect)
+    ctx.setFillColor(figureFill)
+    ctx.setStrokeColor(figureLine)
     ctx.setLineWidth(4)
     ctx.setLineJoin(.round)
     ctx.addPath(head)

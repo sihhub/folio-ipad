@@ -65,6 +65,8 @@ final class Renderer {
   var canvasSize: CGSize { CGSize(width: width, height: height) }
   private var layers: [UUID: MTLTexture] = [:]
   private var guideTexture: MTLTexture?
+  /// 비율 손잡이를 끄는 동안 기초선 대신 보이는 작은 그림. 캔버스 전체에 늘려 그린다.
+  private var guidePreviewTexture: MTLTexture?
   private var strokeTexture: MTLTexture
   /// 예측 터치로 찍은 점만 담는다. 획 버퍼와 나눠 두어야 다음 입력이 올 때 흔적 없이 버릴 수 있다.
   private var predictionTexture: MTLTexture
@@ -198,6 +200,7 @@ final class Renderer {
     cancelStroke()
     layers.removeAll()
     guideTexture = nil
+    guidePreviewTexture = nil
     guard width != self.width || height != self.height else { return }
     let stroke = try Self.makeTexture(
       device, format: .r8Unorm, mipmapped: false, width: width, height: height)
@@ -279,6 +282,28 @@ final class Renderer {
     }
     generateMipmaps(texture)
   }
+
+  /// 6000 × 2400 기초선을 끌 때마다 다시 그리면 무거워서, 끄는 동안은 작게 그린 그림을 이 자리에 대신 깐다.
+  /// 크기가 캔버스와 달라도 캔버스 전체에 늘려 그리므로 그림 레이어 아래라는 자리는 그대로다.
+  func setGuidePreview(rgba: [UInt8], width: Int, height: Int) throws {
+    guard width > 0, height > 0, rgba.count == width * height * 4 else { return }
+    if guidePreviewTexture?.width != width || guidePreviewTexture?.height != height {
+      guidePreviewTexture = try Self.makeTexture(
+        device, format: .rgba8Unorm, mipmapped: false, width: width, height: height)
+    }
+    guard let texture = guidePreviewTexture else { return }
+    rgba.withUnsafeBytes {
+      texture.replace(
+        region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+        withBytes: $0.baseAddress!, bytesPerRow: width * 4)
+    }
+  }
+
+  func clearGuidePreview() {
+    guidePreviewTexture = nil
+  }
+
+  var showsGuidePreview: Bool { guidePreviewTexture != nil }
 
   func setTip(alpha: [UInt8], size: Int) throws {
     tipTexture = try Self.makeTip(device, alpha: alpha, size: size)
@@ -514,7 +539,7 @@ final class Renderer {
 
     enc.setRenderPipelineState(layerPipeline)
     enc.setFragmentSamplerState(linearSampler, index: 0)
-    if content.guideVisible, let guide = guideTexture {
+    if content.guideVisible, let guide = guidePreviewTexture ?? guideTexture {
       drawLayer(enc, guide, style: LayerStyle(opacity: Float(content.guideOpacity)))
     }
     drawLayers(enc, content.layers, liveStroke: true)

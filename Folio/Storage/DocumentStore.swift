@@ -3,7 +3,7 @@ import Foundation
 
 /// 앱 안 저장소: Documents/Characters/<id>/document.json · layers/<레이어 id>.png,
 /// 장면은 Characters/<id>/scenes/<장면 id>/document.json · layers/<레이어 id>.png,
-/// 그리고 Documents/brushes.json · BrushTips/.
+/// 그리고 Documents/brushes.json · BrushTips/ · proportionPresets.json.
 /// 저장은 이 actor 하나로만 해서 같은 파일을 동시에 쓰지 않는다.
 actor DocumentStore {
   private let root: URL
@@ -16,6 +16,7 @@ actor DocumentStore {
   private var charactersDir: URL { root.appending(path: "Characters", directoryHint: .isDirectory) }
   private var tipsDir: URL { root.appending(path: "BrushTips", directoryHint: .isDirectory) }
   private var brushesFile: URL { root.appending(path: "brushes.json") }
+  private var presetsFile: URL { root.appending(path: "proportionPresets.json") }
 
   /// `URL.path()`는 기본으로 퍼센트 인코딩해서, 그대로 넘기면 FileManager가 한글 이름 폴더를 찾지 못한다.
   private func fsPath(_ url: URL) -> String { url.path(percentEncoded: false) }
@@ -154,6 +155,18 @@ actor DocumentStore {
   func saveBrushes(_ brushes: [Brush]) throws {
     try fm.createDirectory(at: root, withIntermediateDirectories: true)
     try JSONEncoder().encode(brushes).write(to: brushesFile, options: .atomic)
+  }
+
+  // MARK: 비율 프리셋 (앱 안 저장, 약속 아님)
+
+  func loadPresets() -> PresetLibrary? {
+    guard let data = try? Data(contentsOf: presetsFile) else { return nil }
+    return try? JSONDecoder().decode(PresetLibrary.self, from: data)
+  }
+
+  func savePresets(_ library: PresetLibrary) throws {
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    try JSONEncoder().encode(library).write(to: presetsFile, options: .atomic)
   }
 
   func saveTip(alpha: [UInt8], size: Int) throws -> String {

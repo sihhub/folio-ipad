@@ -23,17 +23,17 @@ enum ExchangeFolder {
     }
   }
 
-  /// `<교환 폴더>/<id>/front.png …`를 쓴다. 돌려주는 값은 쓴 파일 이름.
+  /// `<교환 폴더>/<id>/front.png … proportions.json`을 쓴다. 돌려주는 값은 쓴 파일 이름.
   nonisolated static func write(
-    panels: [(fileName: String, png: Data)], characterID: String, to folder: URL
+    files: [(fileName: String, data: Data)], characterID: String, to folder: URL
   ) throws -> [String] {
     let access = folder.startAccessingSecurityScopedResource()
     defer { if access { folder.stopAccessingSecurityScopedResource() } }
     let dir = folder.appending(path: characterID, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    for panel in panels {
-      try panel.png.write(to: dir.appending(path: panel.fileName), options: .atomic)
+    for file in files {
+      try file.data.write(to: dir.appending(path: file.fileName), options: .atomic)
     }
-    return panels.map(\.fileName)
+    return files.map(\.fileName)
   }
 }

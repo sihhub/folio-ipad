@@ -379,6 +379,383 @@
     }
   }
 
+  // MARK: 비율 고치기 (-demoProportions)
+
+  extension EditorModel {
+    static let proportionsDemoID = "시연-비율"
+
+    /// 손잡이 끌기·숫자·프리셋·추출·불러오기·옛 문서를 터치와 같은 경로(캔버스 뷰의 손잡이 함수)로 돌린다.
+    /// 끝나면 고친 비율의 설정화를 「비율 고치기」를 켠 채로 둔다(스크린샷용).
+    func runProportionsDemo(reportTo folder: URL) async {
+      var r = DemoReport(title: "비율 고치기·프리셋·proportions.json")
+      let id = Self.proportionsDemoID
+      await openFreshDemoCharacter(id)
+      try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      for preset in presets.presets where preset.name.hasPrefix("시연") {
+        await deletePreset(preset.id)
+      }
+      guard let canvas = await waitForCanvas() else {
+        r.check(false, "캔버스 뷰가 없음")
+        finishDemo(r, file: "proportions-report.txt", folder: folder)
+        return
+      }
+      canvas.fit()
+      await waitForGuide()
+
+      useDemoBrush(1, color: .black)
+      drawDemoStroke(
+        demoLine(from: CGPoint(x: 700, y: 300), to: CGPoint(x: 1700, y: 2100), count: 160) {
+          0.3 + 0.7 * sin(Double($0) / 160 * .pi)
+        })
+      let layer = page.activeLayerID
+      let drawn = renderer.layerBytes(layer)
+      let undoBefore = historyForDemo.undo
+      let base = character.proportions
+      let unit = Format.headPx(heads: base.heads)
+      r.note("시작: \(describe(base))")
+
+      setEditingProportions(true)
+      r.check(editsProportions, "「비율 고치기」 켜짐 — 손잡이가 보이고 펜슬 입력은 손잡이만 끈다")
+
+      // 1. 어깨선을 선 이름 칸에서 위로 머리 0.2. 끄는 중간에 미리보기가 깔리는지 본다.
+      let shoulderY = ProportionHandle.lineY(.shoulder, in: base)
+      let grabbed = canvas.beginHandleDrag(
+        at: canvas.viewPoint(fromCanvas: CGPoint(x: 120, y: shoulderY)))
+      for i in 1...6 {
+        canvas.moveHandleDrag(
+          to: canvas.viewPoint(
+            fromCanvas: CGPoint(x: 120, y: shoulderY - 0.1 * unit * Double(i) / 6)))
+      }
+      await waitForGuide()
+      let previewWhileDragging = renderer.showsGuidePreview
+      for i in 1...6 {
+        canvas.moveHandleDrag(
+          to: canvas.viewPoint(
+            fromCanvas: CGPoint(x: 120, y: shoulderY - 0.1 * unit - 0.1 * unit * Double(i) / 6)))
+      }
+      canvas.endHandleDrag()
+      await waitForGuide()
+      r.check(
+        grabbed && abs(character.proportions.shoulder - (base.shoulder + 0.2)) < 1e-9,
+        "선 이름 칸에서 어깨선을 위로 끔: \(formatHeight(base.shoulder)) → \(formatHeight(character.proportions.shoulder))"
+      )
+      r.check(previewWhileDragging, "끄는 동안 기초선 자리에 가벼운 미리보기가 깔림")
+      r.check(!renderer.showsGuidePreview, "손을 떼자 정식 기초선으로 다시 그리고 미리보기를 걷음")
+      let previews = guideTimingsForDemo.filter(\.preview).map(\.duration)
+      let fulls = guideTimingsForDemo.filter { !$0.preview }.map(\.duration)
+      r.note(
+        "기초선 그리기 시간 — 미리보기(1/3 크기) \(milliseconds(previews)), 정식(6000×2400) \(milliseconds(fulls))")
+
+      // 2. 가랑이선은 옆 칸에서, 무릎선은 뒤 칸에서 끈다.
+      let crotchY = ProportionHandle.lineY(.crotch, in: character.proportions)
+      let side = Format.panels[1]
+      dragHandle(
+        canvas, from: CGPoint(x: side.left + 300, y: crotchY), by: CGVector(dx: 40, dy: 0.25 * unit)
+      )
+      r.check(
+        abs(character.proportions.crotch - (base.crotch - 0.25)) < 1e-9,
+        "옆 칸에서 가랑이선을 아래로 끔: \(formatHeight(base.crotch)) → \(formatHeight(character.proportions.crotch))"
+      )
+      let kneeY = ProportionHandle.lineY(.knee, in: character.proportions)
+      let back = Format.panels[2]
+      dragHandle(
+        canvas, from: CGPoint(x: back.left + 1500, y: kneeY), by: CGVector(dx: 0, dy: -0.1 * unit))
+      r.check(
+        abs(character.proportions.knee - (base.knee + 0.1)) < 1e-9,
+        "뒤 칸에서 무릎선을 위로 끔: \(formatHeight(base.knee)) → \(formatHeight(character.proportions.knee))")
+
+      // 3. 범위를 넘게 끌면 끝에서 멈춘다: 무릎선을 가랑이 위까지 끌어 올렸다가 되돌린다.
+      let kneeBefore = character.proportions.knee
+      let kneeNow = ProportionHandle.lineY(.knee, in: character.proportions)
+      dragHandle(
+        canvas, from: CGPoint(x: back.left + 1500, y: kneeNow), by: CGVector(dx: 0, dy: -3 * unit))
+      let stopped = character.proportions.knee
+      r.check(
+        abs(stopped - (character.proportions.crotch - ProportionSet.minimumGap)) < 1e-9,
+        "무릎선을 가랑이 너머로 끌면 가랑이 − 0.1(\(formatHeight(stopped)))에서 멈춤")
+      setProportion(.knee, to: kneeBefore)
+
+      // 4. 정면 칸 관절: 오른쪽 어깨를 오른쪽으로, 왼쪽 고관절을 왼쪽으로 — 폭 하나라 좌우가 함께 벌어진다.
+      let rightShoulder = ProportionHandle.jointPoint(
+        .shoulderWidth, side: 1, in: character.proportions)
+      dragHandle(canvas, from: rightShoulder, by: CGVector(dx: 0.2 * unit, dy: 12))
+      r.check(
+        abs(character.proportions.shoulderWidth - (base.shoulderWidth + 0.4)) < 1e-9,
+        "정면 오른쪽 어깨 손잡이를 오른쪽으로 끔: 어깨 폭 \(formatHeight(base.shoulderWidth)) → \(formatHeight(character.proportions.shoulderWidth))"
+      )
+      let leftHip = ProportionHandle.jointPoint(.hipWidth, side: -1, in: character.proportions)
+      dragHandle(canvas, from: leftHip, by: CGVector(dx: -0.05 * unit, dy: 0))
+      r.check(
+        abs(character.proportions.hipWidth - (base.hipWidth + 0.1)) < 1e-9,
+        "정면 왼쪽 고관절 손잡이를 왼쪽으로 끔: 골반 폭 \(formatHeight(base.hipWidth)) → \(formatHeight(character.proportions.hipWidth))"
+      )
+      let center = ProportionHandle.frontPanel.centerX
+      let l = ProportionHandle.jointPoint(.shoulderWidth, side: -1, in: character.proportions)
+      let rr = ProportionHandle.jointPoint(.shoulderWidth, side: 1, in: character.proportions)
+      r.check(
+        abs((rr.x - center) - (center - l.x)) < 1e-9,
+        "어깨 손잡이 좌우 대칭: 중심에서 ±\(formatHeight((rr.x - center) / unit)) 머리")
+
+      // 5. 손잡이가 없는 곳을 펜슬로 누르면 아무것도 바뀌지 않는다.
+      let empty = canvas.beginHandleDrag(
+        at: canvas.viewPoint(fromCanvas: CGPoint(x: 3120, y: 1000)))
+      r.check(!empty, "손잡이가 없는 곳(옆 칸 몸통)은 잡히지 않음")
+
+      // 6. 숫자로: 팔 길이 1.25배, 범위 밖 값은 끝으로 끌어당김.
+      setProportion(.armReach, to: base.armReach * 1.25)
+      r.check(
+        abs(character.proportions.armReach - base.armReach * 1.25) < 1e-9,
+        "숫자로 팔 길이 \(formatHeight(base.armReach)) → \(formatHeight(character.proportions.armReach))")
+      setProportion(.hand, to: 99)
+      let handMax = character.proportions.allowedRange(.hand).upperBound
+      r.check(
+        character.proportions.hand == handMax,
+        "범위 밖 숫자(손 크기 99)는 끝(\(formatHeight(handMax)))으로")
+      setProportion(.hand, to: base.hand)
+
+      r.check(
+        sameBytes(renderer.layerBytes(layer), drawn), "손잡이를 끄는 동안 그림 레이어에 획이 생기지 않음")
+      r.check(historyForDemo.undo == undoBefore, "비율 변경은 되돌리기 기록에 들어가지 않음")
+      await saveNow()
+      let edited = character.proportions
+      let saved = await store.savedDocument(id)
+      r.check(saved?.proportions == edited, "자동 저장: document.json의 proportions가 고친 비율과 같음")
+      r.check(headsChangeDiscardsEdits, "고친 뒤 등신을 바꾸려 하면 확인을 받는다(isDefault 아님)")
+      r.note("고친 비율: \(describe(edited))")
+
+      // 7. 프리셋: 저장 → 다른 캐릭터에 입히기 → 이름 바꾸기 → 지우기(이미 입힌 캐릭터는 그대로).
+      let failure = await savePreset(named: "  ")
+      r.check(failure != nil && presets.presets.allSatisfy { !$0.name.isEmpty }, "빈 이름은 저장하지 않음")
+      _ = await savePreset(named: "시연 긴 팔")
+      let preset = presets.presets.last { $0.name == "시연 긴 팔" }
+      let stored = await store.loadPresets()
+      r.check(
+        preset?.proportions == edited
+          && stored?.preset(preset?.id ?? UUID())?.proportions == edited,
+        "프리셋 「시연 긴 팔」 저장 — proportionPresets.json에도 같은 값")
+      let other = "시연-비율-입히기"
+      await openFreshDemoCharacter(other)
+      if let preset { applyPreset(preset.id) }
+      await saveNow()
+      r.check(character.proportions == edited, "다른 캐릭터(\(other))에 입히니 값이 같음")
+      if let preset { _ = await renamePreset(preset.id, to: "시연 프리셋") }
+      let renamed = await store.loadPresets()?.presets.first { $0.id == preset?.id }?.name
+      r.check(renamed == "시연 프리셋", "이름 바꾸기가 파일에 남음: \(renamed ?? "없음")")
+      if let preset { await deletePreset(preset.id) }
+      let afterDelete = await store.loadPresets()
+      let keptOther = await store.savedDocument(other)?.proportions
+      r.check(
+        afterDelete?.preset(preset?.id ?? UUID()) == nil && keptOther == edited
+          && character.proportions == edited,
+        "프리셋을 지워도 이미 입힌 캐릭터의 비율은 그대로")
+      await switchCharacter(id)
+      r.check(character.proportions == edited, "다시 연 \(id)의 비율이 저장한 값과 같음")
+      setEditingProportions(true)
+
+      // 8. 추출: 칸별 PNG와 proportions.json. 다시 읽어 같은 값인지 본다.
+      do {
+        let names = try await exportPanels(to: folder)
+        let url = folder.appending(path: "\(id)/\(ProportionsFile.fileName)")
+        let data = try Data(contentsOf: url)
+        let decoded = try ProportionsFile.decode(data)
+        let p = decoded.proportions
+        let round = { (v: Double) in (v * 1000).rounded() / 1000 }
+        let same =
+          decoded.id == id && p.heads == edited.heads && p.shoulder == round(edited.shoulder)
+          && p.crotch == round(edited.crotch) && p.knee == round(edited.knee)
+          && p.shoulderWidth == round(edited.shoulderWidth) && p.hipWidth == round(edited.hipWidth)
+        r.check(
+          names.contains(ProportionsFile.fileName), "추출한 파일: \(names.joined(separator: ", "))")
+        r.check(same, "추출한 proportions.json을 decode하면 같은 값(소수 셋째 자리)")
+        r.note("proportions.json:\n" + String(decoding: data, as: UTF8.self))
+      } catch {
+        r.check(false, "추출 실패: \(error)")
+      }
+
+      // 9. 규칙을 어긴 파일은 거절하고 아무것도 바꾸지 않는다.
+      let before = character.proportions
+      let invalid = """
+        { "format": "proportions", "version": 1, "id": "leader", "heads": 7,
+          "lines":  { "chin": 5.5, "shoulder": 3.4, "crotch": 3.5, "knee": 1.75 },
+          "widths": { "shoulder": 4, "hip": 0.7 } }
+        """
+      let invalidURL = folder.appending(path: "invalid-proportions.json")
+      try? Data(invalid.utf8).write(to: invalidURL, options: .atomic)
+      let rejection = importProportions(from: invalidURL)
+      r.check(
+        rejection != nil && character.proportions == before, "규칙을 어긴 파일은 거절하고 비율은 그대로")
+      r.note("거절 문구:\n" + (rejection ?? "없음"))
+      let newer = #"{ "format": "proportions", "version": 2, "id": "leader" }"#
+      let newerRejection = importProportions(Data(newer.utf8))
+      r.check(
+        newerRejection != nil && character.proportions == before,
+        "더 새 version 파일도 거절: \(newerRejection ?? "")")
+      let valid = """
+        { "format": "proportions", "version": 1, "id": "leader", "heads": 5,
+          "lines":  { "chin": 4, "shoulder": 3.6, "crotch": 2.0, "knee": 1.0 },
+          "widths": { "shoulder": 1.4, "hip": 0.6 } }
+        """
+      let accepted = importProportions(Data(valid.utf8))
+      r.check(
+        accepted == nil && character.heads == 5 && character.proportions.crotch == 2
+          && character.proportions.shoulderWidth == 1.4,
+        "규칙에 맞는 파일(leader, 5등신)은 불러와 지금 캐릭터의 비율로 씀")
+      applyProportions(edited)
+
+      // 10. 비율이 들어오기 전에 저장한 document.json(proportions 키 없음)이 그대로 열린다.
+      await checkLegacyDocument(&r)
+      await switchCharacter(id)
+      setEditingProportions(true)
+      await saveNow()
+      await waitForGuide()
+      r.check(character.proportions == edited, "끝: \(id)을 고친 비율로 열어 둠")
+      finishDemo(r, file: "proportions-report.txt", folder: folder)
+    }
+
+    private func checkLegacyDocument(_ r: inout DemoReport) async {
+      let legacyID = "시연-옛문서"
+      let base = URL.documentsDirectory.appending(
+        path: "Characters/\(legacyID)", directoryHint: .isDirectory)
+      try? FileManager.default.removeItem(at: base)
+      let layerID = UUID()
+      let json = """
+        {"id":"\(legacyID)","heads":5.5,"guideVisible":true,"guideOpacity":1,
+         "layers":[{"id":"\(layerID.uuidString)","name":"옛 그림","isVisible":true,"opacity":0.8}],
+         "activeLayerID":"\(layerID.uuidString)"}
+        """
+      let (w, h) = (Format.canvasWidth, Format.canvasHeight)
+      var rgba = [UInt8](repeating: 0, count: w * h * 4)
+      for y in 1000..<1400 {
+        for x in 2600..<3600 {
+          let i = (y * w + x) * 4
+          (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]) = (200, 30, 30, 255)
+        }
+      }
+      do {
+        try FileManager.default.createDirectory(
+          at: base.appending(path: "layers"), withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: base.appending(path: "document.json"))
+        try PNG.encode(rgba: rgba, width: w, height: h)?.write(
+          to: base.appending(path: "layers/\(layerID.uuidString).png"))
+      } catch {
+        r.check(false, "옛 형식 문서를 쓰지 못함: \(error)")
+        return
+      }
+      await switchCharacter(legacyID)
+      r.check(
+        character.id == legacyID && character.proportions == .defaults(heads: 5.5),
+        "옛 형식 document.json(proportions 없음, heads 5.5)이 열리고 비율은 5.5등신 기본값")
+      r.check(
+        character.layers.map(\.name) == ["옛 그림"] && character.layers[0].opacity == 0.8
+          && paintedPixels(renderer.layerBytes(layerID)) == 1000 * 400,
+        "옛 문서의 레이어(이름·불투명도)와 그림 픽셀이 그대로")
+      writeDemoPNG(
+        renderer.flattenedBytes(layers: page.layers), "proportions-legacy-layer.png",
+        to: URL.documentsDirectory.appending(path: "DemoExport"))
+      // 열기만 하면 저장하지 않으므로 문서를 한 번 바꾼 것으로 둔다.
+      setGuideVisible(page.guideVisible)
+      await saveNow()
+      let resaved = await store.savedDocument(legacyID)
+      r.check(
+        resaved?.proportions == .defaults(heads: 5.5) && resaved?.layers.count == 1,
+        "옛 문서를 다시 저장하면 proportions가 들어가고 레이어는 그대로")
+    }
+
+    /// 스크린샷용: 고치기 전 기본 비율에서 「비율 고치기」를 켠 설정화.
+    func showProportionHandlesForDemo() async {
+      await openFreshDemoCharacter("시연-손잡이")
+      useDemoBrush(1, color: .black)
+      drawDemoStroke(
+        demoLine(from: CGPoint(x: 700, y: 300), to: CGPoint(x: 1700, y: 2100), count: 160) {
+          0.3 + 0.7 * sin(Double($0) / 160 * .pi)
+        })
+      setEditingProportions(true)
+      await saveNow()
+    }
+
+    /// 스크린샷용: 정면 오른쪽 어깨 손잡이를 잡고 끄는 도중(손을 떼지 않음) — 미리보기와 값 표시를 본다.
+    func holdProportionDragForDemo() async {
+      if character.id != Self.proportionsDemoID { await switchCharacter(Self.proportionsDemoID) }
+      setEditingProportions(true)
+      guard let canvas = await waitForCanvas() else { return }
+      canvas.fit()
+      await waitForGuide()
+      let p = character.proportions
+      let unit = Format.headPx(heads: p.heads)
+      let start = ProportionHandle.jointPoint(.shoulderWidth, side: 1, in: p)
+      guard canvas.beginHandleDrag(at: canvas.viewPoint(fromCanvas: start)) else { return }
+      for i in 1...8 {
+        canvas.moveHandleDrag(
+          to: canvas.viewPoint(
+            fromCanvas: CGPoint(x: start.x + 0.15 * unit * Double(i) / 8, y: start.y)))
+      }
+    }
+
+    /// 스크린샷용: 그 캐릭터의 장면(정면, 서기, 전신). `edited`가 아니면 기본 비율 캐릭터로 같은 장면을 만든다.
+    func showProportionSceneForDemo(edited: Bool) async {
+      if edited {
+        if character.id != Self.proportionsDemoID { await switchCharacter(Self.proportionsDemoID) }
+      } else {
+        await openFreshDemoCharacter("시연-기본")
+      }
+      let name = "비율 장면"
+      for old in scenes where old.name == name { await deleteScene(old.id) }
+      if let error = await createScene(name: name, aspect: .wide) {
+        message = error
+        return
+      }
+      updateSceneSettings {
+        $0.yaw = 0
+        $0.motion = .stand
+        $0.shot = .full
+      }
+      await saveNow()
+      message = "\(character.id): \(describe(character.proportions))"
+    }
+
+    private func dragHandle(_ canvas: CanvasMTKView, from start: CGPoint, by delta: CGVector) {
+      guard canvas.beginHandleDrag(at: canvas.viewPoint(fromCanvas: start)) else { return }
+      for i in 1...10 {
+        let t = Double(i) / 10
+        canvas.moveHandleDrag(
+          to: canvas.viewPoint(
+            fromCanvas: CGPoint(x: start.x + delta.dx * t, y: start.y + delta.dy * t)))
+      }
+      canvas.endHandleDrag()
+    }
+
+    /// 실행 인자로 시작한 시연은 화면이 뜨기 전에 돌기 시작하므로, 캔버스 뷰가 자리를 잡을 때까지 기다린다.
+    private func waitForCanvas() async -> CanvasMTKView? {
+      for _ in 0..<250 {
+        if let canvas = canvasView, canvas.bounds.width > 0 { return canvas }
+        try? await Task.sleep(for: .milliseconds(20))
+      }
+      return canvasView
+    }
+
+    private func waitForGuide() async {
+      for _ in 0..<500 where isRenderingGuideForDemo {
+        try? await Task.sleep(for: .milliseconds(20))
+      }
+    }
+
+    private func describe(_ p: ProportionSet) -> String {
+      "\(formatHeight(p.heads))등신, "
+        + ProportionSet.Measure.allCases.map { "\($0.label) \(formatHeight(p[$0]))" }
+        .joined(separator: " · ")
+    }
+
+    private func milliseconds(_ durations: [Duration]) -> String {
+      guard !durations.isEmpty else { return "없음" }
+      let ms = durations.map {
+        Double($0.components.attoseconds) / 1e15 + Double($0.components.seconds) * 1000
+      }
+      return String(
+        format: "평균 %.1f ms(%d번, 최대 %.1f ms)", ms.reduce(0, +) / Double(ms.count), ms.count,
+        ms.max()!)
+    }
+  }
+
   private struct DemoReport {
     let title: String
     var lines: [String] = []

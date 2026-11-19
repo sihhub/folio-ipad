@@ -14,6 +14,7 @@ struct CanvasView: UIViewRepresentable {
 
   func updateUIView(_ view: CanvasMTKView, context: Context) {
     view.requestRedraw()
+    view.updateHandles()
   }
 }
 
@@ -27,6 +28,18 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
   private var viewTransform = ViewTransform(zoom: 0.2, offset: .zero)
   private var fitted = false
   private var strokeTouch: UITouch?
+  /// 「비율 고치기」 손잡이. 화면 좌표로 그려 확대해도 크기가 같다.
+  private let handleView = ProportionHandleView(frame: .zero)
+  private struct HandleDrag {
+    let touch: UITouch?
+    let handle: ProportionHandle
+    /// 잡은 자리(캔버스 px)와 그때의 비율 — 끄는 값은 늘 여기서 잰다.
+    let start: CGPoint
+    let before: ProportionSet
+  }
+  private var handleDrag: HandleDrag?
+  /// 손잡이를 잡는 거리(화면 pt). 손가락 끝보다 조금 작게 둔다 — 선이 붙어 있어도 원하는 선을 고를 수 있게.
+  private static let grabRadius: CGFloat = 22
 
   private var displayLink: CADisplayLink?
   private var needsRedraw = false
@@ -53,6 +66,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       g.delegate = self
       addGestureRecognizer(g)
     }
+    addSubview(handleView)
   }
 
   @available(*, unavailable)
@@ -66,10 +80,12 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    handleView.frame = bounds
     if !fitted, bounds.width > 0, bounds.height > 0 {
       fit()
       fitted = true
     }
+    updateHandles()
   }
 
   override func didMoveToWindow() {
@@ -104,12 +120,26 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       offset: CGPoint(
         x: (bounds.width - canvas.width * zoom) / 2, y: (bounds.height - canvas.height * zoom) / 2))
     requestRedraw()
+    updateHandles()
+  }
+
+  /// 손잡이를 지금 비율·확대에 맞춰 다시 놓는다. 「비율 고치기」가 꺼져 있거나 장면이면 숨긴다.
+  func updateHandles() {
+    handleView.update(
+      proportions: model.editsProportions ? model.character.proportions : nil,
+      active: handleDrag?.handle, transform: viewTransform)
   }
 
   private func canvasPoint(_ p: CGPoint) -> CGPoint {
     CGPoint(
       x: (p.x - viewTransform.offset.x) / viewTransform.zoom,
       y: (p.y - viewTransform.offset.y) / viewTransform.zoom)
+  }
+
+  func viewPoint(fromCanvas p: CGPoint) -> CGPoint {
+    CGPoint(
+      x: p.x * viewTransform.zoom + viewTransform.offset.x,
+      y: p.y * viewTransform.zoom + viewTransform.offset.y)
   }
 
   @objc private func onPinch(_ g: UIPinchGestureRecognizer) {
@@ -121,6 +151,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     viewTransform.offset = CGPoint(x: location.x - anchor.x * zoom, y: location.y - anchor.y * zoom)
     g.scale = 1
     drawNow()
+    updateHandles()
   }
 
   @objc private func onPan(_ g: UIPanGestureRecognizer) {
@@ -129,6 +160,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     viewTransform.offset.y += t.y
     g.setTranslation(.zero, in: self)
     drawNow()
+    updateHandles()
   }
 
   // MARK: 그리기 입력
@@ -139,6 +171,13 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesBegan(touches, with: event)
+    // 「비율 고치기」가 켜져 있으면 그리는 입력으로 손잡이만 끈다 — 획은 만들지 않는다.
+    if model.editsProportions {
+      guard handleDrag == nil, strokeTouch == nil, let touch = touches.first(where: canDraw)
+      else { return }
+      beginHandleDrag(at: touch.preciseLocation(in: self), touch: touch)
+      return
+    }
     guard strokeTouch == nil, let touch = touches.first(where: canDraw), model.beginStroke()
     else { return }
     strokeTouch = touch
@@ -149,6 +188,10 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesMoved(touches, with: event)
+    if let touch = handleDrag?.touch, touches.contains(touch) {
+      moveHandleDrag(to: touch.preciseLocation(in: self))
+      return
+    }
     guard let touch = strokeTouch, touches.contains(touch) else { return }
     consume(touch, event, predict: true)
     drawNow()
@@ -156,6 +199,11 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesEnded(touches, with: event)
+    if let touch = handleDrag?.touch, touches.contains(touch) {
+      moveHandleDrag(to: touch.preciseLocation(in: self))
+      endHandleDrag()
+      return
+    }
     guard let touch = strokeTouch, touches.contains(touch) else { return }
     consume(touch, event, predict: false)
     strokeTouch = nil
@@ -165,10 +213,54 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesCancelled(touches, with: event)
+    if let touch = handleDrag?.touch, touches.contains(touch) {
+      cancelHandleDrag()
+      return
+    }
     guard let touch = strokeTouch, touches.contains(touch) else { return }
     strokeTouch = nil
     model.cancelStroke()
     drawNow()
+  }
+
+  // MARK: 비율 손잡이
+
+  /// 화면 좌표 `point`에 손잡이가 있으면 잡는다. 없으면 아무것도 하지 않는다(그리지도 않는다).
+  @discardableResult
+  func beginHandleDrag(at point: CGPoint, touch: UITouch? = nil) -> Bool {
+    let p = canvasPoint(point)
+    let proportions = model.character.proportions
+    guard
+      let handle = ProportionHandle.hit(
+        p, tolerance: Self.grabRadius / viewTransform.zoom, in: proportions)
+    else { return false }
+    handleDrag = HandleDrag(touch: touch, handle: handle, start: p, before: proportions)
+    updateHandles()
+    return true
+  }
+
+  func moveHandleDrag(to point: CGPoint) {
+    guard let drag = handleDrag else { return }
+    let p = canvasPoint(point)
+    let delta = CGVector(dx: p.x - drag.start.x, dy: p.y - drag.start.y)
+    model.dragProportion(
+      drag.handle.measure, to: drag.handle.value(from: drag.before, delta: delta))
+    updateHandles()
+  }
+
+  func endHandleDrag() {
+    guard handleDrag != nil else { return }
+    handleDrag = nil
+    model.endProportionDrag()
+    updateHandles()
+  }
+
+  /// 손가락 두 개로 확대하려다 잡힌 경우 등 — 잡기 전 값으로 돌린다.
+  func cancelHandleDrag() {
+    guard let drag = handleDrag else { return }
+    handleDrag = nil
+    model.applyProportions(drag.before)
+    updateHandles()
   }
 
   /// 펜슬이 추정으로 보냈던 필압을 확정해 줄 때. 펜을 뗀 뒤에도 온다.
