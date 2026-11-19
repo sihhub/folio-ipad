@@ -14,6 +14,10 @@ public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var activeLayerID: UUID
   public var guideVisible: Bool
   public var guideOpacity: Double
+  /// 참고 그림에서 읽어 온 구도(명세 6단계 「이 구도로 시작하기」). 없던 문서는 nil로 읽힌다.
+  public var reference: ReferenceGuide?
+  /// 참고 그림 밑깔림 레이어.
+  public var underlay: ReferenceUnderlay?
 
   public init(
     id: String, name: String, aspect: FrameAspect, composition: CompositionGrid = .thirds,

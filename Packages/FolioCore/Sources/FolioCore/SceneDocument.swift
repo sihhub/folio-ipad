@@ -61,6 +61,8 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var activeLayerID: UUID
   public var guideVisible: Bool
   public var guideOpacity: Double
+  /// 참고 그림 밑깔림 레이어(명세 6단계). 없던 문서는 nil로 읽힌다.
+  public var underlay: ReferenceUnderlay?
 
   public init(
     id: String, name: String, characterID: String, settings: SceneSettings,
@@ -80,6 +82,7 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
 
   enum CodingKeys: String, CodingKey {
     case id, name, characterID, settings, mode, layers, activeLayerID, guideVisible, guideOpacity
+    case underlay
   }
 
   public init(from decoder: Decoder) throws {
@@ -94,6 +97,7 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
     activeLayerID = try c.decode(UUID.self, forKey: .activeLayerID)
     guideVisible = try c.decode(Bool.self, forKey: .guideVisible)
     guideOpacity = try c.decode(Double.self, forKey: .guideOpacity)
+    underlay = try c.decodeIfPresent(ReferenceUnderlay.self, forKey: .underlay)
   }
 
   /// 새 장면은 구도 잡기로 열린다.

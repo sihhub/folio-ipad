@@ -14,6 +14,7 @@ struct FolioApp: App {
 /// 서재 → 책 → 편집 화면.
 struct RootView: View {
   @State private var app = AppModel()
+  @Environment(\.scenePhase) private var scenePhase
 
   var body: some View {
     ZStack {
@@ -52,6 +53,13 @@ struct RootView: View {
       #if DEBUG
         await runDemo(app)
       #endif
+    }
+    // 명세 6단계: 다른 앱의 「Folio로 열기」와, 앱이 앞으로 올 때 「가져오기」 폴더에 들어와 있는 그림.
+    .onOpenURL { url in
+      Task { await app.importOpened(url) }
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { Task { await app.importIncoming() } }
     }
   }
 }
