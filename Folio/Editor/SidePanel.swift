@@ -56,7 +56,7 @@ struct SidePanel: View {
       Button("취소", role: .cancel) {}
     }
     .confirmationDialog(
-      "「\(deleting?.name ?? "")」을 지울까요? 되돌릴 수 없습니다.",
+      "「\(deleting?.name ?? "")」을 지울까요?",
       isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
       titleVisibility: .visible
     ) {

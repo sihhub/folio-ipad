@@ -13,27 +13,35 @@ struct CanvasView: UIViewRepresentable {
   }
 
   func updateUIView(_ view: CanvasMTKView, context: Context) {
-    view.setNeedsDisplay()
+    view.requestRedraw()
   }
 }
 
 /// 펜슬은 그리기, 손가락 두 개는 확대·이동. 손가락으로 그리기는 설정에서 켠다(명세 1단계).
+///
+/// 펜슬 지연을 줄이려고 MTKView를 직접 그리기 방식(`draw()`)으로 쓴다. 터치가 오면 그 자리에서 그리고,
+/// 그 밖의 변경은 다음 화면 갱신(display link)에 한 번 그린다. 어느 쪽이든 한 프레임에 한 번만 그린다.
 final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
   private let model: EditorModel
   /// 캔버스 px → 뷰 포인트.
   private var viewTransform = ViewTransform(zoom: 0.2, offset: .zero)
   private var fitted = false
   private var strokeTouch: UITouch?
-  private var sampler: StrokeSampler?
-  private var lastInput: StrokeInput?
+
+  private var displayLink: CADisplayLink?
+  private var needsRedraw = false
+  /// 이번 화면 갱신 주기에 이미 그렸는지. display link가 돌 때마다 내린다.
+  private var drewThisFrame = false
+  /// GPU에서 아직 끝나지 않은 프레임을 드로어블 수(3)보다 적게 둔다 — `currentDrawable`이 빈 드로어블을
+  /// 기다리며 메인 스레드(곧 펜슬 입력)를 막는 일이 없게, 자리가 없으면 기다리지 않고 다음 프레임으로 미룬다.
+  private let framesInFlight = DispatchSemaphore(value: 2)
 
   init(model: EditorModel) {
     self.model = model
     super.init(frame: .zero, device: model.renderer.device)
     colorPixelFormat = .bgra8Unorm
-    enableSetNeedsDisplay = true
+    enableSetNeedsDisplay = false
     isPaused = true
-    preferredFramesPerSecond = 120
     isMultipleTouchEnabled = true
     delegate = self
 
@@ -64,6 +72,21 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     }
   }
 
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    displayLink?.invalidate()
+    displayLink = nil
+    guard window != nil else { return }
+    // display link는 대상을 붙잡으므로, 뷰를 놓아줄 수 있게 약한 참조를 거친다.
+    let link = CADisplayLink(
+      target: DisplayLinkTarget(self), selector: #selector(DisplayLinkTarget.tick))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+    link.isPaused = true
+    link.add(to: .main, forMode: .common)
+    displayLink = link
+    requestRedraw()
+  }
+
   private var fitZoom: CGFloat {
     let margin: CGFloat = 24
     let canvas = model.renderer.canvasSize
@@ -80,7 +103,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       zoom: zoom,
       offset: CGPoint(
         x: (bounds.width - canvas.width * zoom) / 2, y: (bounds.height - canvas.height * zoom) / 2))
-    setNeedsDisplay()
+    requestRedraw()
   }
 
   private func canvasPoint(_ p: CGPoint) -> CGPoint {
@@ -97,7 +120,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     viewTransform.zoom = zoom
     viewTransform.offset = CGPoint(x: location.x - anchor.x * zoom, y: location.y - anchor.y * zoom)
     g.scale = 1
-    setNeedsDisplay()
+    drawNow()
   }
 
   @objc private func onPan(_ g: UIPanGestureRecognizer) {
@@ -105,7 +128,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     viewTransform.offset.x += t.x
     viewTransform.offset.y += t.y
     g.setTranslation(.zero, in: self)
-    setNeedsDisplay()
+    drawNow()
   }
 
   // MARK: 그리기 입력
@@ -119,54 +142,61 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     guard strokeTouch == nil, let touch = touches.first(where: canDraw), model.beginStroke()
     else { return }
     strokeTouch = touch
-    sampler = StrokeSampler(brush: model.currentBrush)
-    consume(touch, event)
+    displayLink?.isPaused = false
+    consume(touch, event, predict: true)
+    drawNow()
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesMoved(touches, with: event)
     guard let touch = strokeTouch, touches.contains(touch) else { return }
-    consume(touch, event)
+    consume(touch, event, predict: true)
+    drawNow()
   }
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesEnded(touches, with: event)
     guard let touch = strokeTouch, touches.contains(touch) else { return }
-    consume(touch, event)
-    if var s = sampler {
-      model.renderer.addStamps(s.finish(at: lastInput))
-      model.endStroke(bounds: s.bounds)
-      sampler = s
-    }
-    reset()
+    consume(touch, event, predict: false)
+    strokeTouch = nil
+    model.finishStroke()
+    drawNow()
   }
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesCancelled(touches, with: event)
     guard let touch = strokeTouch, touches.contains(touch) else { return }
+    strokeTouch = nil
     model.cancelStroke()
-    reset()
+    drawNow()
   }
 
-  private func reset() {
-    strokeTouch = nil
-    sampler = nil
-    lastInput = nil
-    setNeedsDisplay()
+  /// 펜슬이 추정으로 보냈던 필압을 확정해 줄 때. 펜을 뗀 뒤에도 온다.
+  override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
+    let updates = touches.compactMap { t -> ForceUpdate? in
+      guard let index = t.estimationUpdateIndex?.intValue else { return nil }
+      return ForceUpdate(
+        estimationIndex: index, pressure: pressure(of: t),
+        isFinal: !t.estimatedPropertiesExpectingUpdates.contains(.force))
+    }
+    if model.updateForce(updates) { drawNow() }
   }
 
   /// 화면 주사율보다 촘촘히 들어온 펜슬 점(coalesced)을 모두 쓴다 — 미세한 움직임을 버리지 않기 위해.
-  private func consume(_ touch: UITouch, _ event: UIEvent?) {
-    let samples = event?.coalescedTouches(for: touch) ?? [touch]
-    var stamps: [Stamp] = []
-    for s in samples {
-      let input = StrokeInput(
-        location: canvasPoint(s.preciseLocation(in: self)), pressure: pressure(of: s))
-      lastInput = input
-      stamps += sampler?.add(input) ?? []
+  private func consume(_ touch: UITouch, _ event: UIEvent?, predict: Bool) {
+    let samples = (event?.coalescedTouches(for: touch) ?? [touch]).map { s in
+      StrokeSample(
+        input: input(s),
+        estimationIndex: s.estimatedPropertiesExpectingUpdates.contains(.force)
+          ? s.estimationUpdateIndex?.intValue : nil)
     }
-    model.renderer.addStamps(stamps)
-    setNeedsDisplay()
+    let predicted = predict ? (event?.predictedTouches(for: touch) ?? []).map(input) : []
+    model.addSamples(samples, predicted: predicted)
+  }
+
+  private func input(_ touch: UITouch) -> StrokeInput {
+    StrokeInput(
+      location: canvasPoint(touch.preciseLocation(in: self)), pressure: pressure(of: touch))
   }
 
   private func pressure(of touch: UITouch) -> Double {
@@ -174,20 +204,85 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     return Double(touch.force / touch.maximumPossibleForce)
   }
 
+  // MARK: 화면 갱신
+
+  /// 입력 직후 — 다음 화면 갱신을 기다리지 않고 지금 그린다. 이번 프레임에 이미 그렸으면 다음 프레임으로 미룬다.
+  func drawNow() {
+    needsRedraw = true
+    if drewThisFrame {
+      displayLink?.isPaused = false
+    } else {
+      render()
+    }
+  }
+
+  /// 입력이 아닌 변경(레이어 조작·문서 열기 등) — 다음 화면 갱신에 한 번 그린다.
+  func requestRedraw() {
+    needsRedraw = true
+    displayLink?.isPaused = false
+  }
+
+  private func render() {
+    guard needsRedraw else { return }
+    needsRedraw = false
+    draw()
+    // 그렸다는 표시를 다음 프레임에 내려야 하므로 display link를 깨워 둔다.
+    displayLink?.isPaused = false
+  }
+
+  fileprivate func displayLinkFired() {
+    drewThisFrame = false
+    if needsRedraw {
+      render()
+    } else if strokeTouch == nil {
+      displayLink?.isPaused = true
+    }
+  }
+
   // MARK: MTKViewDelegate
 
   func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-    setNeedsDisplay()
+    requestRedraw()
   }
 
   func draw(in view: MTKView) {
-    guard let drawable = currentDrawable, let pass = currentRenderPassDescriptor else { return }
+    guard framesInFlight.wait(timeout: .now()) == .success else {
+      requestRedraw()
+      return
+    }
+    let slot = framesInFlight
+    guard let drawable = currentDrawable, let pass = currentRenderPassDescriptor else {
+      slot.signal()
+      return
+    }
+    drewThisFrame = true
     let s = contentScaleFactor
     let pixels = ViewTransform(
       zoom: viewTransform.zoom * s,
       offset: CGPoint(x: viewTransform.offset.x * s, y: viewTransform.offset.y * s))
-    model.renderer.draw(
+    let committed = model.renderer.draw(
       to: drawable.texture, passDescriptor: pass, transform: pixels, content: model.content
-    ) { $0.present(drawable) }
+    ) { cb in
+      cb.present(drawable)
+      cb.addCompletedHandler { _ in slot.signal() }
+    }
+    if !committed { slot.signal() }
+  }
+}
+
+/// CADisplayLink가 뷰를 붙잡지 않게 하는 약한 다리.
+private final class DisplayLinkTarget: NSObject {
+  weak var view: CanvasMTKView?
+
+  init(_ view: CanvasMTKView) {
+    self.view = view
+  }
+
+  @objc func tick(_ link: CADisplayLink) {
+    guard let view else {
+      link.invalidate()
+      return
+    }
+    view.displayLinkFired()
   }
 }

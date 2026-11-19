@@ -166,4 +166,25 @@ actor DocumentStore {
   func loadTip(_ name: String) -> [UInt8]? {
     (try? Data(contentsOf: tipsDir.appending(path: name))).map { [UInt8]($0) }
   }
+
+  #if DEBUG
+    /// 시연을 늘 같은 빈 문서에서 시작하려고 쓴다.
+    func deleteCharacter(_ id: String) throws {
+      guard CharacterDocument.isValidID(id) else { return }
+      let base = dir(id)
+      if fm.fileExists(atPath: fsPath(base)) { try fm.removeItem(at: base) }
+    }
+
+    /// 저장된 레이어 PNG 그대로(저장이 되돌리기를 따라갔는지 파일로 확인하려고).
+    func savedLayerPNG(characterID: String, layerID: UUID) -> Data? {
+      try? Data(contentsOf: dir(characterID).appending(path: "layers/\(layerID.uuidString).png"))
+    }
+
+    func savedDocument(_ id: String) -> CharacterDocument? {
+      guard let json = try? Data(contentsOf: dir(id).appending(path: "document.json")) else {
+        return nil
+      }
+      return try? JSONDecoder().decode(CharacterDocument.self, from: json)
+    }
+  #endif
 }

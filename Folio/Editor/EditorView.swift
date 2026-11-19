@@ -29,6 +29,10 @@ struct EditorView: View {
           if args.contains("-demoScene") {
             await m.runSceneDemo(exportTo: args.contains("-demoSceneExport") ? demoFolder : nil)
             if args.contains("-demoSceneShare") { await m.export() }
+          } else if args.contains("-demoUndo") {
+            await m.runUndoDemo(reportTo: demoFolder)
+          } else if args.contains("-demoPencil") {
+            await m.runPencilDemo(reportTo: demoFolder)
           } else if args.contains("-demo") {
             await m.runDemo(exportTo: args.contains("-demoExport") ? demoFolder : nil)
           }

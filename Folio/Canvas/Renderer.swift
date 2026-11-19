@@ -15,6 +15,12 @@ private struct StampInstance {
   var center: SIMD2<Float>
   var diameter: Float
   var alpha: Float
+
+  init(_ s: Stamp) {
+    center = SIMD2(Float(s.center.x), Float(s.center.y))
+    diameter = Float(s.diameter)
+    alpha = Float(s.alpha)
+  }
 }
 
 private struct LayerStyle {
@@ -22,7 +28,7 @@ private struct LayerStyle {
   var opacity: Float = 1
   var strokeOpacity: Float = 0
   var strokeMode: Int32 = 0
-  var pad: Float = 0
+  var predicted: Int32 = 0
 }
 
 struct StrokeStyle {
@@ -60,27 +66,43 @@ final class Renderer {
   private var layers: [UUID: MTLTexture] = [:]
   private var guideTexture: MTLTexture?
   private var strokeTexture: MTLTexture
+  /// 예측 터치로 찍은 점만 담는다. 획 버퍼와 나눠 두어야 다음 입력이 올 때 흔적 없이 버릴 수 있다.
+  private var predictionTexture: MTLTexture
   private var tipTexture: MTLTexture
 
-  private var activeStroke:
-    (layerID: UUID, style: StrokeStyle, pending: [StampInstance], bounds: CGRect)?
+  private struct ActiveStroke {
+    let layerID: UUID
+    let style: StrokeStyle
+    var pending: [StampInstance] = []
+    /// 처음, 그리고 필압 확정값으로 다시 찍을 때 — 점을 찍기 전에 획 버퍼를 비운다.
+    var clearFirst = true
+  }
+  private var activeStroke: ActiveStroke?
+  private var prediction: [StampInstance] = []
+  private var predictionEncoded = false
   private var lastCommandBuffer: MTLCommandBuffer?
 
-  private struct Snapshot {
+  /// 획 하나가 바꾼 영역의 전후 픽셀(되돌리기 기록 한 칸).
+  struct StrokeSnapshot {
     let layerID: UUID
-    let origin: MTLOrigin
-    let size: MTLSize
-    let before: MTLBuffer
-    let after: MTLBuffer
+    fileprivate let origin: MTLOrigin
+    fileprivate let size: MTLSize
+    fileprivate let before: MTLBuffer
+    fileprivate let after: MTLBuffer
     var bytes: Int { before.length + after.length }
   }
-  private var undoStack: [Snapshot] = []
-  private var redoStack: [Snapshot] = []
-  // 되돌리기 기록이 메모리를 다 먹지 않게, 넘치면 오래된 것부터 버린다.
-  private let undoBudgetBytes = 512 * 1024 * 1024
 
-  var canUndo: Bool { !undoStack.isEmpty }
-  var canRedo: Bool { !redoStack.isEmpty }
+  /// 문서에서 빠진 레이어의 텍스처. 되돌리기 기록이 들고 있다가 그대로 다시 넣는다 —
+  /// 픽셀을 복사하지 않으니 레이어가 커도 지우기·되돌리기가 바로 끝나고, 밉맵까지 그대로다.
+  struct DetachedLayer {
+    fileprivate let texture: MTLTexture
+    /// 밉맵까지 RGBA 8비트로 센다. `allocatedSize`는 기기·시뮬레이터마다 달라(시뮬레이터는 0) 한도 계산에 쓰지 않는다.
+    var bytes: Int {
+      (0..<texture.mipmapLevelCount).reduce(0) { sum, level in
+        sum + max(1, texture.width >> level) * max(1, texture.height >> level) * 4
+      }
+    }
+  }
 
   init() throws {
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
@@ -133,6 +155,9 @@ final class Renderer {
     strokeTexture = try Self.makeTexture(
       device, format: .r8Unorm, mipmapped: false, width: Format.canvasWidth,
       height: Format.canvasHeight)
+    predictionTexture = try Self.makeTexture(
+      device, format: .r8Unorm, mipmapped: false, width: Format.canvasWidth,
+      height: Format.canvasHeight)
     tipTexture = try Self.makeTip(device, alpha: roundTipAlpha(size: 128, hardness: 0.8), size: 128)
   }
 
@@ -170,15 +195,18 @@ final class Renderer {
   /// 다른 문서를 열 때 — 지금 레이어·기초선 텍스처와 되돌리기 기록을 모두 놓고 새 크기로 바꾼다.
   /// 장면 캔버스는 레이어 한 장이 수십 MB라, 이전 문서의 것을 쥔 채로 새 텍스처를 만들지 않는다.
   func reset(width: Int, height: Int) throws {
-    activeStroke = nil
-    removeAllLayers()
+    cancelStroke()
+    layers.removeAll()
     guideTexture = nil
     guard width != self.width || height != self.height else { return }
     let stroke = try Self.makeTexture(
       device, format: .r8Unorm, mipmapped: false, width: width, height: height)
+    let prediction = try Self.makeTexture(
+      device, format: .r8Unorm, mipmapped: false, width: width, height: height)
     self.width = width
     self.height = height
     strokeTexture = stroke
+    predictionTexture = prediction
   }
 
   // MARK: 레이어
@@ -206,16 +234,18 @@ final class Renderer {
     generateMipmaps(texture)
   }
 
-  func removeLayer(_ id: UUID) {
-    layers[id] = nil
-    undoStack.removeAll { $0.layerID == id }
-    redoStack.removeAll { $0.layerID == id }
+  /// 레이어를 캔버스에서 빼서 돌려준다(없으면 nil).
+  func detachLayer(_ id: UUID) -> DetachedLayer? {
+    guard let texture = layers.removeValue(forKey: id) else { return nil }
+    return DetachedLayer(texture: texture)
   }
 
-  func removeAllLayers() {
-    layers.removeAll()
-    undoStack.removeAll()
-    redoStack.removeAll()
+  /// 크기가 지금 캔버스와 다르면 넣지 않는다 — 다른 문서의 기록이 섞여 들어오지 않게.
+  @discardableResult
+  func attachLayer(_ id: UUID, _ layer: DetachedLayer) -> Bool {
+    guard layer.texture.width == width, layer.texture.height == height else { return false }
+    layers[id] = layer.texture
+    return true
   }
 
   /// 미리 곱한 RGBA, 위에서 아래 행 순서.
@@ -265,41 +295,50 @@ final class Renderer {
   // MARK: 획
 
   func beginStroke(layerID: UUID, style: StrokeStyle) {
-    guard layers[layerID] != nil, let cb = queue.makeCommandBuffer() else { return }
-    let pass = MTLRenderPassDescriptor()
-    pass.colorAttachments[0].texture = strokeTexture
-    pass.colorAttachments[0].loadAction = .clear
-    pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-    pass.colorAttachments[0].storeAction = .store
-    cb.makeRenderCommandEncoder(descriptor: pass)?.endEncoding()
-    cb.commit()
-    lastCommandBuffer = cb
-    activeStroke = (layerID, style, [], .null)
+    prediction = []
+    guard layers[layerID] != nil else {
+      activeStroke = nil
+      return
+    }
+    activeStroke = ActiveStroke(layerID: layerID, style: style)
   }
 
   func addStamps(_ stamps: [Stamp]) {
     guard activeStroke != nil, !stamps.isEmpty else { return }
-    for s in stamps {
-      activeStroke!.pending.append(
-        StampInstance(
-          center: SIMD2(Float(s.center.x), Float(s.center.y)), diameter: Float(s.diameter),
-          alpha: Float(s.alpha)))
-    }
+    activeStroke!.pending += stamps.map(StampInstance.init)
   }
 
-  func endStroke(bounds: CGRect) {
+  /// 획 버퍼를 비우고 이 점들로 다시 찍는다. 실제로 찍는 것은 다음에 그릴 때 한 번이라,
+  /// 한 프레임 안에 여러 번 불려도 GPU 일은 늘지 않는다.
+  func restartStroke(stamps: [Stamp]) {
+    guard activeStroke != nil else { return }
+    activeStroke!.pending = stamps.map(StampInstance.init)
+    activeStroke!.clearFirst = true
+  }
+
+  /// 예측 터치로 미리 그릴 점. 화면에만 보이고, 다음에 부를 때(빈 배열 포함) 앞의 것을 버린다.
+  func setPrediction(_ stamps: [Stamp]) {
+    guard activeStroke != nil || !prediction.isEmpty else { return }
+    prediction = activeStroke == nil ? [] : stamps.map(StampInstance.init)
+    predictionEncoded = false
+  }
+
+  /// 획을 레이어에 합친다. 합친 레이어 id와 되돌리기용 전후 픽셀을 돌려준다.
+  func endStroke(bounds: CGRect) -> (layerID: UUID, snapshot: StrokeSnapshot?)? {
+    prediction = []
     guard let stroke = activeStroke, let layer = layers[stroke.layerID],
       let cb = queue.makeCommandBuffer()
     else {
       activeStroke = nil
-      return
+      return nil
     }
     encodePendingStamps(cb)
+    activeStroke = nil
     let rect = bounds.intersection(CGRect(origin: .zero, size: canvasSize)).integral
     guard !rect.isEmpty else {
       cb.commit()
-      activeStroke = nil
-      return
+      lastCommandBuffer = cb
+      return (stroke.layerID, nil)
     }
     let origin = MTLOrigin(x: Int(rect.minX), y: Int(rect.minY), z: 0)
     let size = MTLSize(width: Int(rect.width), height: Int(rect.height), depth: 1)
@@ -332,21 +371,18 @@ final class Renderer {
     }
     cb.commit()
     lastCommandBuffer = cb
-    activeStroke = nil
 
-    if let before, let after {
-      undoStack.append(
-        Snapshot(layerID: stroke.layerID, origin: origin, size: size, before: before, after: after))
-      redoStack.removeAll()
-      var total = undoStack.reduce(0) { $0 + $1.bytes }
-      while total > undoBudgetBytes, undoStack.count > 1 {
-        total -= undoStack.removeFirst().bytes
-      }
-    }
+    guard let before, let after else { return (stroke.layerID, nil) }
+    return (
+      stroke.layerID,
+      StrokeSnapshot(
+        layerID: stroke.layerID, origin: origin, size: size, before: before, after: after)
+    )
   }
 
   func cancelStroke() {
     activeStroke = nil
+    prediction = []
   }
 
   private func copyRegion(
@@ -368,49 +404,62 @@ final class Renderer {
     return buffer
   }
 
-  /// 되돌린 레이어 id를 돌려준다(저장할 레이어를 알리기 위해).
-  func undo() -> UUID? { restore(from: &undoStack, to: &redoStack, useBefore: true) }
-  func redo() -> UUID? { restore(from: &redoStack, to: &undoStack, useBefore: false) }
-
-  private func restore(from: inout [Snapshot], to: inout [Snapshot], useBefore: Bool) -> UUID? {
-    guard let snap = from.popLast(), let layer = layers[snap.layerID],
-      let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder()
-    else { return nil }
+  /// 획 전(`before`) 또는 후의 픽셀로 되돌린다. 그 레이어가 없으면 false.
+  func restore(_ snap: StrokeSnapshot, before: Bool) -> Bool {
+    guard let layer = layers[snap.layerID], let cb = queue.makeCommandBuffer(),
+      let blit = cb.makeBlitCommandEncoder()
+    else { return false }
     let bytesPerRow = snap.size.width * 4
     blit.copy(
-      from: useBefore ? snap.before : snap.after, sourceOffset: 0, sourceBytesPerRow: bytesPerRow,
+      from: before ? snap.before : snap.after, sourceOffset: 0, sourceBytesPerRow: bytesPerRow,
       sourceBytesPerImage: bytesPerRow * snap.size.height, sourceSize: snap.size, to: layer,
       destinationSlice: 0, destinationLevel: 0, destinationOrigin: snap.origin)
     blit.generateMipmaps(for: layer)
     blit.endEncoding()
     cb.commit()
     lastCommandBuffer = cb
-    to.append(snap)
-    return snap.layerID
+    return true
   }
 
   private func encodePendingStamps(_ cb: MTLCommandBuffer) {
-    guard var stroke = activeStroke, !stroke.pending.isEmpty else { return }
+    guard var stroke = activeStroke, stroke.clearFirst || !stroke.pending.isEmpty else { return }
+    encodeStamps(stroke.pending, into: strokeTexture, clear: stroke.clearFirst, cb: cb)
+    stroke.pending.removeAll(keepingCapacity: true)
+    stroke.clearFirst = false
+    activeStroke = stroke
+  }
+
+  /// 예측분은 바뀔 때마다 빈 버퍼에 처음부터 찍는다.
+  private func encodePrediction(_ cb: MTLCommandBuffer) {
+    guard !prediction.isEmpty, !predictionEncoded else { return }
+    encodeStamps(prediction, into: predictionTexture, clear: true, cb: cb)
+    predictionEncoded = true
+  }
+
+  private func encodeStamps(
+    _ stamps: [StampInstance], into texture: MTLTexture, clear: Bool, cb: MTLCommandBuffer
+  ) {
     let pass = MTLRenderPassDescriptor()
-    pass.colorAttachments[0].texture = strokeTexture
-    pass.colorAttachments[0].loadAction = .load
+    pass.colorAttachments[0].texture = texture
+    pass.colorAttachments[0].loadAction = clear ? .clear : .load
+    pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     pass.colorAttachments[0].storeAction = .store
     guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
-    enc.setRenderPipelineState(stampPipeline)
-    var view = canvasTargetView()
-    enc.setVertexBytes(&view, length: MemoryLayout<ViewUniforms>.stride, index: 0)
-    enc.setFragmentTexture(tipTexture, index: 0)
-    enc.setFragmentSamplerState(linearSampler, index: 0)
-    // setVertexBytes는 4KB까지라, 많이 쌓인 점은 버퍼로 넘긴다.
-    let buffer = device.makeBuffer(
-      bytes: stroke.pending, length: MemoryLayout<StampInstance>.stride * stroke.pending.count,
-      options: .storageModeShared)
-    enc.setVertexBuffer(buffer, offset: 0, index: 1)
-    enc.drawPrimitives(
-      type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: stroke.pending.count)
+    if !stamps.isEmpty {
+      enc.setRenderPipelineState(stampPipeline)
+      var view = canvasTargetView()
+      enc.setVertexBytes(&view, length: MemoryLayout<ViewUniforms>.stride, index: 0)
+      enc.setFragmentTexture(tipTexture, index: 0)
+      enc.setFragmentSamplerState(linearSampler, index: 0)
+      // setVertexBytes는 4KB까지라, 많이 쌓인 점은 버퍼로 넘긴다.
+      let buffer = device.makeBuffer(
+        bytes: stamps, length: MemoryLayout<StampInstance>.stride * stamps.count,
+        options: .storageModeShared)
+      enc.setVertexBuffer(buffer, offset: 0, index: 1)
+      enc.drawPrimitives(
+        type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: stamps.count)
+    }
     enc.endEncoding()
-    stroke.pending.removeAll(keepingCapacity: true)
-    activeStroke = stroke
   }
 
   private func canvasTargetView() -> ViewUniforms {
@@ -428,16 +477,25 @@ final class Renderer {
     var guideOpacity: Double
   }
 
+  /// `beforeCommit`는 이 프레임을 GPU에 넘기기 직전에 한 번 불린다(드로어블 present용).
+  /// 넘기지 못했으면 false — 부른 쪽이 이 프레임 몫으로 잡아 둔 것을 풀 수 있게.
+  @discardableResult
   func draw(
     to drawable: MTLTexture, passDescriptor: MTLRenderPassDescriptor, transform: ViewTransform,
-    content: Content, present: (MTLCommandBuffer) -> Void
-  ) {
-    guard let cb = queue.makeCommandBuffer() else { return }
+    content: Content, beforeCommit: (MTLCommandBuffer) -> Void
+  ) -> Bool {
+    guard let cb = queue.makeCommandBuffer() else { return false }
     encodePendingStamps(cb)
+    encodePrediction(cb)
     passDescriptor.colorAttachments[0].loadAction = .clear
     passDescriptor.colorAttachments[0].clearColor = MTLClearColor(
       red: 0.957, green: 0.945, blue: 0.918, alpha: 1)
-    guard let enc = cb.makeRenderCommandEncoder(descriptor: passDescriptor) else { return }
+    guard let enc = cb.makeRenderCommandEncoder(descriptor: passDescriptor) else {
+      // 위에서 찍은 획 점은 화면에 못 그려도 획 버퍼에는 남아야 한다.
+      cb.commit()
+      lastCommandBuffer = cb
+      return false
+    }
     let w = Float(drawable.width)
     let h = Float(drawable.height)
     let z = Float(transform.zoom)
@@ -456,24 +514,32 @@ final class Renderer {
 
     enc.setRenderPipelineState(layerPipeline)
     enc.setFragmentSamplerState(linearSampler, index: 0)
-    enc.setFragmentTexture(strokeTexture, index: 1)
     if content.guideVisible, let guide = guideTexture {
       drawLayer(enc, guide, style: LayerStyle(opacity: Float(content.guideOpacity)))
     }
-    for info in content.layers where info.isVisible {
+    drawLayers(enc, content.layers, liveStroke: true)
+    enc.endEncoding()
+    beforeCommit(cb)
+    cb.commit()
+    lastCommandBuffer = cb
+    return true
+  }
+
+  /// 획 버퍼(1)·예측 버퍼(2)는 셰이더가 늘 받으므로 쓰지 않는 레이어에도 묶어 둔다.
+  private func drawLayers(_ enc: MTLRenderCommandEncoder, _ infos: [LayerInfo], liveStroke: Bool) {
+    enc.setFragmentTexture(strokeTexture, index: 1)
+    enc.setFragmentTexture(predictionTexture, index: 2)
+    for info in infos where info.isVisible {
       guard let texture = layers[info.id] else { continue }
       var style = LayerStyle(opacity: Float(info.opacity))
-      if let stroke = activeStroke, stroke.layerID == info.id {
+      if liveStroke, let stroke = activeStroke, stroke.layerID == info.id {
         style.strokeColor = stroke.style.color
         style.strokeOpacity = stroke.style.opacity
         style.strokeMode = stroke.style.erase ? 2 : 1
+        style.predicted = prediction.isEmpty ? 0 : 1
       }
       drawLayer(enc, texture, style: style)
     }
-    enc.endEncoding()
-    present(cb)
-    cb.commit()
-    lastCommandBuffer = cb
   }
 
   private func drawLayer(_ enc: MTLRenderCommandEncoder, _ texture: MTLTexture, style: LayerStyle) {
@@ -486,7 +552,8 @@ final class Renderer {
   // MARK: 추출
 
   /// 보이는 그림 레이어만 합친 캔버스(기초선 제외). 미리 곱한 RGBA, 위에서 아래 행 순서.
-  func flattenedBytes(layers infos: [LayerInfo]) -> [UInt8]? {
+  /// `liveStroke`이면 그리는 중인 획과 예측분까지 화면처럼 얹는다(시연에서 확인용).
+  func flattenedBytes(layers infos: [LayerInfo], liveStroke: Bool = false) -> [UInt8]? {
     guard let target = try? makeCanvasTexture(.rgba8Unorm, mipmapped: false),
       let cb = queue.makeCommandBuffer()
     else { return nil }
@@ -495,6 +562,10 @@ final class Renderer {
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     pass.colorAttachments[0].storeAction = .store
+    if liveStroke {
+      encodePendingStamps(cb)
+      encodePrediction(cb)
+    }
     guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return nil }
     enc.setRenderPipelineState(exportPipeline)
     var view = canvasTargetView()
@@ -504,11 +575,7 @@ final class Renderer {
     // 추출은 원본 해상도 그대로여야 하므로 밉맵 없이 가장 가까운 픽셀을 읽는다.
     let nearest = MTLSamplerDescriptor()
     enc.setFragmentSamplerState(device.makeSamplerState(descriptor: nearest), index: 0)
-    enc.setFragmentTexture(strokeTexture, index: 1)
-    for info in infos where info.isVisible {
-      guard let texture = layers[info.id] else { continue }
-      drawLayer(enc, texture, style: LayerStyle(opacity: Float(info.opacity)))
-    }
+    drawLayers(enc, infos, liveStroke: liveStroke)
     enc.endEncoding()
     cb.commit()
     cb.waitUntilCompleted()
