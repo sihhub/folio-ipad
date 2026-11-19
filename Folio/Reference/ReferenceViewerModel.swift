@@ -93,6 +93,42 @@ final class ReferenceViewerModel: Identifiable {
     saveSoon()
   }
 
+  /// 「소실점 더하기」 — 찾지 못했거나 빠진 소실점을 손으로 찍는다. 지평선 위(없으면 가운데)에 놓고 끌어 옮긴다.
+  func addVanishingPoint() {
+    update { c in
+      let y = c.horizon?.height(at: 0.5, aspect: c.aspect) ?? 0.5
+      // 이미 가운데에 점이 있으면 겹치지 않게 조금 옆에 둔다.
+      let taken = c.vanishingPoints.contains {
+        abs($0.position.x - 0.5) < 0.05 && abs($0.position.y - y) < 0.05
+      }
+      c.vanishingPoints.append(VanishingPoint(position: CGPoint(x: taken ? 0.62 : 0.5, y: y)))
+    }
+    if reading?.hiddenOverlays.contains(.perspective) == true {
+      reading?.hiddenOverlays.remove(.perspective)
+    }
+    saveSoon()
+  }
+
+  /// 「지평선 정하기」 — 찾지 못한 지평선을 가운데에 놓고 끌어 옮긴다.
+  func addHorizon() {
+    update { c in
+      if c.horizon == nil { c.horizon = HorizonLine(height: 0.5) }
+    }
+    if reading?.hiddenOverlays.contains(.horizon) == true {
+      reading?.hiddenOverlays.remove(.horizon)
+    }
+    saveSoon()
+  }
+
+  /// 잘못 찾은 소실점을 모두 지운다. 건물 선은 남기되 소실점 쪽으로 늘이지 않는다.
+  func clearVanishingPoints() {
+    update { c in
+      c.vanishingPoints = []
+      c.buildingLines = c.buildingLines?.map { BuildingLine(a: $0.a, b: $0.b, vanishingPoint: nil) }
+    }
+    saveSoon()
+  }
+
   /// 「자동으로 되돌리기」 — 끌어 고친 값과 바꾼 구도선을 처음 읽은 값으로.
   func resetToDetected() {
     guard let detected = reading?.detected else { return }

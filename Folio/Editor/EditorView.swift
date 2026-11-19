@@ -3,13 +3,17 @@ import SwiftUI
 
 /// 편집 화면의 상태(명세 「화면 구성」). 설정화는 그리기 | 비율, 장면은 구도 | 그리기. 상태마다 펜슬이 하는 일과 보이는 조절이 다르다.
 enum EditorMode: Hashable {
-  case drawing, proportions, framing
+  /// `perspective`: 세계관 스케치의 원근 격자 고치기(명세 5단계 「원근 격자」).
+  case drawing, proportions, framing, perspective
 }
 
 extension EditorModel {
   var mode: EditorMode {
     if isScene { return isFramingScene ? .framing : .drawing }
-    if isWorld { return isFramingWorld ? .framing : .drawing }
+    if isWorld {
+      if isFramingWorld { return .framing }
+      return isEditingPerspective ? .perspective : .drawing
+    }
     return editsProportions ? .proportions : .drawing
   }
 }
@@ -119,6 +123,10 @@ struct EditorScreen: View {
           .id(ObjectIdentifier(framing))
         }
       }
+      // 원근 격자를 고치는 동안은 캔버스 위 손동작이 지평선·소실점을 끈다(그리지 않는다).
+      .overlay {
+        if mode == .perspective { PerspectiveHandles(model: model) }
+      }
       // 그리기가 아닐 때는 테두리를 강조색으로 둘러 「지금은 그리지 않는다」를 알린다.
       .overlay {
         RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -144,12 +152,22 @@ struct EditorScreen: View {
             if model.isWorld { WorldFramingBar(model: model) } else { FramingBar(model: model) }
           case .proportions:
             ProportionBar(model: model, requestHeads: requestHeads) { pick(.proportions) }
+          case .perspective:
+            PerspectiveBar(model: model)
           case .drawing:
             EmptyView()
           }
         }
         .padding(.bottom, EditorLayout.edge)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+      }
+      .overlay(alignment: .bottomTrailing) {
+        if mode == .drawing, model.canEditPerspective {
+          PerspectiveEntry(model: model)
+            .padding(.trailing, EditorLayout.edge + 8)
+            .padding(.bottom, EditorLayout.edge + 8)
+            .transition(.opacity)
+        }
       }
       .animation(.spring(response: 0.35, dampingFraction: 0.85), value: mode)
   }
@@ -239,6 +257,9 @@ private struct ModeSwitch: View {
 
   private func choose(_ mode: EditorMode) {
     guard mode != model.mode else { return }
+    // 원근 격자를 고치다 상태를 바꾸면 고치기를 먼저 마친다.
+    if model.isEditingPerspective { model.setEditingPerspective(false) }
+    guard mode != model.mode else { return }
     switch mode {
     case .drawing:
       if model.isScene {
@@ -252,6 +273,8 @@ private struct ModeSwitch: View {
       model.setEditingProportions(true)
     case .framing:
       requestFraming()
+    case .perspective:
+      model.setEditingPerspective(true)
     }
   }
 }
@@ -265,6 +288,8 @@ private struct PencilLine: View {
     switch model.mode {
     case .proportions:
       return ("선을 끌어 비율을 고칩니다", "ruler")
+    case .perspective:
+      return ("지평선·소실점을 끌어 옮깁니다", "perspective")
     case .framing:
       if let framing = model.worldFraming, model.isWorld {
         return (framing.navigation.line, framing.navigation.icon)

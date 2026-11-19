@@ -172,10 +172,19 @@ struct StartFromReferenceSheet: View {
   private var carried: some View {
     let c = guide.composition
     var parts = ["구도선 \(c.grid.label)"]
-    if guide.shows.contains(.horizon) { parts.append("지평선") }
-    if guide.shows.contains(.perspective), !c.countedVanishingPoints.isEmpty {
-      parts.append("소실점 원근선")
+    // 세계관 스케치는 읽은 소실점으로 원근 격자(명세 5단계)를 깐다. 못 찾았으면 처음 격자라고 알린다.
+    let worldGrid = kind == .world ? PerspectiveGrid(reading: c, canvas: aspect) : nil
+    if kind == .world {
+      parts.append(
+        worldGrid.map { "원근 격자(읽은 소실점, \($0.kind.label) 투시)" }
+          ?? "원근 격자(소실점을 찾지 못해 처음 격자)")
+    } else {
+      if guide.shows.contains(.horizon), c.horizon != nil { parts.append("지평선") }
+      if guide.shows.contains(.perspective), !c.countedVanishingPoints.isEmpty {
+        parts.append("소실점 원근선")
+      }
     }
+    if guide.shows.contains(.buildings), !(c.buildingLines ?? []).isEmpty { parts.append("건물 선") }
     if guide.shows.contains(.subject) { parts.append("주인공 자리") }
     let tilt = Int((c.horizon?.tilt ?? 0).rounded())
     return VStack(alignment: .leading, spacing: 4) {

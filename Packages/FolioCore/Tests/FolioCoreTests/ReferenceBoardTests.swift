@@ -180,7 +180,11 @@ struct ReferenceBoardTests {
     golden.composition.grid = .golden
     world.start(from: golden)
     #expect(world.composition == .golden)
-    #expect(world.reference == golden)
+    // 읽은 소실점으로 원근 격자를 깔고, 격자가 긋는 지평선·원근선은 참고 구도에서 뺀다.
+    #expect(world.perspective?.kind == .two)
+    var trimmed = golden
+    trimmed.shows.subtract([.horizon, .perspective])
+    #expect(world.reference == trimmed)
   }
 
   // MARK: 저장 호환

@@ -7,6 +7,24 @@ struct ReferenceLayerRows: View {
   @Bindable var model: EditorModel
 
   var body: some View {
+    // 원근 격자(명세 5단계)는 가이드 그림에 함께 그려져 가이드 줄을 숨기면 같이 숨는다.
+    if model.canEditPerspective, let grid = model.perspectiveGrid {
+      HStack(spacing: 10) {
+        eyeButton(grid.isVisible, name: "원근 격자") {
+          model.changePerspective { $0.isVisible.toggle() }
+        }
+        VStack(alignment: .leading, spacing: 1) {
+          Text("원근 격자").fontWeight(.semibold).foregroundStyle(Theme.text)
+          Text("\(grid.kind.label) 투시 · 원근선 \(grid.density)").font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button("고치기") { model.setEditingPerspective(true) }
+          .buttonStyle(PillButtonStyle())
+          .fixedSize()
+      }
+      .disabled(!model.page.guideVisible)
+    }
     if let guide = model.referenceGuide {
       HStack(spacing: 10) {
         eyeButton(guide.isVisible, name: "참고 구도") {

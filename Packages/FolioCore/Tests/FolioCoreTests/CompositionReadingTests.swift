@@ -67,9 +67,8 @@ struct CompositionReadingTests {
     let found = c.countedVanishingPoints[0]
     #expect(close(found.position, normalized(vp), within: 0.002))
     #expect(found.role == .horizontal)
-    // 나란한 가로선·세로선은 먼 점 둘로 따로 잡히고, 세로 묶음은 세로 소실점이다.
-    #expect(fits.count == 3)
-    #expect(fits.contains { $0.role == .vertical })
+    // 나란한 세로선은 아주 먼 세로 소실점으로 따로 잡힌다.
+    #expect(fits.contains { $0.role == .vertical && !$0.isCounted })
     let horizon = try! #require(c.horizon)
     #expect(abs(horizon.height - 0.4) < 0.002)
     #expect(abs(horizon.tilt) < 0.2)
@@ -319,7 +318,8 @@ struct CompositionReadingTests {
         VanishingPoint(position: CGPoint(x: 0.8, y: 0.88)),
       ])
     #expect(c.summary == "3분할 · 로우 앵글 · 광각 · 소실점 2개 · 기울기 4°")
-    #expect(ReadComposition(aspect: 1).summary == "3분할 · 눈높이 · 표준 · 소실점 없음 · 기울기 0°")
+    // 찾지 못한 것은 못 찾았다고 적는다.
+    #expect(ReadComposition(aspect: 1).summary == "3분할 · 눈높이 · 표준 · 소실점 못 찾음 · 지평선 못 찾음")
   }
 
   @Test func 고윳값이_가장_작은_고유벡터() {

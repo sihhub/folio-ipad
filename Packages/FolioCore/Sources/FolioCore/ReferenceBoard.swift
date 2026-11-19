@@ -198,7 +198,7 @@ extension FrameAspect {
 /// 참고 구도 한 획. 좌표는 캔버스 px.
 public struct ReferenceStroke: Equatable, Sendable {
   public enum Kind: Sendable, Equatable {
-    case horizon, perspective, vanishingPoint, subject
+    case horizon, perspective, vanishingPoint, subject, building
   }
 
   public var kind: Kind
@@ -223,6 +223,8 @@ public struct ReferenceStroke: Equatable, Sendable {
     case .perspective: return GuideInk(violet, 0.32, 2.5, pencil: false)
     case .vanishingPoint: return GuideInk(violet, 0.8, 4, pencil: false)
     case .subject: return GuideInk(violet, 0.85, 5, pencil: false)
+    // 건물 선은 찾은 직선을 소실점까지 늘인 것이라 원근선보다 조금 진하고 굵게.
+    case .building: return GuideInk(violet, 0.45, 3, pencil: false)
     }
   }
 }
@@ -254,6 +256,15 @@ public func referenceGuideStrokes(_ guide: ReferenceGuide, canvasSize size: CGSi
           ReferenceStroke(
             kind: .vanishingPoint,
             points: [CGPoint(x: p.x, y: p.y - r), CGPoint(x: p.x, y: p.y + r)]))
+      }
+    }
+  }
+  if guide.shows.contains(.buildings) {
+    for (a, b) in c.extendedBuildingLines {
+      let (p, q) = (frame.point(a), frame.point(b))
+      if let (t0, t1) = rectInterval(p, q, canvas), t1 > t0 {
+        strokes.append(
+          ReferenceStroke(kind: .building, points: [lerp2(p, q, t0), lerp2(p, q, t1)]))
       }
     }
   }
@@ -395,10 +406,31 @@ extension SceneSettings {
 }
 
 extension WorldDocument {
-  /// 읽은 구도로 새 세계관 스케치를 맞춘다: 구도선과 참고 구도.
+  /// 읽은 구도로 새 세계관 스케치를 맞춘다: 구도선, 읽은 소실점으로 깐 원근 격자, 참고 구도(건물 선·주인공 자리).
+  /// 격자가 지평선과 소실점 원근선을 긋므로 참고 구도에서는 그 둘을 뺀다 — 같은 선이 두 번 깔리지 않게.
   public mutating func start(from guide: ReferenceGuide) {
     composition = guide.composition.grid
+    var guide = guide
+    if let grid = PerspectiveGrid(reading: guide.composition, canvas: aspect) {
+      perspective = grid
+      guide.shows.subtract([.horizon, .perspective])
+    } else if let horizon = guide.composition.horizon {
+      // 소실점은 못 찾았어도 지평선은 읽었으면 처음 격자를 그 높이에 둔다.
+      let (w, h) = canvasSize
+      let frame = ReferenceFrame(
+        aspect: guide.composition.aspect, canvas: CGSize(width: w, height: h))
+      var grid = PerspectiveGrid.standard
+      grid.horizon = HorizonLine(
+        height: frame.point(CGPoint(x: 0.5, y: horizon.height)).y / Double(h), tilt: horizon.tilt)
+      perspective = grid
+      guide.shows.remove(.horizon)
+    }
     reference = guide
+  }
+
+  /// 깔 원근 격자: 3D 세계로 구도를 잡은 문서는 없고(3D 선이 원근을 그린다), 아니면 저장한 격자나 처음 격자.
+  public var resolvedPerspective: PerspectiveGrid? {
+    blockWorld == nil ? perspective ?? .standard : nil
   }
 }
 

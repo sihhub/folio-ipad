@@ -24,6 +24,8 @@ public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var reference: ReferenceGuide?
   /// 참고 그림 밑깔림 레이어.
   public var underlay: ReferenceUnderlay?
+  /// 2D 원근 격자(명세 5단계 「원근 격자」). 3D 세계로 구도를 잡지 않은 문서에만 깐다 — nil이면 처음 격자.
+  public var perspective: PerspectiveGrid?
 
   public init(
     id: String, name: String, aspect: FrameAspect, composition: CompositionGrid = .thirds,

@@ -79,6 +79,8 @@ nonisolated enum Thumbnailer {
       image = guideImage
     case .world(let world):
       var guideImage = WorldGuideImage.render(world, scale: scale)
+      PerspectiveGridImage.overlay(
+        world.resolvedPerspective, canvas: world.canvasSize, on: &guideImage)
       ReferenceGuideImage.overlay(world.reference, canvas: world.canvasSize, on: &guideImage)
       image = guideImage
     }
