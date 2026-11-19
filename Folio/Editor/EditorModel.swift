@@ -61,6 +61,10 @@ final class EditorModel {
   /// 문서를 열 때마다 올린다 — 이전 문서를 위해 그리던 가이드가 늦게 끝나면 버리기 위해.
   @ObservationIgnored private var pageGeneration = 0
   @ObservationIgnored private var cameraGesture: CameraGesture?
+  /// 원근 격자 고치기(명세 5단계 「원근 격자」). 켜져 있으면 캔버스 위 손동작이 지평선·소실점을 끈다(`PerspectiveEditing.swift`).
+  var isEditingPerspective = false
+  /// 끄는 동안의 격자. 손을 떼면 문서에 넣는다 — 끄는 동안 문서를 고치면 문서를 읽는 화면 전체가 프레임마다 다시 계산된다.
+  var livePerspective: PerspectiveGrid?
 
   init(renderer: Renderer, store: DocumentStore) {
     self.renderer = renderer
@@ -134,6 +138,8 @@ final class EditorModel {
   }
 
   private func didOpenPage() {
+    isEditingPerspective = false
+    livePerspective = nil
     guideIsPreview = false
     cameraGesture = nil
     liveCamera = nil
@@ -503,7 +509,12 @@ final class EditorModel {
       var settings = scene.settings
       if let liveCamera { settings.camera = liveCamera }
       requestGuide(.scene(settings, character.proportions, preview: false))
-    } else if let world {
+    } else if var world {
+      // 격자를 고치는 동안에는 화면 위 겹침이 격자를 따라 그리므로 가이드 그림에서는 뺀다 — 두 겹으로 보이지 않게.
+      if isEditingPerspective {
+        world.perspective = world.resolvedPerspective
+        world.perspective?.isVisible = false
+      }
       requestGuide(.world(world))
     } else {
       requestGuide(.sheet(character.proportions, preview: false))
@@ -549,6 +560,8 @@ final class EditorModel {
         return image
       case .world(let world):
         var image = WorldGuideImage.render(world)
+        PerspectiveGridImage.overlay(
+          world.resolvedPerspective, canvas: world.canvasSize, on: &image)
         ReferenceGuideImage.overlay(world.reference, canvas: world.canvasSize, on: &image)
         return image
       }

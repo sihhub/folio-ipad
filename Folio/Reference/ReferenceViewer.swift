@@ -263,6 +263,8 @@ private struct ReferenceOverlayCanvas: View {
   let bounds: CGRect
 
   static let violet = Color(red: 0.72, green: 0.56, blue: 1)
+  /// 건물 선은 원근선과 가르려고 조금 따뜻한 빛으로.
+  static let building = Color(red: 1, green: 0.78, blue: 0.42)
 
   var body: some View {
     Canvas { ctx, _ in
@@ -302,6 +304,19 @@ private struct ReferenceOverlayCanvas: View {
         }
       }
       stroke(rays, Self.violet.opacity(0.75), width: 1)
+      // 건물 선: 찾은 직선은 진하게, 소실점까지 늘인 부분은 옅게.
+      if !hidden.contains(.buildings), let lines = composition.buildingLines {
+        var found = Path()
+        var extended = Path()
+        for (line, (from, to)) in zip(lines, composition.extendedBuildingLines) {
+          found.move(to: map.view(line.a))
+          found.addLine(to: map.view(line.b))
+          extended.move(to: map.view(from))
+          extended.addLine(to: map.view(to))
+        }
+        stroke(extended, Self.building.opacity(0.45), width: 1)
+        stroke(found, Self.building, width: 2.2)
+      }
       // 지평선은 그림 밖까지 긋는다 — 그림 밖으로 벗어난 지평선도 보고 끌어올 수 있게.
       if !hidden.contains(.horizon), let h = composition.horizon {
         let c = map.horizonCenter(h)
@@ -548,50 +563,100 @@ private struct ReferenceOverlayBar: View {
 
   var body: some View {
     if let reading = model.reading {
-      HStack(spacing: 8) {
-        Menu {
-          Picker(
-            "구도선 종류",
-            selection: Binding(get: { reading.current.grid }, set: { model.setGrid($0) })
-          ) {
-            ForEach(CompositionGrid.allCases, id: \.self) { grid in
-              Text(grid == reading.detected.grid ? "\(grid.label) (읽은 값)" : grid.label).tag(grid)
-            }
-          }
-          Button(
-            reading.shows(.grid) ? "구도선 숨기기" : "구도선 보이기",
-            systemImage: reading.shows(.grid) ? "eye.slash" : "eye"
-          ) { model.toggle(.grid) }
-        } label: {
-          ChipLabel(
-            title: "구도선", value: reading.current.grid.label,
-            systemImage: "squareshape.split.3x3"
-          )
-          .opacity(reading.shows(.grid) ? 1 : 0.55)
+      VStack(spacing: 8) {
+        if let notice = notice(reading.current) {
+          Text(notice)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .floatingPanel(cornerRadius: 14)
         }
-        toggle(.horizon, icon: "line.diagonal")
-        toggle(.perspective, icon: "perspective")
-        toggle(.subject, icon: "scope")
-        Button("자동으로 되돌리기", systemImage: "arrow.counterclockwise") {
-          model.resetToDetected()
+        // 11인치 세로처럼 좁으면 아이콘만 둔다.
+        ViewThatFits(in: .horizontal) {
+          bar(reading, compact: false)
+          bar(reading, compact: true)
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(IconButtonStyle(size: 36))
-        .disabled(!reading.isEdited)
       }
-      .padding(.horizontal, 10)
-      .frame(height: EditorLayout.barHeight)
-      .floatingPanel(cornerRadius: EditorLayout.barHeight / 2)
-      .fixedSize()
     }
   }
 
-  private func toggle(_ overlay: ReferenceOverlay, icon: String) -> some View {
+  /// 찾지 못한 것을 기본값으로 채우지 않고 알린다(명세 「구도 읽기」).
+  private func notice(_ c: ReadComposition) -> String? {
+    let missingPoints = c.countedVanishingPoints.isEmpty
+    let missingHorizon = c.horizon == nil
+    switch (missingPoints, missingHorizon) {
+    case (true, true): return "소실점과 지평선을 찾지 못했습니다 — 「소실점 ▾」에서 직접 찍으세요"
+    case (true, false): return "소실점을 찾지 못했습니다 — 「소실점 ▾ › 소실점 더하기」로 직접 찍으세요"
+    case (false, true): return "지평선을 찾지 못했습니다 — 「소실점 ▾ › 지평선 정하기」로 직접 놓으세요"
+    case (false, false): return nil
+    }
+  }
+
+  private func bar(_ reading: CompositionReading, compact: Bool) -> some View {
+    HStack(spacing: compact ? 6 : 8) {
+      Menu {
+        Picker(
+          "구도선 종류",
+          selection: Binding(get: { reading.current.grid }, set: { model.setGrid($0) })
+        ) {
+          ForEach(CompositionGrid.allCases, id: \.self) { grid in
+            Text(grid == reading.detected.grid ? "\(grid.label) (읽은 값)" : grid.label).tag(grid)
+          }
+        }
+        Button(
+          reading.shows(.grid) ? "구도선 숨기기" : "구도선 보이기",
+          systemImage: reading.shows(.grid) ? "eye.slash" : "eye"
+        ) { model.toggle(.grid) }
+      } label: {
+        ChipLabel(
+          title: "구도선", value: reading.current.grid.label,
+          systemImage: "squareshape.split.3x3", compact: compact
+        )
+        .opacity(reading.shows(.grid) ? 1 : 0.55)
+      }
+      Menu {
+        Button("소실점 더하기", systemImage: "plus.circle") { model.addVanishingPoint() }
+        if reading.current.horizon == nil {
+          Button("지평선 정하기", systemImage: "line.horizontal.3") { model.addHorizon() }
+        }
+        if !reading.current.vanishingPoints.isEmpty {
+          Button("소실점 모두 지우기", systemImage: "trash", role: .destructive) {
+            model.clearVanishingPoints()
+          }
+        }
+      } label: {
+        ChipLabel(
+          title: "소실점", value: "\(reading.current.countedVanishingPoints.count)개",
+          systemImage: "plus.viewfinder", compact: compact)
+      }
+      toggle(.horizon, icon: "line.diagonal", compact: compact)
+      toggle(.perspective, icon: "perspective", compact: compact)
+      toggle(.buildings, icon: "building.2", compact: compact)
+      toggle(.subject, icon: "scope", compact: compact)
+      Button("자동으로 되돌리기", systemImage: "arrow.counterclockwise") {
+        model.resetToDetected()
+      }
+      .labelStyle(.iconOnly)
+      .buttonStyle(IconButtonStyle(size: 36))
+      .disabled(!reading.isEdited)
+    }
+    .padding(.horizontal, 10)
+    .frame(height: EditorLayout.barHeight)
+    .floatingPanel(cornerRadius: EditorLayout.barHeight / 2)
+    .fixedSize()
+  }
+
+  private func toggle(_ overlay: ReferenceOverlay, icon: String, compact: Bool) -> some View {
     let on = model.reading?.shows(overlay) ?? true
     return Button {
       model.toggle(overlay)
     } label: {
-      Label(overlay.label, systemImage: icon)
+      if compact {
+        Label(overlay.label, systemImage: icon).labelStyle(.iconOnly)
+      } else {
+        Label(overlay.label, systemImage: icon)
+      }
     }
     .buttonStyle(PillButtonStyle(prominent: on))
     .accessibilityAddTraits(on ? .isSelected : [])
