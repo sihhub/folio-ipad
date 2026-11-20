@@ -156,7 +156,7 @@ final class ReferenceLibraryModel {
     let image: ReferenceImage
     let index: Int
     let figure: DrawnFigure
-    /// 「약 N등신」.
+    /// 「약 N등신」 — 손으로 눈금을 끌어 잰 사람만(`PoseReading.measuredHeads`).
     let heads: Double?
     /// 카드 그림의 가로 ÷ 세로.
     let aspect: Double
@@ -171,7 +171,7 @@ final class ReferenceLibraryModel {
       return zip(f.figures, f.people).enumerated().map { index, pair in
         let box = figureCardBox(pair.0.box, aspect: f.aspect)
         return FigureCard(
-          image: image, index: index, figure: pair.0, heads: pair.1.heads,
+          image: image, index: index, figure: pair.0, heads: pair.1.measuredHeads,
           aspect: box.height > 0 ? box.width * f.aspect / box.height : 1)
       }
     }
