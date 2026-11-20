@@ -136,9 +136,10 @@ struct ReferenceViewer: View {
     case .character:
       guard let pose = model.pose else { return (nil, false, false) }
       var parts: [String] = []
-      // 짐작하지 못한 등신은 처음 깐 7등신 눈금일 뿐이라 잰 값처럼 보이지 않는다(`PoseReading.heads`).
-      if pose.heads == nil {
-        parts.append("등신 모름 — 눈금을 끌어 맞추세요")
+      // 숫자는 눈금을 끌어 잰 뒤에만 쓴다 — 관절에서 짐작한 등신은 카드처럼 믿을 수 없다(`PoseReading.measuredHeads`).
+      if pose.measuredHeads == nil {
+        parts.append(
+          pose.heads == nil ? "등신 모름 — 눈금을 끌어 맞추세요" : "등신 짐작 — 눈금을 끌어 맞추세요")
       } else if let m = pose.measurement {
         parts.append(
           "\(formatHeight((m.heads * 10).rounded() / 10))등신 · 어깨 \(oneDecimal(m.shoulder)) · 가랑이 \(oneDecimal(m.crotch)) · 무릎 \(oneDecimal(m.knee))"
