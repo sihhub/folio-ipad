@@ -112,7 +112,7 @@ struct ReferenceViewer: View {
     }
   }
 
-  /// 읽은 결과 한 줄. 예: 「6.5등신 · 어깨 5.2 · … · 가까운 포즈 달리기 접지」, 「1점 투시 · 하이 앵글 · 기울기 0°」
+  /// 읽은 결과 한 줄. 예: 「6.5등신 · 어깨 5.2 · … · 가까운 포즈 달리기 접지 · 3/4 30°」, 「1점 투시 · 하이 앵글 · 기울기 0°」
   @ViewBuilder private var summary: some View {
     let line = summaryLine
     if let text = line.text {
@@ -136,7 +136,10 @@ struct ReferenceViewer: View {
     case .character:
       guard let pose = model.pose else { return (nil, false, false) }
       var parts: [String] = []
-      if let m = pose.measurement {
+      // 짐작하지 못한 등신은 처음 깐 7등신 눈금일 뿐이라 잰 값처럼 보이지 않는다(`PoseReading.heads`).
+      if pose.heads == nil {
+        parts.append("등신 모름 — 눈금을 끌어 맞추세요")
+      } else if let m = pose.measurement {
         parts.append(
           "\(formatHeight((m.heads * 10).rounded() / 10))등신 · 어깨 \(oneDecimal(m.shoulder)) · 가랑이 \(oneDecimal(m.crotch)) · 무릎 \(oneDecimal(m.knee))"
         )
@@ -145,7 +148,7 @@ struct ReferenceViewer: View {
         let name =
           match.distance > otherPoseDistance
           ? "그 밖의 자세(가까운 포즈 \(match.motion.label))" : "가까운 포즈 \(match.motion.label)"
-        parts.append("\(name) · 방향 \(Int(match.direction.rounded()))°")
+        parts.append("\(name) · \(directionLabel(match.direction))")
       }
       return (parts.joined(separator: " · "), false, pose.isEdited)
     case .world, .story:

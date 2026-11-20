@@ -350,7 +350,10 @@ nonisolated enum ReferencePreparer {
       kind == nil || (figures == nil && kind != .world) || (reading == nil && kind != .character)
     if needsReading {
       let (hasFigures, hasReading, known) = (figures != nil, reading != nil, kind)
-      let legacy = figures == nil ? await store.legacyPose(bookID: bookID, id: id) : nil
+      // 옛 규칙으로 읽은 사람들은 이미 「참고」 탭 시절의 인물을 옮겨 둔 것이라 그쪽을 쓴다.
+      let outdated = figures == nil ? await store.outdatedFigures(bookID: bookID, id: id) : nil
+      let legacy =
+        figures == nil && outdated == nil ? await store.legacyPose(bookID: bookID, id: id) : nil
       guard
         let result = await Task.detached(
           priority: .utility,
@@ -367,6 +370,7 @@ nonisolated enum ReferencePreparer {
       }
       if var new = result.figures, figures == nil {
         if let legacy { new.adopt(legacy: legacy) }
+        if let outdated { new.adopt(outdated: outdated) }
         try? await store.saveFigures(new, bookID: bookID, id: id)
         figures = new
       }

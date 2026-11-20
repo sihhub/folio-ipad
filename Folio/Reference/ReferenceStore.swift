@@ -158,6 +158,14 @@ actor ReferenceStore {
     }
   }
 
+  /// 읽는 규칙이 바뀌기 전에 읽은 사람들 — 다시 읽을 때 손으로 고친 사람을 옮겨 오려고(`PictureFigures.adopt(outdated:)`).
+  func outdatedFigures(bookID: String, id: String) -> PictureFigures? {
+    decoded(ReferenceImage.figuresFileName, bookID: bookID, id: id).flatMap {
+      (figures: PictureFigures) in
+      figures.version < PictureFigures.currentVersion ? figures : nil
+    }
+  }
+
   func saveFigures(_ figures: PictureFigures, bookID: String, id: String) throws {
     try write(figures, to: ReferenceImage.figuresFileName, bookID: bookID, id: id)
   }
