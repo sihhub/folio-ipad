@@ -48,7 +48,7 @@ extension LayeredDocument {
 
 extension CharacterDocument: LayeredDocument {}
 
-/// 스토리 스케치 하나(명세 4단계 「장면」). 캐릭터와 떨어져 `Stories/<id>/`에 있고, 마네킹 비율을 스스로 지닌다.
+/// 장면 스케치 하나(명세 4단계 「장면」). 캐릭터와 떨어져 `Stories/<id>/`에 있고, 마네킹 비율을 스스로 지닌다.
 /// 형식은 앱 내부용이라 약속에 들지 않는다.
 public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
   /// 앱 안 폴더 이름. 사용자가 고치는 이름(`name`)과 나눠, 이름을 바꿔도 폴더는 그대로 둔다.

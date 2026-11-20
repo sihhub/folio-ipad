@@ -2,7 +2,7 @@ import FolioCore
 import SwiftUI
 
 /// 위쪽 줄 왼쪽(명세 「화면 구성」): 「‹ 책 이름」(책으로 돌아가기)과 지금 스케치 이름.
-/// 다른 스케치로 건너가는 메뉴는 두지 않는다 — 캐릭터·세계관·스토리 스케치는 서로 떨어져 있다(명세 「서재와 책」).
+/// 다른 스케치로 건너가는 메뉴는 두지 않는다 — 캐릭터·세계관·장면 스케치는 서로 떨어져 있다(명세 「서재와 책」).
 struct SketchTitle: View {
   @Bindable var model: EditorModel
   let backTitle: String

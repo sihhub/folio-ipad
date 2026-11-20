@@ -3,25 +3,28 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 책 안의 탭(명세 「서재와 책」). 참고 그림은 따로 탭을 두지 않고 탭마다 「참고 스케치」로 본다(명세 6단계).
+/// 책 안의 탭(명세 「서재와 책」). 참고 그림은 따로 탭을 두지 않고 스케치 탭마다 「참고 스케치」로 본다(명세 6단계).
+/// 스토리 탭은 스케치가 아니라 스토리 파일을 본다(명세 7단계).
 enum BookTab: String, CaseIterable, Identifiable {
-  case characters, worlds, stories
+  case characters, worlds, scenes, story
   var id: Self { self }
 
   var title: String {
     switch self {
     case .characters: "캐릭터 스케치"
     case .worlds: "세계관 스케치"
-    case .stories: "스토리 스케치"
+    case .scenes: "장면 스케치"
+    case .story: "스토리"
     }
   }
 
-  /// 이 탭의 참고 스케치에 놓이는 그림 종류.
-  var referenceKind: ReferenceKind {
+  /// 이 탭의 참고 스케치에 놓이는 그림 종류. 스토리 탭은 참고 스케치가 없다.
+  var referenceKind: ReferenceKind? {
     switch self {
     case .characters: .character
     case .worlds: .world
-    case .stories: .story
+    case .scenes: .story
+    case .story: nil
     }
   }
 }
@@ -51,6 +54,8 @@ final class AppModel {
   var message: String?
   /// 지금 책의 참고 그림(명세 6단계 「참고 스케치」). 뒤에서 읽기를 쥐고 있어 화면을 옮겨도 이어서 읽는다.
   let references = ReferenceLibraryModel()
+  /// 지금 책의 스토리(명세 7단계).
+  let story = StoryModel()
   /// 「가져오기」 폴더를 비우는 중인지 — 앱이 앞으로 올 때마다 부르므로 겹치지 않게.
   @ObservationIgnored private var isImporting = false
   /// 준비되기 전에 들어온 「Folio로 열기」.
@@ -105,6 +110,7 @@ final class AppModel {
     // 「가져오기」 폴더·「Folio로 열기」로 들어온 그림이 이 책으로 온다(명세 6단계).
     UserDefaults.standard.set(id, forKey: Self.lastBookKey)
     await refreshContents()
+    await story.load(bookID: id)
     await references.load(bookID: id)
   }
 
@@ -131,7 +137,7 @@ final class AppModel {
     return await saveLibrary(next) ? nil : "책을 고치지 못했습니다"
   }
 
-  /// 책과 그 안의 스케치(캐릭터·세계관·스토리)를 모두 지운다. 교환 폴더에 추출한 파일은 건드리지 않는다.
+  /// 책과 그 안의 스케치(캐릭터·세계관·장면)와 스토리를 모두 지운다. 교환 폴더에 추출한 파일은 건드리지 않는다.
   func deleteBook(_ id: String) async {
     guard let book = library.book(id) else { return }
     var next = library
@@ -180,7 +186,8 @@ final class AppModel {
     switch tab {
     case .characters: contents.characters
     case .worlds: contents.worlds
-    case .stories: contents.scenes
+    case .scenes: contents.scenes
+    case .story: []
     }
   }
 
@@ -263,8 +270,8 @@ final class AppModel {
     return nil
   }
 
-  /// 스토리 스케치는 캐릭터와 떨어져 `Stories/<id>/`에 저장한다(명세 4단계 「장면」). 마네킹 비율은 이 스토리가 지니고,
-  /// 처음 값은 `proportions`(주지 않으면 0단계 기본값)다 — 몸은 스토리 안의 「몸 ▾」에서 고친다.
+  /// 장면 스케치는 캐릭터와 떨어져 `Stories/<id>/`에 저장한다(명세 4단계 「장면」). 마네킹 비율은 이 장면이 지니고,
+  /// 처음 값은 `proportions`(주지 않으면 0단계 기본값)다 — 몸은 장면 안의 「몸 ▾」에서 고친다.
   /// `motion`·`direction`은 참고 그림 속 자세로 시작할 때(명세 6단계 「이 자세로 시작하기」).
   /// `startingPose`는 포즈에서 시작할 때 — 그 자세와 시작 카메라로 열고, 카메라는 이 비율에 맞춘다.
   func createStory(
@@ -281,12 +288,12 @@ final class AppModel {
     if let startingPose {
       scene.settings = .starting(startingPose, aspect: aspect, proportions: proportions)
     }
-    // 마네킹 크기에 맞춰 카메라를 물리므로 이 스토리의 비율로 잡는다.
+    // 마네킹 크기에 맞춰 카메라를 물리므로 이 장면의 비율로 잡는다.
     if let reference { scene.settings.start(from: reference, proportions: proportions) }
     if let underlay { scene.underlay = ReferenceUnderlay(fileName: underlay.fileName) }
     var next = library
     next.addStory(scene.id, to: book.id)
-    guard await saveLibrary(next) else { return "스토리 스케치를 만들지 못했습니다" }
+    guard await saveLibrary(next) else { return "장면 스케치를 만들지 못했습니다" }
     do {
       if let underlay {
         try await store.writeUnderlay(
@@ -294,7 +301,7 @@ final class AppModel {
       }
       try await store.saveScene(scene, layers: [:])
     } catch {
-      return "스토리 스케치를 만들지 못했습니다: \(error.localizedDescription)"
+      return "장면 스케치를 만들지 못했습니다: \(error.localizedDescription)"
     }
     await open(.scene(scene.id))
     return nil
@@ -304,7 +311,8 @@ final class AppModel {
     switch tab {
     case .characters: ""
     case .worlds: WorldDocument.defaultName(existing: contents.worlds.map(\.name))
-    case .stories: SceneDocument.defaultName(existing: contents.scenes.map(\.name))
+    case .scenes: SceneDocument.defaultName(existing: contents.scenes.map(\.name))
+    case .story: ""
     }
   }
 
@@ -349,7 +357,7 @@ final class AppModel {
     do {
       switch card.ref {
       case .character(let id):
-        // 설정화만 지운다 — 스토리 스케치는 캐릭터와 떨어져 있어 그대로 남는다.
+        // 설정화만 지운다 — 장면 스케치는 캐릭터와 떨어져 있어 그대로 남는다.
         try await store.deleteCharacter(id)
         var next = library
         next.removeCharacter(id)

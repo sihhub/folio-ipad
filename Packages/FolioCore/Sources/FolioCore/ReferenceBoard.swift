@@ -3,7 +3,8 @@ import Foundation
 
 // 명세 6단계 「참고 스케치」 · 「담기」 · 「이 구도로 시작하기」. 형식은 앱 내부용이라 약속에 들지 않는다.
 
-/// 참고 그림의 종류 — 어느 탭(캐릭터·세계관·스토리 스케치)의 참고 스케치에 놓이는지.
+/// 참고 그림의 종류 — 어느 탭(캐릭터·세계관·장면 스케치)의 참고 스케치에 놓이는지. `story`는 장면 스케치다
+/// (탭 이름이 「장면 스케치」였던 때의 값이라, 저장된 파일과 맞추려고 그대로 둔다).
 public enum ReferenceKind: String, Codable, CaseIterable, Sendable, Identifiable {
   case character, world, story
 
@@ -13,12 +14,17 @@ public enum ReferenceKind: String, Codable, CaseIterable, Sendable, Identifiable
     switch self {
     case .character: "캐릭터"
     case .world: "세계관"
-    case .story: "스토리"
+    case .story: "장면"
     }
   }
 
   /// 「가져오기」 안의 하위 폴더 — 거기 넣은 그림은 이 탭으로 들어온다.
   public var importFolderName: String { label }
+
+  /// 탭 이름을 바꾸기 전의 하위 폴더. 처음 열 때 지금 이름으로 바꾸고, 이미 둘 다 있으면 둘 다 읽는다.
+  public var legacyImportFolderNames: [String] {
+    self == .story ? ["스토리"] : []
+  }
 }
 
 /// 담은 그림 하나. 그 책 폴더 안에만 둔다:
@@ -36,7 +42,7 @@ public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
   /// 파일 앱의 「Folio › 가져오기」 폴더.
   public static let importFolderName = "가져오기"
 
-  /// 세계관·스토리 카드 그림(선을 그려 둔 것). 선 그리는 법을 바꾸면 판을 올려 이미 그린 카드를 다시 그리게 한다
+  /// 세계관·장면 카드 그림(선을 그려 둔 것). 선 그리는 법을 바꾸면 판을 올려 이미 그린 카드를 다시 그리게 한다
   /// (세계관 2판: 근거가 있는 소실점만 성긴 부채).
   public static func cardFileName(_ kind: ReferenceKind) -> String {
     kind == .world ? "card-world-2.jpg" : "card-\(kind.rawValue).jpg"
@@ -113,12 +119,12 @@ public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
 
 /// 「가져오기」 맨 위·「Folio로 열기」로 들어온 그림과 「참고」 탭 시절의 그림을 나누는 규칙(명세 「담기」):
 /// 관절 8개 이상인 사람이 그림 높이의 1/3 넘게 서 있으면 캐릭터, 사람이 없거나 작고(1/4 아래) 장소로 읽히면 세계관,
-/// 나머지는 스토리.
+/// 나머지는 장면.
 ///
 /// 장소는 Vision 그림 분류 표지(`placeLabels`) 가운데 하나가 믿음 0.3 이상이면 장소로 본다. 소실점은 쓰지 않는다 — 만화 한
 /// 쪽은 칸 테두리가 소실점처럼 모여 거의 다 장소가 되어 버린다(시험한 만화 쪽 197장 중 140장). 사람 크기는 관절 범위의 높이다.
 /// 실제 참고 그림 423장(사람이 붙인 이름 앞말은 규칙에 쓰지 않고 맞는지 보는 데만 썼다)에서: 인물 그림 113장 → 캐릭터 83 ·
-/// 세계관 11 · 스토리 19, 배경 그림 113장 → 9 · 89 · 15, 만화 쪽 197장 → 5 · 6 · 186.
+/// 세계관 11 · 장면 19, 배경 그림 113장 → 9 · 89 · 15, 만화 쪽 197장 → 5 · 6 · 186.
 public func sortedKind(people: [[PoseJoint: CGPoint]], aspect: Double, labels: [String: Double])
   -> ReferenceKind
 {
@@ -150,7 +156,7 @@ let placeLabels: Set<String> = [
 // MARK: - 카드 아래 한 줄
 
 extension ReadComposition {
-  /// 스토리 참고 카드 아래 한 줄. 예: 「3분할 · 로우 앵글 · 인물 2」
+  /// 장면 참고 카드 아래 한 줄. 예: 「3분할 · 로우 앵글 · 인물 2」
   public func sceneSummary(people: Int) -> String {
     var parts = [grid.label, angle.label]
     if people > 0 { parts.append("인물 \(people)") }
@@ -506,7 +512,7 @@ func perspectiveRays(from v: CGPoint, in canvas: CGRect) -> [ReferenceStroke] {
   }
 }
 
-// MARK: - 스토리 스케치의 처음 카메라
+// MARK: - 장면 스케치의 처음 카메라
 
 extension SceneCameraState {
   /// 읽은 구도에 맞춘 처음 카메라(명세 「이 구도로 시작하기」): 렌즈는 읽은 렌즈, 기울기는 지평선 기울기, 프레임 안 위치는
@@ -564,7 +570,7 @@ extension SceneCameraState {
 }
 
 extension SceneSettings {
-  /// 읽은 구도로 새 스토리 스케치를 맞춘다: 구도선, 참고 구도, 빠른 구도의 앵글·기울기, 처음 카메라.
+  /// 읽은 구도로 새 장면 스케치를 맞춘다: 구도선, 참고 구도, 빠른 구도의 앵글·기울기, 처음 카메라.
   public mutating func start(from guide: ReferenceGuide, proportions: ProportionSet) {
     let c = guide.composition
     composition = c.grid

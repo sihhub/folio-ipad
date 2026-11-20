@@ -1,8 +1,8 @@
 import FolioCore
 import SwiftUI
 
-/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 스케치 · 세계관 스케치 · 스토리 스케치」, 탭마다 그 아래 작은 전환
-/// 「내 스케치 | 참고 스케치」(명세 6단계), 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다.
+/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 스케치 · 세계관 스케치 · 장면 스케치 · 스토리」, 스케치 탭마다 그 아래 작은 전환
+/// 「내 스케치 | 참고 스케치」(명세 6단계), 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다. 스토리 탭은 스토리 파일을 본다(명세 7단계).
 struct BookView: View {
   @Bindable var app: AppModel
   @State private var creating: BookTab?
@@ -18,12 +18,16 @@ struct BookView: View {
   var body: some View {
     VStack(spacing: 0) {
       topBar
-      shelfPicker
-      if showingReferences {
-        ReferenceSketchesView(app: app, kind: app.tab.referenceKind)
-          .id(app.tab)
+      if app.tab == .story {
+        StoryScreen(app: app, story: app.story)
       } else {
-        gallery
+        shelfPicker
+        if showingReferences, let kind = app.tab.referenceKind {
+          ReferenceSketchesView(app: app, kind: kind)
+            .id(app.tab)
+        } else {
+          gallery
+        }
       }
     }
     .background(Theme.background)
@@ -62,7 +66,7 @@ struct BookView: View {
     }
   }
 
-  /// 캐릭터·세계관·스토리 스케치 탭.
+  /// 캐릭터·세계관·장면 스케치 탭.
   private var gallery: some View {
     GeometryReader { geo in
       ScrollView {
@@ -110,8 +114,10 @@ struct BookView: View {
           .lineLimit(1)
       }
       tabs
-      if showingReferences {
-        ReferenceAddMenu(app: app, kind: app.tab.referenceKind)
+      if app.tab == .story {
+        StoryMenu(app: app, story: app.story)
+      } else if showingReferences, let kind = app.tab.referenceKind {
+        ReferenceAddMenu(app: app, kind: kind)
       } else {
         Button("새로 만들기", systemImage: "plus") { creating = app.tab }
           .buttonStyle(PillButtonStyle(prominent: true))
@@ -216,7 +222,7 @@ struct BookView: View {
   private func renameTitle(_ card: SketchCard) -> String {
     switch card.ref {
     case .character: "캐릭터 이름"
-    case .scene: "스토리 스케치 이름"
+    case .scene: "장면 스케치 이름"
     case .world: "세계관 스케치 이름"
     }
   }
@@ -224,7 +230,7 @@ struct BookView: View {
   private var deleteMessage: String {
     guard let card = deleting else { return "" }
     if case .character = card.ref {
-      return "설정화가 지워지고 되돌릴 수 없습니다. 스토리 스케치와 교환 폴더에 추출한 파일은 남습니다."
+      return "설정화가 지워지고 되돌릴 수 없습니다. 장면 스케치와 교환 폴더에 추출한 파일은 남습니다."
     }
     return "그린 그림도 함께 지워지고 되돌릴 수 없습니다."
   }
@@ -249,7 +255,8 @@ struct BookView: View {
     switch tab {
     case .characters: "정면·옆·뒤 설정화 틀(기초선)을 깔고 그 위에 그립니다."
     case .worlds: "기본 세계를 걷거나 돌며 구도를 찾고, 그 시점의 선을 깔아 배경·장소를 그립니다."
-    case .stories: "마네킹 둘레로 카메라를 움직여 장면 구도를 잡습니다. 마네킹의 몸은 스토리 안에서 정합니다."
+    case .scenes: "이야기 속 한 순간(장면·동작·컷신)을 그립니다. 마네킹 둘레로 카메라를 움직여 구도를 잡고, 마네킹의 몸은 장면 안에서 정합니다."
+    case .story: ""
     }
   }
 }
@@ -293,8 +300,8 @@ struct MasonryLayout: Layout {
   }
 }
 
-/// 「새로 만들기」 창. 캐릭터는 이름, 세계관은 이름·화면 비율·기본 세계, 스토리는 이름·화면 비율.
-/// 스토리는 캐릭터를 고르지 않는다 — 마네킹은 0단계 기본값으로 서고, 몸은 스토리 안에서 정한다(명세 4단계 「장면」).
+/// 「새로 만들기」 창. 캐릭터는 이름, 세계관은 이름·화면 비율·기본 세계, 장면은 이름·화면 비율.
+/// 장면은 캐릭터를 고르지 않는다 — 마네킹은 0단계 기본값으로 서고, 몸은 장면 안에서 정한다(명세 4단계 「장면」).
 struct NewSketchSheet: View {
   @Bindable var app: AppModel
   let tab: BookTab
@@ -320,7 +327,7 @@ struct NewSketchSheet: View {
       field
       if tab != .characters { aspectPicker }
       if tab == .worlds { WorldPicker(selection: $worldID) }
-      if tab == .stories {
+      if tab == .scenes {
         Text("마네킹은 기본 몸(7등신 · 보통)으로 섭니다. 만든 뒤 구도 상태의 「몸」에서 등신·체형·과장·비율 프리셋을 고릅니다.")
           .font(.caption).foregroundStyle(Theme.tertiaryText)
           .fixedSize(horizontal: false, vertical: true)
@@ -416,7 +423,8 @@ struct NewSketchSheet: View {
         case .characters: await app.createCharacter(named: name)
         case .worlds:
           await app.createWorld(named: name, aspect: aspect, world: World.named(worldID))
-        case .stories: await app.createStory(named: name, aspect: aspect)
+        case .scenes: await app.createStory(named: name, aspect: aspect)
+        case .story: nil
         }
       working = false
       if let failure {

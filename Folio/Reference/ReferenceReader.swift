@@ -4,7 +4,7 @@ import Foundation
 import Vision
 
 /// 참고 그림 한 장을 읽는다(명세 6단계 「읽기」): 종류가 없으면 자동으로 나누고, 그 종류의 카드에 필요한 것만 읽는다 —
-/// 캐릭터는 사람들, 세계관은 구도, 스토리는 둘 다. iPad 안에서 Vision과 FolioCore 계산으로만 읽는다(외부 서비스 없음).
+/// 캐릭터는 사람들, 세계관은 구도, 장면은 둘 다. iPad 안에서 Vision과 FolioCore 계산으로만 읽는다(외부 서비스 없음).
 nonisolated enum ReferenceReader {
   /// 이보다 믿음이 낮은 관절은 버린다(못 찾은 관절은 인물 읽기가 가장 가까운 포즈로 채운다).
   static let minimumConfidence: Float = 0.3

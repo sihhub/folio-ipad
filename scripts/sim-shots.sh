@@ -23,7 +23,7 @@
 #                                          앱이 창을 90° 돌려 가로 크기로 놓고, shot이 찍은 그림을 바로 세운다(기기는 세로라
 #                                          시스템 상태 막대가 그림 왼쪽 가장자리에 세로로 남는다).
 #   -demoBook <책 이름>                     그 책을 연다(없으면 첫 책).
-#   -demoTab character|world|story         탭을 고른다.
+#   -demoTab character|world|scene|story   탭을 고른다(scene은 장면 스케치, story는 스토리 탭).
 #   -demoReferences                        「참고 스케치」 쪽을 보인다.
 #   -demoPoseFilter <포즈 또는 분류>         캐릭터 참고의 「포즈 ▾」. 포즈 이름(「달리기 접지」)이나 「그 밖의 자세」로 거른다.
 #                                          분류(기본·싸움·일상·감정)는 거르지 않고 그 분류 첫머리로 내린다.
@@ -31,6 +31,10 @@
 #   -demoReference <참고 그림 이름>           그 그림의 큰 그림 보기를 연다. -demoTab이 없으면 그 그림의 탭으로 간다.
 #   -demoFigure <i>                        캐릭터 그림이면 i번째 사람(0부터, 기본 0).
 #   -demoSketch <스케치 이름>                지금 탭의 내 스케치를 편집 화면으로 연다.
+#   -demoStory example                     스토리 탭에서 예시 스토리를 연다(명세 7단계).
+#   -demoStoryLink <파일 이름>               앱 Documents 안의 그 파일을 스토리 파일로 잇는다(잇기·다시 읽기 길을 시험).
+#   -demoStoryView mindmap|flow            스토리 보기를 고른다.
+#   -demoStorySelect <제목>                  그 에피소드(또는 「작품」, 「장:장 제목」)를 골라 상세 판을 연다.
 #   -demoVisionCheck                       준비 신호에 Vision 검사 결과를 적는다: 앱이 쓰는 요청마다 시뮬레이터에서 되는지,
 #                                          CPU로는 되는지, Mac에서 읽어 둔 결과가 있는지(-demoReference 그림, 없으면 첫 그림).
 #   편집 화면 시연(-demo, -demoScene, -demoSceneSetup …, -demoPopover <이름>)도 그대로 받는다.

@@ -14,7 +14,7 @@ enum FigureColors {
   }
 }
 
-/// 스토리 참고의 사람 뼈대 — 보기만 한다(찾은 관절과 손으로 옮긴 관절만).
+/// 장면 참고의 사람 뼈대 — 보기만 한다(찾은 관절과 손으로 옮긴 관절만).
 struct PeopleOverlayCanvas: View {
   let figures: [DrawnFigure]
   let imageRect: CGRect

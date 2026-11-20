@@ -40,7 +40,7 @@ nonisolated enum ReferenceInk {
 nonisolated enum ReferenceCards {
   /// 캐릭터 카드(사람 하나)의 긴 변(px). 13인치 가로 여섯 줄 카드(폭 190pt쯤)를 2배로 또렷하게.
   static let figureLongSide = 760
-  /// 세계관·스토리 카드(그림 전체)의 긴 변. 카드 폭 230pt쯤을 2배로.
+  /// 세계관·장면 카드(그림 전체)의 긴 변. 카드 폭 230pt쯤을 2배로.
   static let pictureLongSide = 720
   static let quality = 0.8
 
@@ -109,9 +109,9 @@ nonisolated enum ReferenceCards {
     stroke(ctx, marked, white, width: 1.6 * unit)
   }
 
-  // MARK: 세계관 · 스토리
+  // MARK: 세계관 · 장면
 
-  /// 그림 전체 카드. 세계관은 지평선·소실점·원근선·건물 선, 스토리는 구도선·지평선·주인공 자리·사람 뼈대.
+  /// 그림 전체 카드. 세계관은 지평선·소실점·원근선·건물 선, 장면은 구도선·지평선·주인공 자리·사람 뼈대.
   static func pictureCard(
     url: URL, kind: ReferenceKind, reading: CompositionReading, figures: PictureFigures?
   ) -> Data? {

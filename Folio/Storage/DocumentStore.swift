@@ -5,7 +5,7 @@ import ImageIO
 /// 갤러리에서 여는 스케치 하나를 가리킨다. id는 종류마다 앱 전체에서 하나라 책 없이도 가리킬 수 있다.
 nonisolated enum SketchRef: Hashable, Sendable {
   case character(String)
-  /// 스토리 스케치(장면). 캐릭터와 떨어져 `Stories/<id>/`에 있다.
+  /// 장면 스케치(장면). 캐릭터와 떨어져 `Stories/<id>/`에 있다.
   case scene(String)
   case world(String)
 }
@@ -14,7 +14,7 @@ nonisolated enum SketchRef: Hashable, Sendable {
 nonisolated struct SketchCard: Identifiable, Hashable, Sendable {
   var ref: SketchRef
   var name: String
-  /// 이름 아래 작은 글씨. 스케치 종류끼리는 묶지 않으므로 스토리 카드에 캐릭터 이름을 적지 않는다.
+  /// 이름 아래 작은 글씨. 스케치 종류끼리는 묶지 않으므로 장면 카드에 캐릭터 이름을 적지 않는다.
   var detail: String? = nil
   var modified: Date
   var thumbnail: URL?
@@ -111,7 +111,7 @@ actor DocumentStore {
     if exists(base) { try fm.removeItem(at: base) }
   }
 
-  // MARK: 장면 (스토리 스케치)
+  // MARK: 장면 (장면 스케치)
 
   func saveScene(
     _ scene: SceneDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil

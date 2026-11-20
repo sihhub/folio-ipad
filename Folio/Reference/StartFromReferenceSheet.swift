@@ -12,7 +12,7 @@ struct ReferenceStartRequest: Sendable {
   var guide: ReferenceGuide
   var bookID: String
   var referenceID: String
-  /// 스토리: 가장 큰 사람의 가장 가까운 포즈와 그렇게 보이는 방향.
+  /// 장면: 가장 큰 사람의 가장 가까운 포즈와 그렇게 보이는 방향.
   var motion: Motion?
   var direction: Double?
 }
@@ -24,14 +24,14 @@ enum ReferenceAction: Sendable {
   case character(name: String, proportions: ProportionSet)
 }
 
-/// 이름·화면 비율·밑깔림을 정해 그 탭의 새 스케치를 만든다 — 세계관 참고는 세계관 스케치, 스토리 참고는 스토리 스케치.
+/// 이름·화면 비율·밑깔림을 정해 그 탭의 새 스케치를 만든다 — 세계관 참고는 세계관 스케치, 장면 참고는 장면 스케치.
 /// 다른 탭의 스케치는 만들지 않는다.
 struct StartFromReferenceSheet: View {
   let image: ReferenceImage
   let bookID: String
   let kind: ReferenceKind
   let guide: ReferenceGuide
-  /// 스토리: 그림 속 가장 큰 사람(마네킹을 그 포즈로 세운다).
+  /// 장면: 그림 속 가장 큰 사람(마네킹을 그 포즈로 세운다).
   var pose: DrawnFigure?
   let onStart: (ReferenceStartRequest) -> Void
   @State private var name = ""
@@ -46,7 +46,7 @@ struct StartFromReferenceSheet: View {
       VStack(alignment: .leading, spacing: 22) {
         VStack(alignment: .leading, spacing: 6) {
           Text("이 구도로 시작하기").font(.title2.weight(.bold)).foregroundStyle(Theme.text)
-          Text(isWorld ? "새 세계관 스케치를 만듭니다." : "새 스토리 스케치를 만듭니다.")
+          Text(isWorld ? "새 세계관 스케치를 만듭니다." : "새 장면 스케치를 만듭니다.")
             .font(.subheadline).foregroundStyle(Theme.secondaryText)
         }
         field
@@ -150,7 +150,7 @@ struct StartFromReferenceSheet: View {
             ?? "마네킹 자세: 그림에서 사람을 찾지 못해 기본 자세"
         )
         .font(.callout).foregroundStyle(Theme.text)
-        Text("마네킹 비율은 기본값으로 서고, 스토리 안의 「몸 ▾」에서 고칩니다.")
+        Text("마네킹 비율은 기본값으로 서고, 장면 안의 「몸 ▾」에서 고칩니다.")
           .font(.caption).foregroundStyle(Theme.tertiaryText)
       }
     }

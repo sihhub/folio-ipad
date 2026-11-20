@@ -5,10 +5,10 @@ import Foundation
 ///     <root>/library.json
 ///     <root>/Characters/<캐릭터 id>/document.json · layers/ · thumbnail.png
 ///     <root>/Worlds/<세계관 id>/document.json · layers/ · thumbnail.png
-///     <root>/Stories/<스토리 id>/document.json · layers/ · thumbnail.png
+///     <root>/Stories/<장면 id>/document.json · layers/ · thumbnail.png
 ///
 /// 책이 생기기 전의 배치(`Characters/…`)를 그대로 두고 `library.json`만 더한다 — 옛 그림 파일을 옮기거나 다시 쓰지 않으려고.
-/// 옛 빌드는 장면(스토리 스케치)을 `Characters/<캐릭터 id>/scenes/<장면 id>/`에 두었다. 서재를 읽을 때 폴더째
+/// 옛 빌드는 장면(장면 스케치)을 `Characters/<캐릭터 id>/scenes/<장면 id>/`에 두었다. 서재를 읽을 때 폴더째
 /// `Stories/`로 옮긴다(`moveCharacterScenes`). 앱 안 폴더라 교환 폴더(약속)와는 상관없다.
 public struct LibraryFolder: Sendable {
   public let root: URL
@@ -55,7 +55,7 @@ public struct LibraryFolder: Sendable {
     documentFolders(in: worldsDir).filter(WorldDocument.isValidID)
   }
 
-  /// 문서가 있는 스토리 스케치 id, 이름 순.
+  /// 문서가 있는 장면 스케치 id, 이름 순.
   public func storyIDs() -> [String] {
     documentFolders(in: storiesDir).filter(SceneDocument.isValidID)
   }
@@ -77,8 +77,8 @@ public struct LibraryFolder: Sendable {
     case recovered(movedAside: URL)
   }
 
-  /// 서재를 읽는다. 없으면 이미 있는 캐릭터·세계관·스토리를 「첫 번째 책」에 담아 만들고 저장한다.
-  /// 그다음 캐릭터에 딸린 옛 장면이 남아 있으면 스토리 스케치로 옮긴다(`moveCharacterScenes`).
+  /// 서재를 읽는다. 없으면 이미 있는 캐릭터·세계관·장면를 「첫 번째 책」에 담아 만들고 저장한다.
+  /// 그다음 캐릭터에 딸린 옛 장면이 남아 있으면 장면 스케치로 옮긴다(`moveCharacterScenes`).
   /// 그 밖의 문서 폴더는 읽기만 한다 — 책은 id로 가리키기만 하므로 그림·레이어 파일을 건드릴 까닭이 없다.
   public func loadLibrary(now: Date = Date()) throws -> (Library, LoadOutcome) {
     try loadLibrary(now: now) { _, _ in true }
@@ -119,12 +119,12 @@ public struct LibraryFolder: Sendable {
 
   /// 옛 장면 하나를 옮기는 단계. 각 단계 뒤에 앱이 꺼져도 다음 실행이 이어서 옮긴다:
   /// - `prepared`: 장면 문서에 그 캐릭터의 비율(과 겹치면 새 id)을 써 넣었다. 다음 실행은 써 넣은 값을 그대로 쓴다.
-  /// - `listed`: 그 캐릭터가 든 책의 스토리 목록에 넣고 서재를 저장했다 — 옮긴 것의 기록. 다시 넣지 않는다.
+  /// - `listed`: 그 캐릭터가 든 책의 장면 목록에 넣고 서재를 저장했다 — 옮긴 것의 기록. 다시 넣지 않는다.
   /// - `moved`: 폴더째 `Stories/<id>/`로 옮겼다(이름만 바뀌어 레이어 PNG는 다시 쓰지 않는다). 옛 자리에 남지 않으므로
   ///   같은 장면을 두 번 옮기지 않는다.
   enum SceneMoveStep: Sendable { case prepared, listed, moved }
 
-  /// 캐릭터에 딸린 옛 장면(`Characters/<캐릭터 id>/scenes/<장면 id>/`)을 한 장면씩 스토리 스케치로 옮긴다.
+  /// 캐릭터에 딸린 옛 장면(`Characters/<캐릭터 id>/scenes/<장면 id>/`)을 한 장면씩 장면 스케치로 옮긴다.
   /// `library`는 늘 디스크에 저장된 서재와 같게 남는다. 옮긴 장면 수를 돌려준다.
   /// 읽지 못한 장면 문서는 그 자리에 그대로 둔다(옛 빌드에서도 보이지 않던 것). 옮기다 실패한 장면은 건너뛰고 다음 실행에 다시 한다.
   /// `continueAfter`는 시험용 — 무언가를 써 넣은 단계 뒤마다 부르고, false를 돌려주면 그 바로 뒤에 앱이 꺼진 것처럼 멈춘다.

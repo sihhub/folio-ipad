@@ -16,7 +16,7 @@ final class EditorModel {
 
   /// 열린 설정화. 장면·세계관이 열려 있는 동안에는 쓰지 않는다 — 장면의 마네킹은 장면이 지닌 비율을 따른다.
   private(set) var character: CharacterDocument
-  /// 열린 장면(스토리 스케치). nil이고 `world`도 nil이면 설정화가 열려 있다.
+  /// 열린 장면(장면 스케치). nil이고 `world`도 nil이면 설정화가 열려 있다.
   private(set) var scene: SceneDocument?
   /// 열린 세계관 스케치.
   private(set) var world: WorldDocument?
@@ -1206,7 +1206,7 @@ final class EditorModel {
 
     var isRenderingGuideForDemo: Bool { guideWorker != nil }
 
-    /// 시연 장면은 정해진 id(`demo-…`)로 서재 밖에 새로 만들어 연다 — 사용자의 스토리 스케치와 섞이거나 지워지지 않게.
+    /// 시연 장면은 정해진 id(`demo-…`)로 서재 밖에 새로 만들어 연다 — 사용자의 장면 스케치와 섞이거나 지워지지 않게.
     /// 실패하면 그 까닭을 돌려준다.
     func openFreshDemoScene(
       _ id: String, name: String, aspect: FrameAspect = .wide,

@@ -58,7 +58,7 @@ struct LibraryView: View {
       }
       Button("취소", role: .cancel) {}
     } message: {
-      Text("책 안의 캐릭터·세계관·스토리 스케치가 모두 지워지고 되돌릴 수 없습니다. 교환 폴더에 추출한 파일은 남습니다.")
+      Text("책 안의 캐릭터·세계관·장면 스케치와 이어 둔 스토리가 모두 지워지고 되돌릴 수 없습니다. 교환 폴더에 추출한 파일과 스토리 파일 원본은 남습니다.")
     }
   }
 
@@ -78,7 +78,7 @@ struct LibraryView: View {
   private var empty: some View {
     VStack(spacing: 14) {
       Text("책 하나가 작품(세계) 하나입니다").font(.headline).foregroundStyle(Theme.text)
-      Text("새 책을 만들고, 그 안에 캐릭터·세계관·스토리 스케치를 그립니다.")
+      Text("새 책을 만들고, 그 안에 캐릭터·세계관·장면 스케치를 그리고 스토리를 정리해 봅니다.")
         .font(.subheadline).foregroundStyle(Theme.secondaryText)
       Button("새 책") { editing = BookDraft() }
         .buttonStyle(PillButtonStyle(prominent: true))
@@ -128,7 +128,7 @@ struct LibraryView: View {
 
   private func countLine(_ book: Book) -> String {
     guard let c = app.counts[book.id] else { return " " }
-    return "캐릭터 \(c.characters) · 세계관 \(c.worlds) · 스토리 \(c.stories)"
+    return "캐릭터 \(c.characters) · 세계관 \(c.worlds) · 장면 \(c.stories)"
   }
 
   private func open(_ book: Book, from frame: CGRect) {

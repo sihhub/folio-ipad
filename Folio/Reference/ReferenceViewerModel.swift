@@ -7,7 +7,7 @@ import UIKit
 /// 닫을 때 카드의 선을 다시 그린다.
 /// - 캐릭터: 그림 속 사람 하나 — 그 사람 둘레를 크게 보이고 관절·등신 눈금을 고친다.
 /// - 세계관: 지평선·소실점을 고친다.
-/// - 스토리: 구도선 종류·지평선·주인공 자리를 고친다. 사람 뼈대는 보기만 한다(사람은 캐릭터 참고에서 고친다).
+/// - 장면: 구도선 종류·지평선·주인공 자리를 고친다. 사람 뼈대는 보기만 한다(사람은 캐릭터 참고에서 고친다).
 @Observable
 final class ReferenceViewerModel: Identifiable {
   let image: ReferenceImage
@@ -95,7 +95,7 @@ final class ReferenceViewerModel: Identifiable {
     saveSoon(delay: .zero)
   }
 
-  // MARK: 구도 고치기(세계관 · 스토리)
+  // MARK: 구도 고치기(세계관 · 장면)
 
   /// 끄는 동안 — 화면만 바꾸고, 손을 떼면 `commit`으로 저장한다.
   func update(_ change: (inout ReadComposition) -> Void) {
@@ -259,6 +259,6 @@ final class ReferenceViewerModel: Identifiable {
     return ReferenceGuide(name: image.name, composition: reading.current, shows: shows)
   }
 
-  /// 스토리: 그림에 사람이 있으면 가장 큰 사람의 가장 가까운 포즈로 마네킹을 세운다(명세 「이 구도로 시작하기」).
+  /// 장면: 그림에 사람이 있으면 가장 큰 사람의 가장 가까운 포즈로 마네킹을 세운다(명세 「이 구도로 시작하기」).
   var startingPose: DrawnFigure? { kind == .story ? figures?.figures.first : nil }
 }

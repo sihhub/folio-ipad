@@ -229,12 +229,16 @@ actor ReferenceStore {
 
   // MARK: 가져오기 폴더 · Folio로 열기
 
-  /// 파일 앱에 「Folio › 가져오기」와 그 안의 「캐릭터」·「세계관」·「스토리」가 늘 보이게 만들어 둔다.
+  /// 파일 앱에 「Folio › 가져오기」와 그 안의 「캐릭터」·「세계관」·「장면」이 늘 보이게 만들어 둔다.
   func prepareImportFolder() {
     for kind in ReferenceKind.allCases {
-      try? fm.createDirectory(
-        at: folder.importDir.appending(path: kind.importFolderName, directoryHint: .isDirectory),
-        withIntermediateDirectories: true)
+      let dir = folder.importDir.appending(path: kind.importFolderName, directoryHint: .isDirectory)
+      // 탭 이름이 바뀌기 전 폴더(「스토리」)는 지금 이름으로 옮긴다 — 안에 넣어 둔 그림째. 이미 둘 다 있으면 둘 다 읽는다.
+      for legacy in kind.legacyImportFolderNames where !exists(dir) {
+        let old = folder.importDir.appending(path: legacy, directoryHint: .isDirectory)
+        if exists(old) { try? fm.moveItem(at: old, to: dir) }
+      }
+      try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
     }
   }
 
@@ -246,8 +250,10 @@ actor ReferenceStore {
   /// 맨 위는 자동으로 나누고(nil), 종류 폴더는 그 탭으로.
   private func importSources() -> [(dir: URL, kind: ReferenceKind?)] {
     [(folder.importDir, nil)]
-      + ReferenceKind.allCases.map {
-        (folder.importDir.appending(path: $0.importFolderName, directoryHint: .isDirectory), $0)
+      + ReferenceKind.allCases.flatMap { kind in
+        ([kind.importFolderName] + kind.legacyImportFolderNames).map {
+          (folder.importDir.appending(path: $0, directoryHint: .isDirectory), kind)
+        }
       }
   }
 

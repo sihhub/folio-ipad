@@ -177,7 +177,7 @@ final class ReferenceLibraryModel {
     }
   }
 
-  /// 세계관·스토리 참고 스케치의 카드: 담은 순서(최근 것이 먼저).
+  /// 세계관·장면 참고 스케치의 카드: 담은 순서(최근 것이 먼저).
   func pictures(_ kind: ReferenceKind) -> [ReferenceImage] {
     images.filter { $0.kind == kind && readIDs.contains($0.id) }
   }

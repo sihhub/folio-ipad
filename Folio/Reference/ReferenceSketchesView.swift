@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// 탭마다의 「참고 스케치」(명세 6단계): 그 탭의 가이드 선이 이미 그려진 실제 그림 카드의 엇갈린 갤러리.
 /// - 캐릭터: 그림 속 사람 하나가 카드 하나. 가장 가까운 포즈의 분류별로 놓고, 위쪽 「포즈 ▾」로 한 포즈만 걸러 본다.
-/// - 세계관·스토리: 그림 전체가 카드 하나. 담은 순서로 놓는다.
+/// - 세계관·장면: 그림 전체가 카드 하나. 담은 순서로 놓는다.
 /// 끌어다 놓기는 어디서나 되고 지금 탭으로 들어간다. 카드를 길게 눌러 이름 바꾸기 · 옮기기 · 삭제.
 struct ReferenceSketchesView: View {
   @Bindable var app: AppModel
@@ -49,7 +49,7 @@ struct ReferenceSketchesView: View {
       GeometryReader { geo in
         ScrollView {
           // 캐릭터 카드는 사람 하나라 작아도 몸이 읽힌다: 11인치 세로에서 네 줄, 13인치 가로에서 여섯 줄.
-          // 세계관·스토리는 그림 전체라 다른 탭의 스케치 카드와 같은 폭.
+          // 세계관·장면는 그림 전체라 다른 탭의 스케치 카드와 같은 폭.
           let width = kind == .character ? 186.0 : 230
           let columns = max(2, Int((geo.size.width - 48 + 16) / width))
           if isEmpty {
@@ -213,7 +213,7 @@ struct ReferenceSketchesView: View {
     .accessibilityAction { open(image) }
   }
 
-  /// 카드 아래 한 줄: 세계관 「1점 투시 · 하이 앵글」, 스토리 「3분할 · 로우 앵글 · 인물 2」.
+  /// 카드 아래 한 줄: 세계관 「1점 투시 · 하이 앵글」, 장면 「3분할 · 로우 앵글 · 인물 2」.
   private func summary(_ image: ReferenceImage) -> String? {
     guard let reading = library.readings[image.id] else { return nil }
     return kind == .world
