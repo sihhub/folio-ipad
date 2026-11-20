@@ -1,19 +1,45 @@
 import CoreGraphics
 import Foundation
 
-// 명세 6단계 「참고 보드」와 「이 구도로 시작하기」. 형식은 앱 내부용이라 약속에 들지 않는다.
+// 명세 6단계 「참고 스케치」 · 「담기」 · 「이 구도로 시작하기」. 형식은 앱 내부용이라 약속에 들지 않는다.
 
-/// 참고 보드에 담은 그림 하나. 그 책 폴더 안에만 둔다:
+/// 참고 그림의 종류 — 어느 탭(캐릭터·세계관·스토리 스케치)의 참고 스케치에 놓이는지.
+public enum ReferenceKind: String, Codable, CaseIterable, Sendable, Identifiable {
+  case character, world, story
+
+  public var id: Self { self }
+
+  public var label: String {
+    switch self {
+    case .character: "캐릭터"
+    case .world: "세계관"
+    case .story: "스토리"
+    }
+  }
+
+  /// 「가져오기」 안의 하위 폴더 — 거기 넣은 그림은 이 탭으로 들어온다.
+  public var importFolderName: String { label }
+}
+
+/// 담은 그림 하나. 그 책 폴더 안에만 둔다:
 ///
-///     <root>/Books/<책 id>/References/<그림 id>/reference.json · original.<확장자> · thumbnail.jpg · reading.json · pose.json
+///     <root>/Books/<책 id>/References/<그림 id>/reference.json · original.<확장자> · thumbnail.jpg
+///         · reading.json(구도) · figures.json(사람들) · pose.json(「참고」 탭 시절에 고친 인물) · 카드 그림
 public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
   public static let metadataFileName = "reference.json"
   public static let readingFileName = "reading.json"
-  /// 인물 읽기(명세 「캐릭터 그림 읽기」).
+  /// 「참고」 탭 시절의 인물 읽기(그림에 한 사람). 손으로 고쳤으면 `figures.json`의 그 사람 자리로 옮겨 쓴다.
   public static let poseFileName = "pose.json"
+  /// 사람 여럿 읽기(명세 「캐릭터 그림 읽기」).
+  public static let figuresFileName = "figures.json"
   public static let thumbnailFileName = "thumbnail.jpg"
   /// 파일 앱의 「Folio › 가져오기」 폴더.
   public static let importFolderName = "가져오기"
+
+  /// 세계관·스토리 카드 그림(선을 그려 둔 것).
+  public static func cardFileName(_ kind: ReferenceKind) -> String { "card-\(kind.rawValue).jpg" }
+  /// 캐릭터 카드 그림 — 그림 속 사람 하나(`figures.json`의 순서).
+  public static func figureCardFileName(_ index: Int) -> String { "card-figure-\(index).jpg" }
 
   /// 폴더 이름. 이름(`name`)을 바꿔도 그대로다.
   public var id: String
@@ -26,10 +52,12 @@ public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
   public var height: Int
   /// 담은 파일 바이트의 SHA-256 — 같은 그림을 두 번 담지 않으려고.
   public var contentHash: String
+  /// 어느 탭의 참고인지. 「참고」 탭 시절에 담은 그림은 없다(nil) — 처음 읽을 때 자동으로 나눈다.
+  public var kind: ReferenceKind?
 
   public init(
     id: String = Book.makeID(), name: String, addedAt: Date, fileName: String, width: Int,
-    height: Int, contentHash: String
+    height: Int, contentHash: String, kind: ReferenceKind? = nil
   ) {
     self.id = id
     self.name = name
@@ -38,6 +66,7 @@ public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
     self.width = width
     self.height = height
     self.contentHash = contentHash
+    self.kind = kind
   }
 
   /// 가로 ÷ 세로.
@@ -75,8 +104,64 @@ public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
   }
 }
 
+// MARK: - 자동으로 나누기
+
+/// 「가져오기」 맨 위·「Folio로 열기」로 들어온 그림과 「참고」 탭 시절의 그림을 나누는 규칙(명세 「담기」):
+/// 관절 8개 이상인 사람이 그림 높이의 1/3 넘게 서 있으면 캐릭터, 사람이 없거나 작고(1/4 아래) 장소로 읽히면 세계관,
+/// 나머지는 스토리.
+///
+/// 장소는 Vision 그림 분류 표지(`placeLabels`) 가운데 하나가 믿음 0.3 이상이면 장소로 본다. 소실점은 쓰지 않는다 — 만화 한
+/// 쪽은 칸 테두리가 소실점처럼 모여 거의 다 장소가 되어 버린다(시험한 만화 쪽 197장 중 140장). 사람 크기는 관절 범위의 높이다.
+/// 실제 참고 그림 423장(사람이 붙인 이름 앞말은 규칙에 쓰지 않고 맞는지 보는 데만 썼다)에서: 인물 그림 113장 → 캐릭터 83 ·
+/// 세계관 11 · 스토리 19, 배경 그림 113장 → 9 · 89 · 15, 만화 쪽 197장 → 5 · 6 · 186.
+public func sortedKind(people: [[PoseJoint: CGPoint]], aspect: Double, labels: [String: Double])
+  -> ReferenceKind
+{
+  let tallest =
+    largestFigures(people, aspect: aspect).compactMap { jointBox($0)?.height }.max() ?? 0
+  if tallest > characterFigureHeight { return .character }
+  let place = labels.contains { placeLabels.contains($0.key) && $0.value >= placeConfidence }
+  return tallest < smallFigureHeight && place ? .world : .story
+}
+
+/// 캐릭터로 보는 사람 높이(그림 높이에 대한 몫, 관절 범위).
+let characterFigureHeight = 1.0 / 3
+/// 세계관으로 볼 때 「작은」 사람 높이.
+let smallFigureHeight = 0.25
+let placeConfidence = 0.3
+/// 장소(풍경·건물·실내)를 뜻하는 Vision 그림 분류 표지.
+let placeLabels: Set<String> = [
+  "outdoor", "land", "sky", "blue_sky", "night_sky", "structure", "building", "cityscape",
+  "skyscraper", "house_single", "castle", "ruins", "tower", "belltower", "clock_tower",
+  "lighthouse",
+  "bridge", "arch", "roof", "fence", "stairs", "alley", "street", "road", "dirt_road", "railroad",
+  "train_station", "storefront", "interior_room", "interior_shop", "living_room", "dining_room",
+  "bedroom", "kitchen_room", "bathroom_room", "classroom", "airport", "parking_lot", "park",
+  "garden", "greenhouse", "farm", "rice_field", "forest", "foliage", "grass", "tree", "hill",
+  "mountain", "canyon", "cliff", "cave", "desert", "rocks", "island", "beach", "shore", "ocean",
+  "lake", "river", "waterfall", "wetland", "waterways", "water_body", "snow", "window", "portal",
+]
+
+// MARK: - 카드 아래 한 줄
+
+extension ReadComposition {
+  /// 세계관 참고 카드 아래 한 줄. 예: 「1점 투시 · 하이 앵글」
+  public var perspectiveSummary: String {
+    let count = min(countedVanishingPoints.count, 3)
+    let points = count == 0 ? "소실점 못 찾음" : "\(count)점 투시"
+    return [points, angle.label].joined(separator: " · ")
+  }
+
+  /// 스토리 참고 카드 아래 한 줄. 예: 「3분할 · 로우 앵글 · 인물 2」
+  public func sceneSummary(people: Int) -> String {
+    var parts = [grid.label, angle.label]
+    if people > 0 { parts.append("인물 \(people)") }
+    return parts.joined(separator: " · ")
+  }
+}
+
 extension LibraryFolder {
-  /// 책마다의 폴더(참고 보드). 캐릭터·세계관 문서는 책과 상관없이 따로 둔다(명세 「서재와 책」).
+  /// 책마다의 폴더(참고 그림). 캐릭터·세계관 문서는 책과 상관없이 따로 둔다(명세 「서재와 책」).
   public var booksDir: URL { root.appending(path: "Books", directoryHint: .isDirectory) }
 
   /// 파일 앱에 보이는 「가져오기」 폴더.

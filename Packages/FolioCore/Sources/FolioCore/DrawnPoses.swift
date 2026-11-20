@@ -1,8 +1,9 @@
 import CoreGraphics
 import Foundation
 
-// 명세 6단계 「그림 포즈」. 참고 그림 속 사람을 가장 가까운 포즈별로 모은다. 사람 찾기(Vision)와 카드 그림 자르기는 앱이 하고,
-// 여기서는 사람 고르기 · 맞추기 · 「그 밖의 자세」 가르기 · 카드 상자 · 갤러리 순서를 계산한다. 형식은 앱 내부용이라 약속에 들지 않는다.
+// 명세 6단계 「참고 스케치」의 캐릭터 카드와 「캐릭터 그림 읽기」. 참고 그림 속 사람을 가장 가까운 포즈별로 모은다. 사람 찾기
+// (Vision)와 카드 그림 자르기는 앱이 하고, 여기서는 사람 고르기 · 맞추기 · 「그 밖의 자세」 가르기 · 카드 상자 · 갤러리 순서를
+// 계산한다. 형식은 앱 내부용이라 약속에 들지 않는다.
 
 /// 그림 한 장에서 카드로 만드는 사람 수(큰 사람부터).
 public let drawnFiguresPerPicture = 4
@@ -75,13 +76,13 @@ public struct DrawnFigure: Codable, Equatable, Sendable {
   }
 
   /// 보기 화면과 같은 계산(`PoseReading.motionMatch`)으로 맞춘다. 견줄 관절이 모자라면 nil.
-  public init?(reading: PoseReading, pitch: Double, roll: Double, isEdited: Bool) {
+  /// 카메라 높이각·기울기는 보지 않는다 — 캐릭터 참고 스케치는 구도를 읽지 않는다.
+  public init?(reading: PoseReading) {
     let joints = reading.matchingJoints
-    guard let match = reading.motionMatch(pitch: pitch, roll: roll), let box = jointBox(joints)
-    else { return nil }
+    guard let match = reading.motionMatch(), let box = jointBox(joints) else { return nil }
     self.init(
       joints: joints, box: box, motion: match.motion, direction: match.direction,
-      distance: match.distance, isEdited: isEdited)
+      distance: match.distance, isEdited: reading.isEdited)
   }
 
   /// 맞춘 포즈가 이 사람을 설명하지 못하는지.
@@ -194,35 +195,7 @@ public func figureCardBox(_ box: CGRect, aspect: Double) -> CGRect {
 
 // MARK: - 그림 한 장
 
-/// 맞출 때 본 것. 이것이 바뀌면 Vision을 다시 돌리지 않고 다시 맞춘다.
-public struct FigureMatchBasis: Codable, Equatable, Sendable {
-  /// 구도 읽기가 짐작한 카메라 높이각·기울기(읽은 적이 없으면 0) — 보기 화면의 「가까운 모션」과 같게.
-  public var pitch: Double
-  public var roll: Double
-  /// 「캐릭터 그림 읽기」에서 손으로 고친 인물(고친 적이 없으면 nil). 겹침 켜고 끄기는 맞추기와 상관없어 비워 둔다.
-  public var edited: PoseReading?
-
-  public init(pitch: Double = 0, roll: Double = 0, edited: PoseReading? = nil) {
-    self.pitch = pitch
-    self.roll = roll
-    self.edited = edited.map {
-      var pose = $0
-      pose.hiddenOverlays = []
-      return pose
-    }
-  }
-
-  /// 그 그림의 인물 읽기(`pose.json`)와 구도 읽기(`reading.json`)에서.
-  public init(pose: PoseReading?, composition: ReadComposition?) {
-    let pitch = composition.flatMap { c in c.horizon.map { cameraPitch(horizon: $0, lens: c.lens) }
-    }
-    self.init(
-      pitch: pitch ?? 0, roll: composition?.horizon?.tilt ?? 0,
-      edited: pose?.isEdited == true ? pose : nil)
-  }
-}
-
-/// 참고 그림 한 장의 그림 포즈(그 그림 폴더의 `figures.json`).
+/// 참고 그림 한 장의 사람들(그 그림 폴더의 `figures.json`) — 캐릭터 참고 스케치에서 사람 하나가 카드 하나다.
 public struct PictureFigures: Codable, Equatable, Sendable {
   /// 읽는 규칙을 바꾸면 올린다 — 낮은 것은 다시 읽는다.
   public static let currentVersion = 1
@@ -230,51 +203,53 @@ public struct PictureFigures: Codable, Equatable, Sendable {
   public var version: Int
   /// 그림 가로 ÷ 세로.
   public var aspect: Double
-  /// Vision이 찾은 사람(`largestFigures`). 손으로 고쳐도 그대로 둔다 — 고친 것을 되돌리면 다시 이것으로 맞춘다.
-  public var detected: [[PoseJoint: CGPoint]]
-  public var basis: FigureMatchBasis
-  /// 카드가 되는 사람(큰 사람부터). 손으로 고친 사람은 그 사람 자리에 고친 관절로 들어간다.
-  public var figures: [DrawnFigure]
+  /// 카드가 되는 사람(큰 사람부터 최대 4명). 손으로 고친 관절·눈금도 여기에 둔다.
+  public private(set) var people: [PoseReading]
+  /// 사람마다 가장 가까운 포즈(`people`과 같은 순서). 고칠 때마다 그 사람만 다시 맞춘다.
+  public private(set) var figures: [DrawnFigure]
 
   /// Vision이 찾은 사람 모두(관절 수와 상관없이)를 받아 고르고 맞춘다.
-  public init(people: [[PoseJoint: CGPoint]], aspect: Double, basis: FigureMatchBasis) {
+  public init(detected people: [[PoseJoint: CGPoint]], aspect: Double) {
     version = Self.currentVersion
     self.aspect = aspect
-    detected = largestFigures(people, aspect: aspect)
-    self.basis = basis
-    figures = []
-    figures = matched()
-  }
-
-  public func rematched(_ basis: FigureMatchBasis) -> PictureFigures {
-    var copy = self
-    copy.basis = basis
-    copy.figures = copy.matched()
-    return copy
-  }
-
-  private func matched() -> [DrawnFigure] {
-    var result = detected.compactMap {
-      DrawnFigure(
-        reading: PoseReading(detected: $0, aspect: aspect), pitch: basis.pitch, roll: basis.roll,
-        isEdited: false)
+    self.people = largestFigures(people, aspect: aspect).map {
+      PoseReading(detected: $0, aspect: aspect)
     }
-    guard let edited = basis.edited,
-      let figure = DrawnFigure(
-        reading: edited, pitch: basis.pitch, roll: basis.roll, isEdited: true)
-    else { return result }
-    // 손으로 고친 사람은 Vision이 찾은 같은 사람(관절 범위가 가장 많이 겹치는 사람) 자리에 넣는다. 찾은 사람이 없거나
-    // 겹치는 사람이 없으면(Vision이 놓친 사람을 손으로 찍었다) 사용자가 고른 사람이라 맨 앞에 둔다.
-    let overlaps = result.map { overlap($0.box, figure.box) }
+    figures = []
+    figures = self.people.map(Self.figure)
+  }
+
+  /// 손으로 고친 그 사람을 저장하고 다시 맞춘다.
+  public mutating func update(_ index: Int, to reading: PoseReading) {
+    guard people.indices.contains(index) else { return }
+    people[index] = reading
+    figures[index] = Self.figure(reading)
+  }
+
+  /// 「참고」 탭 시절에 손으로 고친 인물(`pose.json`, 그림에 한 사람)을 그 사람 자리에 넣는다 — Vision이 찾은 같은 사람
+  /// (관절 범위가 가장 많이 겹치는 사람)이 없으면 사용자가 손으로 찍은 사람이라 맨 앞에 둔다. 고친 적이 없으면 그대로다.
+  public mutating func adopt(legacy pose: PoseReading) {
+    guard pose.isEdited, let box = jointBox(pose.matchingJoints) else { return }
+    let overlaps = figures.map { overlap($0.box, box) }
     if let best = overlaps.indices.max(by: { overlaps[$0] < overlaps[$1] }),
       overlaps[best] >= Self.sameFigureOverlap
     {
-      result[best] = figure
+      update(best, to: pose)
     } else {
-      result.insert(figure, at: 0)
-      result = Array(result.prefix(drawnFiguresPerPicture))
+      people.insert(pose, at: 0)
+      figures.insert(Self.figure(pose), at: 0)
+      people = Array(people.prefix(drawnFiguresPerPicture))
+      figures = Array(figures.prefix(drawnFiguresPerPicture))
     }
-    return result
+  }
+
+  /// 견줄 수 없어도(관절이 한 점에 몰려 크기가 0) 카드는 남기고 「그 밖의 자세」로 둔다. 차이 4는 몸 크기를 1로 둔 모양끼리
+  /// 날 수 있는 가장 큰 차이다(JSON에 무한대는 쓸 수 없다).
+  private static func figure(_ reading: PoseReading) -> DrawnFigure {
+    DrawnFigure(reading: reading)
+      ?? DrawnFigure(
+        joints: reading.joints, box: jointBox(reading.joints) ?? .zero, motion: .stand,
+        direction: 0, distance: 4, isEdited: reading.isEdited)
   }
 
   /// 두 관절 범위가 이만큼(작은 쪽 넓이에 대한 겹친 넓이) 겹치면 같은 사람으로 본다. 고친 관절은 못 찾은 팔다리까지

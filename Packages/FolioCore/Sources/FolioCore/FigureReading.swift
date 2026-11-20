@@ -100,7 +100,8 @@ public struct PoseReading: Codable, Equatable, Sendable {
     self.aspect = aspect
     self.detected = detected
     let joints = completedJoints(detected, aspect: aspect)
-    let marks = estimatedMarks(joints, aspect: aspect)
+    let marks = estimatedMarks(
+      joints, aspect: aspect, heads: estimatedHeads(detected, aspect: aspect))
     initialJoints = joints
     initialMarks = marks
     self.joints = joints
@@ -120,6 +121,15 @@ public struct PoseReading: Codable, Equatable, Sendable {
   }
 
   public var measurement: HeightMeasurement? { measureHeights(marks, aspect: aspect) }
+
+  /// 카드 아래 「약 N등신」에 쓰는 등신: 눈금을 손으로 고쳤으면 잰 값, 아니면 찾은 관절에서 짐작한 값.
+  /// 다리나 목을 못 찾아 짐작할 수 없었으면 nil(처음 깐 7등신 눈금은 손으로 맞출 출발점일 뿐이다).
+  public var heads: Double? {
+    guard marks != initialMarks || estimatedHeads(detected, aspect: aspect) != nil else {
+      return nil
+    }
+    return measurement?.heads
+  }
 
   public var actionLine: [CGPoint] { FolioCore.actionLine(joints, aspect: aspect) }
 }
@@ -474,9 +484,99 @@ func completedJoints(_ detected: [PoseJoint: CGPoint], aspect: Double) -> [PoseJ
   return result
 }
 
-/// 관절에서 등신 표시 점을 짐작한다: 어깨·가랑이(고관절)·무릎은 좌우 관절 높이의 가운데, 머리 끝·턱·발바닥은
-/// 7등신 마네킹에서 코·발목과의 거리 비를 빌려 온다. 점은 몸 왼쪽(화면)에 세로로 줄 세운다 — 관절 손잡이와 겹치지 않게.
-func estimatedMarks(_ joints: [PoseJoint: CGPoint], aspect: Double) -> [HeightMark: CGPoint] {
+// MARK: - 등신 짐작
+
+/// 몇 등신인지 관절에서 짐작한다(명세 「등신 재기」). 머리가 클수록(등신이 작을수록) 코~목이 몸에 견줘 길다:
+/// 머리 하나는 코~목 거리로, 몸은 코·목·골반·다리 관절을 이은 길이로 재고, 그 비를 우리 마네킹(차렷, 3~9등신)에서 같은 식으로
+/// 잰 비와 견준다. 코~목은 몸 축(목→골반) 방향 성분만 잰다 — 옆모습에서 코가 앞으로 나온 만큼은 머리 크기가 아니라서.
+/// 다리는 접혀도 길이가 같도록 마디 길이를 더하고, 긴 쪽 다리를 쓴다. 코·목·골반(또는 고관절)·한쪽 다리(고관절·무릎·발목)가
+/// 없으면 짐작하지 않는다(nil).
+public func estimatedHeads(_ joints: [PoseJoint: CGPoint], aspect: Double) -> Double? {
+  guard let body = bodyLengths(joints.mapValues { CGPoint(x: $0.x * aspect, y: $0.y) }) else {
+    return nil
+  }
+  return HeadsTable.shared.heads(ratio: body.length / body.head)
+}
+
+/// 머리 하나(코~목, 몸 축 성분)와 몸(코부터 발목까지 이은) 길이.
+private func bodyLengths(_ p: [PoseJoint: CGPoint]) -> (head: Double, length: Double)? {
+  func distance(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(a.x - b.x, a.y - b.y) }
+  let hips = [p[.leftHip], p[.rightHip]].compactMap { $0 }
+  let root =
+    p[.root]
+    ?? (hips.count == 2
+      ? CGPoint(x: (hips[0].x + hips[1].x) / 2, y: (hips[0].y + hips[1].y) / 2) : nil)
+  guard let nose = p[.nose], let neck = p[.neck], let root else { return nil }
+  let torso = distance(neck, root)
+  guard torso > 1e-9 else { return nil }
+  let axis = CGPoint(x: (root.x - neck.x) / torso, y: (root.y - neck.y) / torso)
+  let head = (neck.x - nose.x) * axis.x + (neck.y - nose.y) * axis.y
+  let legs = [
+    (PoseJoint.leftHip, PoseJoint.leftKnee, PoseJoint.leftAnkle),
+    (.rightHip, .rightKnee, .rightAnkle),
+  ]
+  .compactMap { hip, knee, ankle -> Double? in
+    guard let h = p[hip], let k = p[knee], let a = p[ankle] else { return nil }
+    return distance(h, k) + distance(k, a)
+  }
+  guard head > 1e-9, let leg = legs.max() else { return nil }
+  return (Double(head), Double(head) + torso + leg)
+}
+
+/// 우리 마네킹(차렷, 정면)을 3~9등신으로 세워 잰 몸÷머리 비와, 머리 끝·발바닥 자리.
+private final class HeadsTable: Sendable {
+  static let shared = HeadsTable()
+
+  struct Row: Sendable {
+    var heads: Double
+    var ratio: Double
+    /// 코~목(몸 축 성분, 머리 배수) — 그림의 머리 하나 길이를 이것으로 나눠 머리 단위를 얻는다.
+    var head: Double
+    /// 머리 끝이 코보다 위에 있는 거리(머리 배수).
+    var top: Double
+  }
+
+  let rows: [Row]
+
+  init() {
+    rows = stride(from: 3.0, through: 9.0, by: 0.5).compactMap { heads in
+      let body = Skeleton(proportions: .defaults(heads: heads)).pose(.attention)
+      let points = projectedJoints(body, direction: 0, pitch: 0)
+      guard let lengths = bodyLengths(points) else { return nil }
+      let topY = -simd_dot(body.headTop, Vec3(0, 1, 0))
+      return Row(
+        heads: heads, ratio: lengths.length / lengths.head, head: lengths.head,
+        top: points[.nose]!.y - topY)
+    }
+  }
+
+  /// 비에 맞는 줄(이웃한 두 줄 사이는 곧게 잇는다). 마네킹 범위(3~9등신) 밖은 끝 값으로 둔다.
+  func row(ratio: Double) -> Row {
+    let sorted = rows.sorted { $0.ratio < $1.ratio }
+    guard let first = sorted.first, let last = sorted.last else {
+      return Row(heads: Format.headsDefault, ratio: ratio, head: 1, top: 0.5)
+    }
+    if ratio <= first.ratio { return first }
+    if ratio >= last.ratio { return last }
+    let i = sorted.firstIndex { $0.ratio >= ratio }!
+    let (a, b) = (sorted[i - 1], sorted[i])
+    let t = (ratio - a.ratio) / (b.ratio - a.ratio)
+    func mix(_ x: Double, _ y: Double) -> Double { x + (y - x) * t }
+    return Row(
+      heads: mix(a.heads, b.heads), ratio: ratio, head: mix(a.head, b.head), top: mix(a.top, b.top))
+  }
+
+  func heads(ratio: Double) -> Double { row(ratio: ratio).heads }
+}
+
+/// 관절에서 등신 표시 점을 짐작한다: 어깨·가랑이(고관절)·무릎은 좌우 관절 높이의 가운데에 놓는다.
+/// 등신을 짐작했으면(`estimatedHeads`) 머리 하나를 코~목 길이로 재어 머리 끝·턱을 놓고, 발바닥은 머리 끝에서 그 등신만큼
+/// 아래에 둔다 — 앉거나 웅크린 사람도 눈금이 짐작한 등신을 그대로 보이게. 짐작하지 못했으면 머리 끝·턱·발바닥은 7등신 마네킹에서
+/// 코·발목과의 거리 비를 빌려 온다. 점은 몸 왼쪽(화면)에 세로로 줄 세운다 — 관절 손잡이와 겹치지 않게.
+func estimatedMarks(_ joints: [PoseJoint: CGPoint], aspect: Double, heads: Double? = nil)
+  -> [HeightMark: CGPoint]
+{
+  if let heads, let marks = scaledMarks(joints, aspect: aspect, heads: heads) { return marks }
   let body = Skeleton(proportions: .defaults(heads: 7)).pose(.attention)
   let model = projectedJoints(body, direction: 0, pitch: 0)
   let modelNose = model[.nose]!.y
@@ -502,6 +602,36 @@ func estimatedMarks(_ joints: [PoseJoint: CGPoint], aspect: Double) -> [HeightMa
     .headTop: CGPoint(x: left, y: nose + topRatio * s),
     .chin: CGPoint(x: left, y: nose + chinRatio * s),
     .sole: CGPoint(x: left, y: nose + soleRatio * s),
+  ]
+  if let v = y(.leftShoulder, .rightShoulder) { marks[.shoulder] = CGPoint(x: left, y: v) }
+  if let v = y(.leftHip, .rightHip) { marks[.crotch] = CGPoint(x: left, y: v) }
+  if let v = y(.leftKnee, .rightKnee) { marks[.knee] = CGPoint(x: left, y: v) }
+  return marks
+}
+
+/// 짐작한 등신으로 놓은 표시 점. 머리 단위는 그림의 코~목(몸 축 성분)을 그 등신 마네킹의 코~목으로 나눈 것이다.
+private func scaledMarks(_ joints: [PoseJoint: CGPoint], aspect: Double, heads: Double)
+  -> [HeightMark: CGPoint]?
+{
+  guard let nose = joints[.nose],
+    let body = bodyLengths(joints.mapValues { CGPoint(x: $0.x * aspect, y: $0.y) })
+  else { return nil }
+  let row = HeadsTable.shared.row(ratio: body.length / body.head)
+  let unit = body.head / row.head
+  let top = nose.y - row.top * unit
+  let xs = joints.values.map(\.x)
+  let left = max((xs.min() ?? 0.5) - 0.08 / aspect, 0.03)
+  func y(_ a: PoseJoint, _ b: PoseJoint) -> Double? {
+    switch (joints[a], joints[b]) {
+    case (let p?, let q?): (p.y + q.y) / 2
+    case (let p?, nil), (nil, let p?): p.y
+    default: nil
+    }
+  }
+  var marks: [HeightMark: CGPoint] = [
+    .headTop: CGPoint(x: left, y: top),
+    .chin: CGPoint(x: left, y: top + unit),
+    .sole: CGPoint(x: left, y: top + heads * unit),
   ]
   if let v = y(.leftShoulder, .rightShoulder) { marks[.shoulder] = CGPoint(x: left, y: v) }
   if let v = y(.leftHip, .rightHip) { marks[.crotch] = CGPoint(x: left, y: v) }

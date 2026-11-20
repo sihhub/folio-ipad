@@ -126,25 +126,25 @@ struct DrawnPosesTests {
       person(.straightPunch, direction: 120, x: 0.3, height: 0.7),
       person(.sit, direction: 300, x: 0.75, height: 0.4),
     ]
-    let figures = PictureFigures(people: people, aspect: aspect, basis: FigureMatchBasis())
+    let figures = PictureFigures(detected: people, aspect: aspect)
     #expect(figures.version == PictureFigures.currentVersion)
-    #expect(figures.figures.count == 2)
+    #expect(figures.people.count == 2 && figures.figures.count == 2)
     let first = figures.figures[0]
     #expect(first.motion == .straightPunch && first.direction == 120 && first.distance < 1e-9)
     #expect(figures.figures[1].motion == .sit && figures.figures[1].direction == 300)
     #expect(!first.isOther && first.group == .fight && figures.figures[1].group == .daily)
     #expect(!first.isEdited)
     #expect(first.box == jointBox(people[0]))
+    #expect(figures.people[0].detected == people[0])
   }
 
   @Test func 맞춘_포즈가_설명하지_못하는_사람은_그_밖의_자세다() throws {
-    // 누운 사람: 선 자세를 그림에서 90° 눕혔다(포즈 라이브러리에 눕는 자세는 없다).
+    // 누운 사람: 선 자세를 그림에서 90° 눕혔다(포즈 40개에 눕는 자세는 없다).
     let standing = person(.stand, direction: 0, height: 0.5)
     let lying = standing.mapValues { p in
       CGPoint(x: 0.5 + (p.y - 0.5) / aspect, y: 0.5 - (p.x - 0.5) * aspect)
     }
-    let figures = PictureFigures(people: [lying], aspect: aspect, basis: FigureMatchBasis())
-    let figure = try #require(figures.figures.first)
+    let figure = try #require(PictureFigures(detected: [lying], aspect: aspect).figures.first)
     #expect(figure.distance > otherPoseDistance)
     #expect(figure.isOther && figure.group == .other)
     // 마네킹을 본 그대로에 관절을 조금 흔든 사람은 맞춘 포즈에 남는다.
@@ -153,65 +153,119 @@ struct DrawnPosesTests {
       let w = Double((i * 37) % 7 - 3) * 0.003
       wobbly[joint] = CGPoint(x: wobbly[joint]!.x + w, y: wobbly[joint]!.y - w)
     }
-    let near = try #require(
-      PictureFigures(people: [wobbly], aspect: aspect, basis: FigureMatchBasis()).figures.first)
+    let near = try #require(PictureFigures(detected: [wobbly], aspect: aspect).figures.first)
     #expect(!near.isOther && near.motion == .run)
   }
 
   // MARK: 손으로 고친 사람
 
-  @Test func 손으로_고친_사람은_그_사람_자리에_고친_관절로_다시_맞춘다() throws {
+  @Test func 손으로_고친_사람은_저장하고_다시_맞춘다() throws {
     let vision = [person(.run, x: 0.3, height: 0.7), person(.sit, x: 0.78, height: 0.4)]
-    var pose = PoseReading(detected: vision[1], aspect: aspect)
+    var figures = PictureFigures(detected: vision, aspect: aspect)
+    var pose = figures.people[1]
     // 앉은 사람을 손으로 「쪼그려 앉기」로 고쳤다.
     let squat = person(.squat, direction: 300, x: 0.78, height: 0.4)
     pose.joints = squat
-    pose.hiddenOverlays = [.heights]
-    let basis = FigureMatchBasis(pose: pose, composition: nil)
-    #expect(basis.edited?.hiddenOverlays == [])
-    let figures = PictureFigures(people: vision, aspect: aspect, basis: basis)
-    #expect(figures.figures.count == 2)
+    figures.update(1, to: pose)
     #expect(!figures.figures[0].isEdited && figures.figures[0].motion == .run)
     let edited = figures.figures[1]
     #expect(edited.isEdited && edited.motion == .squat && edited.joints == squat)
+    #expect(figures.people[1] == pose)
     // 고친 것을 되돌리면 Vision이 찾은 사람으로 돌아간다.
     pose.reset()
-    let back = figures.rematched(FigureMatchBasis(pose: pose, composition: nil))
-    #expect(back.basis.edited == nil)
-    #expect(back.figures == PictureFigures(people: vision, aspect: aspect, basis: .init()).figures)
+    figures.update(1, to: pose)
+    #expect(figures.figures == PictureFigures(detected: vision, aspect: aspect).figures)
   }
 
-  @Test func Vision이_놓친_사람을_손으로_찍으면_맨_앞에_더한다() throws {
+  @Test func 참고_탭_시절에_고친_인물은_그_사람_자리에_넣는다() throws {
+    let vision = [person(.run, x: 0.3, height: 0.7), person(.sit, x: 0.78, height: 0.4)]
+    var figures = PictureFigures(detected: vision, aspect: aspect)
+    var pose = PoseReading(detected: vision[1], aspect: aspect)
+    // 고치지 않은 옛 인물 읽기는 아무것도 바꾸지 않는다.
+    figures.adopt(legacy: pose)
+    #expect(figures == PictureFigures(detected: vision, aspect: aspect))
+    pose.joints = person(.squat, direction: 300, x: 0.78, height: 0.4)
+    figures.adopt(legacy: pose)
+    #expect(figures.people.count == 2)
+    #expect(figures.figures[1].isEdited && figures.figures[1].motion == .squat)
+    #expect(!figures.figures[0].isEdited)
+  }
+
+  @Test func Vision이_놓친_사람을_손으로_찍었으면_맨_앞에_더한다() throws {
     let vision = (0..<4).map { person(.stand, x: 0.12 + Double($0) * 0.25, y: 0.3, height: 0.25) }
+    var figures = PictureFigures(detected: vision, aspect: aspect)
     var pose = PoseReading(detected: [:], aspect: aspect)
     pose.joints = person(.wave, x: 0.5, y: 0.8, height: 0.3)
-    let figures = PictureFigures(
-      people: vision, aspect: aspect, basis: FigureMatchBasis(pose: pose, composition: nil))
+    figures.adopt(legacy: pose)
     #expect(figures.figures.count == drawnFiguresPerPicture)
     #expect(figures.figures[0].isEdited && figures.figures[0].motion == .wave)
     #expect(figures.figures.dropFirst().allSatisfy { !$0.isEdited })
   }
 
-  @Test func 고치지_않은_인물_읽기와_구도는_맞추기_바탕이_된다() {
-    let pose = PoseReading(detected: person(.run), aspect: aspect)
-    #expect(FigureMatchBasis(pose: pose, composition: nil) == FigureMatchBasis())
-    var composition = ReadComposition(aspect: aspect)
-    composition.horizon = HorizonLine(height: 0.8, tilt: 6)
-    let basis = FigureMatchBasis(pose: nil, composition: composition)
-    #expect(basis.roll == 6)
-    #expect(basis.pitch == cameraPitch(horizon: composition.horizon!, lens: composition.lens))
-    #expect(basis.edited == nil)
-  }
-
   @Test func 저장했다_읽으면_같다() throws {
-    var pose = PoseReading(detected: person(.sit, x: 0.7, height: 0.4), aspect: aspect)
+    var figures = PictureFigures(
+      detected: [person(.run, x: 0.3), person(.sit, x: 0.7, height: 0.4)], aspect: aspect)
+    var pose = figures.people[1]
     pose.joints[.leftWrist] = CGPoint(x: 0.6, y: 0.3)
-    let figures = PictureFigures(
-      people: [person(.run, x: 0.3), person(.sit, x: 0.7, height: 0.4)], aspect: aspect,
-      basis: FigureMatchBasis(pitch: 10, roll: -3, edited: pose))
+    pose.hiddenOverlays = [.heights]
+    figures.update(1, to: pose)
     let read = try JSONDecoder().decode(
       PictureFigures.self, from: JSONEncoder().encode(figures))
     #expect(read == figures)
+  }
+
+  // MARK: 등신 짐작
+
+  @Test func 마네킹_관절에서_그_등신을_짐작한다() throws {
+    for heads in [3.0, 4, 5, 6.5, 7, 8, 9] {
+      for (motion, direction) in [(Motion.attention, 0.0), (.stand, 45), (.walk, 90)] {
+        let joints = figureJoints(
+          motion, direction: direction, aspect: aspect, proportions: .defaults(heads: heads))
+        let found = try #require(estimatedHeads(joints, aspect: aspect))
+        #expect(abs(found - heads) < 0.5)
+        // 처음 깐 눈금은 짐작한 등신을 그대로 잰다.
+        let reading = PoseReading(detected: joints, aspect: aspect)
+        #expect(abs((reading.heads ?? 0) - found) < 1e-6)
+      }
+    }
+  }
+
+  @Test func 다리나_목을_못_찾으면_등신을_짐작하지_않는다() {
+    let upper = person(.wave).filter {
+      ![.leftKnee, .rightKnee, .leftAnkle, .rightAnkle].contains($0.key)
+    }
+    #expect(estimatedHeads(upper, aspect: aspect) == nil)
+    var reading = PoseReading(detected: upper, aspect: aspect)
+    #expect(reading.heads == nil)
+    // 눈금을 손으로 고치면 그 값을 쓴다.
+    reading.marks[.sole] = CGPoint(x: reading.marks[.sole]!.x, y: reading.marks[.sole]!.y + 0.05)
+    #expect(reading.heads != nil)
+  }
+
+  // MARK: 자동으로 나누기
+
+  @Test func 큰_사람이_있으면_캐릭터_작은_사람과_장소면_세계관_나머지는_스토리() {
+    let tall = person(.stand, height: 0.6)
+    let small = person(.walk, height: 0.15)
+    let middle = person(.walk, height: 0.3)
+    let place = ["outdoor": 0.8, "sky": 0.5]
+    #expect(sortedKind(people: [small, tall], aspect: aspect, labels: place) == .character)
+    #expect(sortedKind(people: [small], aspect: aspect, labels: place) == .world)
+    #expect(sortedKind(people: [], aspect: aspect, labels: ["interior_room": 0.4]) == .world)
+    #expect(sortedKind(people: [middle], aspect: aspect, labels: place) == .story)
+    #expect(sortedKind(people: [], aspect: aspect, labels: ["art": 0.9, "outdoor": 0.2]) == .story)
+    // 관절이 8개보다 적은 큰 사람은 캐릭터로 치지 않는다.
+    let few = tall.filter { $0.key.isLeft }
+    #expect(sortedKind(people: [few], aspect: aspect, labels: place) == .world)
+  }
+
+  @Test func 카드_아래_한_줄() {
+    var c = ReadComposition(aspect: aspect, grid: .thirds, horizon: HorizonLine(height: 0.85))
+    c.vanishingPoints = [VanishingPoint(position: CGPoint(x: 0.5, y: 0.85))]
+    #expect(c.perspectiveSummary == "1점 투시 · \(c.angle.label)")
+    #expect(c.sceneSummary(people: 2) == "3분할 · \(c.angle.label) · 인물 2")
+    #expect(c.sceneSummary(people: 0) == "3분할 · \(c.angle.label)")
+    #expect(ReadComposition(aspect: aspect).perspectiveSummary.hasPrefix("소실점 못 찾음"))
   }
 
   // MARK: 카드 상자
