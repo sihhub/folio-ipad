@@ -278,7 +278,7 @@ struct PoseDetailSheet: View {
     let (motion, aspect) = (motion, aspect)
     Task {
       let failure = await app.createStory(
-        named: motion.label, aspect: aspect, characterID: characterID, startingPose: motion)
+        named: motion.label, aspect: aspect, startingPose: motion)
       working = false
       if let failure {
         error = failure

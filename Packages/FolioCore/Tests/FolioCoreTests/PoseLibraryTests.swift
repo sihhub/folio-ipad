@@ -99,7 +99,7 @@ struct PoseCatalogTests {
 
   @Test func 저장된_옛_장면을_통째로_읽어도_모션이_그대로다() throws {
     for (raw, motion, _) in Self.legacy {
-      var scene = SceneDocument.new(name: "장면 1", characterID: "a")
+      var scene = SceneDocument.new(name: "장면 1")
       scene.settings.motion = motion
       var object =
         try JSONSerialization.jsonObject(with: JSONEncoder().encode(scene)) as! [String: Any]

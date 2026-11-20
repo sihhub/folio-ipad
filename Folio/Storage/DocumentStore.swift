@@ -2,10 +2,11 @@ import FolioCore
 import Foundation
 import ImageIO
 
-/// 갤러리에서 여는 스케치 하나를 가리킨다. 캐릭터 id는 앱 전체에서 하나라 책 없이도 가리킬 수 있다.
+/// 갤러리에서 여는 스케치 하나를 가리킨다. id는 종류마다 앱 전체에서 하나라 책 없이도 가리킬 수 있다.
 nonisolated enum SketchRef: Hashable, Sendable {
   case character(String)
-  case scene(characterID: String, id: String)
+  /// 스토리 스케치(장면). 캐릭터와 떨어져 `Stories/<id>/`에 있다.
+  case scene(String)
   case world(String)
 }
 
@@ -13,8 +14,8 @@ nonisolated enum SketchRef: Hashable, Sendable {
 nonisolated struct SketchCard: Identifiable, Hashable, Sendable {
   var ref: SketchRef
   var name: String
-  /// 이름 아래 작은 글씨(장면이면 캐릭터 이름).
-  var detail: String?
+  /// 이름 아래 작은 글씨. 스케치 종류끼리는 묶지 않으므로 스토리 카드에 캐릭터 이름을 적지 않는다.
+  var detail: String? = nil
   var modified: Date
   var thumbnail: URL?
   /// 가로 ÷ 세로. 썸네일을 읽기 전에 갤러리 자리를 잡으려고 미리 안다.
@@ -102,10 +103,6 @@ actor DocumentStore {
       document.id = new
       try? writeJSON(document, to: dir(new))
     }
-    for scene in scenes(characterID: new) {
-      guard let base = folder.sceneDir(characterID: new, id: scene.id) else { continue }
-      try? writeJSON(scene, to: base)
-    }
   }
 
   func deleteCharacter(_ id: String) throws {
@@ -114,62 +111,38 @@ actor DocumentStore {
     if exists(base) { try fm.removeItem(at: base) }
   }
 
-  // MARK: 장면
-
-  /// 그 캐릭터의 장면들, 이름 순.
-  func scenes(characterID: String) -> [SceneDocument] {
-    guard CharacterDocument.isValidID(characterID) else { return [] }
-    let base = folder.scenesDir(characterID)
-    let items = (try? fm.contentsOfDirectory(atPath: fsPath(base))) ?? []
-    return items.compactMap { id -> SceneDocument? in
-      guard SceneDocument.isValidID(id),
-        let json = try? Data(contentsOf: base.appending(path: "\(id)/document.json")),
-        var scene = try? JSONDecoder().decode(SceneDocument.self, from: json), scene.id == id
-      else { return nil }
-      scene.characterID = characterID
-      return scene
-    }
-    .sorted {
-      switch $0.name.localizedStandardCompare($1.name) {
-      case .orderedAscending: true
-      case .orderedDescending: false
-      case .orderedSame: $0.id < $1.id
-      }
-    }
-  }
+  // MARK: 장면 (스토리 스케치)
 
   func saveScene(
     _ scene: SceneDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
   ) throws {
-    guard let base = folder.sceneDir(characterID: scene.characterID, id: scene.id) else {
-      throw CocoaError(.fileWriteInvalidFileName)
-    }
+    guard let base = folder.storyDir(scene.id) else { throw CocoaError(.fileWriteInvalidFileName) }
     let size = scene.canvasSize
     try write(
       scene, layers: layers, keep: scene.layers, width: size.width, height: size.height,
       thumbnail: thumbnail, in: base)
   }
 
-  func loadScene(characterID: String, id: String) -> (SceneDocument, [UUID: Data])? {
-    guard let base = folder.sceneDir(characterID: characterID, id: id),
-      var loaded = read(SceneDocument.self, in: base)
-    else { return nil }
-    // 캐릭터 이름을 바꾸면 장면 폴더째 옮겨지므로, 장면이 가리키는 캐릭터는 들어 있는 폴더로 맞춘다.
-    loaded.0.characterID = characterID
+  func loadScene(_ id: String) -> (SceneDocument, [UUID: Data])? {
+    guard let base = folder.storyDir(id), var loaded = read(SceneDocument.self, in: base) else {
+      return nil
+    }
+    // 폴더 이름이 곧 id다 — 저장이 다른 폴더로 가지 않게.
+    loaded.0.id = id
     return loaded
   }
 
   /// 열려 있지 않은 장면의 이름만 바꾼다(그림 파일은 건드리지 않는다).
-  func renameScene(characterID: String, id: String, to name: String) throws {
-    guard let base = folder.sceneDir(characterID: characterID, id: id) else { return }
+  func renameScene(_ id: String, to name: String) throws {
+    guard let base = folder.storyDir(id) else { return }
     let file = base.appending(path: "document.json")
     var scene = try JSONDecoder().decode(SceneDocument.self, from: Data(contentsOf: file))
     scene.name = name
     try writeJSON(scene, to: base)
   }
 
-  func deleteScene(characterID: String, id: String) throws {
-    guard let base = folder.sceneDir(characterID: characterID, id: id) else { return }
+  func deleteScene(_ id: String) throws {
+    guard let base = folder.storyDir(id), exists(base) else { return }
     try fm.removeItem(at: base)
   }
 
@@ -209,7 +182,7 @@ actor DocumentStore {
   private func documentDir(_ ref: SketchRef) -> URL? {
     switch ref {
     case .character: nil
-    case .scene(let characterID, let id): folder.sceneDir(characterID: characterID, id: id)
+    case .scene(let id): folder.storyDir(id)
     case .world(let id): folder.worldDir(id)
     }
   }
@@ -241,18 +214,9 @@ actor DocumentStore {
   func contents(of book: Book) -> BookContents {
     var contents = BookContents()
     for id in book.characterIDs where characterExists(id) {
-      let base = dir(id)
       let front = Thumbnail.sheetRect(painted: [])
       contents.characters.append(
-        card(.character(id), name: id, detail: nil, base: base, aspect: front.width / front.height))
-      for scene in scenes(characterID: id) {
-        guard let sceneBase = folder.sceneDir(characterID: id, id: scene.id) else { continue }
-        let (w, h) = scene.canvasSize
-        contents.scenes.append(
-          card(
-            .scene(characterID: id, id: scene.id), name: scene.name, detail: id, base: sceneBase,
-            aspect: Double(w) / Double(h)))
-      }
+        card(.character(id), name: id, base: dir(id), aspect: front.width / front.height))
     }
     for id in book.worldIDs {
       guard let base = folder.worldDir(id),
@@ -261,7 +225,16 @@ actor DocumentStore {
       else { continue }
       let (w, h) = world.canvasSize
       contents.worlds.append(
-        card(.world(id), name: world.name, detail: nil, base: base, aspect: Double(w) / Double(h)))
+        card(.world(id), name: world.name, base: base, aspect: Double(w) / Double(h)))
+    }
+    for id in book.storyIDs {
+      guard let base = folder.storyDir(id),
+        let json = try? Data(contentsOf: base.appending(path: "document.json")),
+        let scene = try? JSONDecoder().decode(SceneDocument.self, from: json)
+      else { continue }
+      let (w, h) = scene.canvasSize
+      contents.scenes.append(
+        card(.scene(id), name: scene.name, base: base, aspect: Double(w) / Double(h)))
     }
     let recentFirst = { (a: SketchCard, b: SketchCard) in a.modified > b.modified }
     contents.characters.sort(by: recentFirst)
@@ -279,12 +252,9 @@ actor DocumentStore {
     case .character(let id):
       guard let document = load(id)?.0 else { return nil }
       (base, layers, guide) = (dir(id), document.layers, .sheet(document.proportions))
-    case .scene(let characterID, let id):
-      guard let sceneBase = folder.sceneDir(characterID: characterID, id: id),
-        let scene = loadScene(characterID: characterID, id: id)?.0
-      else { return nil }
-      let proportions = load(characterID)?.0.proportions ?? .defaults(heads: Format.headsDefault)
-      (base, layers, guide) = (sceneBase, scene.layers, .scene(scene.settings, proportions))
+    case .scene(let id):
+      guard let sceneBase = folder.storyDir(id), let scene = loadScene(id)?.0 else { return nil }
+      (base, layers, guide) = (sceneBase, scene.layers, .scene(scene.settings, scene.proportions))
     case .world(let id):
       guard let worldBase = folder.worldDir(id), let world = loadWorld(id)?.0 else { return nil }
       (base, layers, guide) = (worldBase, world.layers, .world(world))
@@ -303,9 +273,9 @@ actor DocumentStore {
   }
 
   /// 썸네일이 있으면 그 크기(파일 머리만 읽는다)로, 없으면 문서 모양으로 자리를 잡는다.
-  private func card(
-    _ ref: SketchRef, name: String, detail: String?, base: URL, aspect fallback: Double
-  ) -> SketchCard {
+  private func card(_ ref: SketchRef, name: String, base: URL, aspect fallback: Double)
+    -> SketchCard
+  {
     let url = base.appending(path: Thumbnail.fileName)
     let thumbnail = exists(url) ? url : nil
     var aspect = fallback
@@ -317,8 +287,7 @@ actor DocumentStore {
       aspect = w / h
     }
     return SketchCard(
-      ref: ref, name: name, detail: detail, modified: modified(base), thumbnail: thumbnail,
-      aspect: aspect)
+      ref: ref, name: name, modified: modified(base), thumbnail: thumbnail, aspect: aspect)
   }
 
   /// 마지막으로 저장한 때. 저장할 때마다 document.json을 새로 쓴다.

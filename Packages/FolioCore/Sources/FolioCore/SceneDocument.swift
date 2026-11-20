@@ -48,12 +48,14 @@ extension LayeredDocument {
 
 extension CharacterDocument: LayeredDocument {}
 
-/// 캐릭터에 딸린 장면 하나(명세 4단계). 형식은 앱 내부용이라 약속에 들지 않는다.
+/// 스토리 스케치 하나(명세 4단계 「장면」). 캐릭터와 떨어져 `Stories/<id>/`에 있고, 마네킹 비율을 스스로 지닌다.
+/// 형식은 앱 내부용이라 약속에 들지 않는다.
 public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
   /// 앱 안 폴더 이름. 사용자가 고치는 이름(`name`)과 나눠, 이름을 바꿔도 폴더는 그대로 둔다.
   public var id: String
   public var name: String
-  public var characterID: String
+  /// 마네킹 비율(등신·체형·과장·고친 값). 캐릭터를 고쳐도 장면이 바뀌지 않게 값으로 지닌다.
+  public var proportions: ProportionSet
   public var settings: SceneSettings
   /// 구도 잡기 · 그리기.
   public var mode: SceneMode
@@ -65,13 +67,13 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var underlay: ReferenceUnderlay?
 
   public init(
-    id: String, name: String, characterID: String, settings: SceneSettings,
-    mode: SceneMode = .framing, layers: [LayerInfo], activeLayerID: UUID,
-    guideVisible: Bool = true, guideOpacity: Double = 1
+    id: String, name: String, proportions: ProportionSet = .defaults(heads: Format.headsDefault),
+    settings: SceneSettings, mode: SceneMode = .framing, layers: [LayerInfo],
+    activeLayerID: UUID, guideVisible: Bool = true, guideOpacity: Double = 1
   ) {
     self.id = id
     self.name = name
-    self.characterID = characterID
+    self.proportions = proportions
     self.settings = settings
     self.mode = mode
     self.layers = layers
@@ -81,15 +83,20 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, name, characterID, settings, mode, layers, activeLayerID, guideVisible, guideOpacity
+    case id, name, proportions, settings, mode, layers, activeLayerID, guideVisible, guideOpacity
     case underlay
   }
 
+  /// 캐릭터에 딸려 있던 옛 장면에는 `proportions`가 없다(대신 `characterID`가 있었다) — 0단계 기본값으로 읽는다.
+  /// 옛 장면은 처음 실행할 때 그 캐릭터의 비율을 넣어 옮기므로(`LibraryFolder.moveCharacterScenes`), 여기 기본값은
+  /// 그 캐릭터 문서마저 읽지 못했을 때만 쓰인다.
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decode(String.self, forKey: .id)
     name = try c.decode(String.self, forKey: .name)
-    characterID = try c.decode(String.self, forKey: .characterID)
+    proportions =
+      try c.decodeIfPresent(ProportionSet.self, forKey: .proportions)
+      ?? .defaults(heads: Format.headsDefault)
     settings = try c.decode(SceneSettings.self, forKey: .settings)
     // 상태가 들어오기 전 장면은 이미 그 구도 위에 그리던 것이라 그리기로 연다(명세 「구도 잡기와 그리기」).
     mode = try c.decodeIfPresent(SceneMode.self, forKey: .mode) ?? .drawing
@@ -100,20 +107,41 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
     underlay = try c.decodeIfPresent(ReferenceUnderlay.self, forKey: .underlay)
   }
 
-  /// 새 장면은 구도 잡기로 열린다.
-  public static func new(name: String, characterID: String, aspect: FrameAspect = .wide)
-    -> SceneDocument
-  {
+  /// 새 장면은 구도 잡기로 열린다. 비율은 주지 않으면 0단계 기본값이다.
+  public static func new(
+    name: String, aspect: FrameAspect = .wide,
+    proportions: ProportionSet = .defaults(heads: Format.headsDefault)
+  ) -> SceneDocument {
     let first = LayerInfo(name: "레이어 1")
     return SceneDocument(
-      id: makeID(), name: name, characterID: characterID, settings: SceneSettings(aspect: aspect),
+      id: makeID(), name: name, proportions: proportions, settings: SceneSettings(aspect: aspect),
       mode: .framing, layers: [first], activeLayerID: first.id)
+  }
+
+  /// 몸(「몸 ▾」)을 바꾼다. 마네킹 크기가 바뀌므로 카메라도 따라간다: 손대지 않은 빠른 구도면 새 몸에 다시 맞추고,
+  /// 손으로 잡은 카메라는 키가 바뀐 만큼 거리와 바라보는 점을 늘이고 줄인다 — 등신을 바꿔도 마네킹이 프레임에 같은
+  /// 크기로 남고, 손으로 찾은 각도·프레임 안 위치·기울기는 그대로다.
+  public mutating func setProportions(_ new: ProportionSet) {
+    let old = proportions
+    guard new != old else { return }
+    let quick = settings.cameraIsQuick(proportions: old)
+    proportions = new
+    guard var camera = settings.camera else { return }
+    if quick {
+      settings.camera = settings.quickCamera(lens: camera.lens, proportions: new)
+      return
+    }
+    let ratio = new.heads / old.heads
+    camera.distance *= ratio
+    camera.target = ScenePoint(
+      x: camera.target.x * ratio, y: camera.target.y * ratio, z: camera.target.z * ratio)
+    settings.camera = CameraControl(settings: settings, proportions: new).limitDistance(camera)
   }
 
   /// 카메라 값이 없으면(처음 여는 새 장면, 카메라 값이 들어오기 전 장면) 저장된 샷·앵글·방향·기울기로 빠른 구도를 만들어
   /// 넣는다. 손동작은 늘 정해진 카메라 값에서 시작해야 해서, 장면을 열 때 한 번 부른다. 바꿨으면 true.
   @discardableResult
-  public mutating func fillCamera(proportions: ProportionSet) -> Bool {
+  public mutating func fillCamera() -> Bool {
     guard settings.camera == nil else { return false }
     settings.camera = settings.resolvedCamera(proportions: proportions)
     return true

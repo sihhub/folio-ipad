@@ -691,22 +691,24 @@
       }
     }
 
-    /// 스크린샷용: 그 캐릭터의 장면(정면, 서기, 전신). `edited`가 아니면 기본 비율 캐릭터로 같은 장면을 만든다.
+    /// 스크린샷용: 시연 캐릭터의 비율을 복사한 장면(정면, 서기, 전신) — 옛 장면을 옮길 때처럼.
+    /// `edited`가 아니면 기본 비율 캐릭터로 같은 장면을 만든다.
     func showProportionSceneForDemo(edited: Bool) async {
       if edited {
         if character.id != Self.proportionsDemoID { await open(.character(Self.proportionsDemoID)) }
       } else {
         await openFreshDemoCharacter("시연-기본")
       }
-      let name = "비율 장면"
-      for old in scenes where old.name == name { await deleteScene(old.id) }
-      if let error = await createScene(name: name, aspect: .wide) {
+      let source = character
+      if let error = await openFreshDemoScene(
+        "demo-proportions", name: "비율 장면", proportions: source.proportions)
+      {
         message = error
         return
       }
       applyQuickFraming(shot: .full, angle: .eye, direction: 0)
       await saveNow()
-      message = "\(character.id): \(describe(character.proportions))"
+      message = "\(source.id): \(describe(source.proportions))"
     }
 
     private func dragHandle(_ canvas: CanvasMTKView, from start: CGPoint, by delta: CGVector) {
@@ -763,7 +765,7 @@
       let id = "시연-구도"
       await openFreshDemoCharacter(id)
       try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      if let error = await createScene(name: "구도 잡기", aspect: .wide) {
+      if let error = await openFreshDemoScene("demo-framing", name: "구도 잡기") {
         r.check(false, "장면을 만들지 못함: \(error)")
         finishDemo(r, file: "scene-framing-report.txt", folder: folder)
         return
@@ -774,7 +776,8 @@
         return
       }
       await waitForGuide()
-      let proportions = character.proportions
+      let proportions = scene?.proportions ?? .defaults(heads: Format.headsDefault)
+      r.check(proportions == .defaults(heads: Format.headsDefault), "새 장면의 몸은 0단계 기본값")
       r.check(isFramingScene, "새 장면은 구도 잡기로 열림")
       r.check(!beginStroke(), "구도 잡기 중에는 획을 시작하지 않음")
       let quick = SceneCameraState.quick(
@@ -853,6 +856,20 @@
             == scene?.settings.quickCamera(
               lens: .standard, proportions: proportions),
         "손대지 않은 빠른 구도에서 모션을 바꾸면 새 자세에 다시 맞춤")
+      // 몸 ▾: 등신·체형을 바꾸면 손대지 않은 빠른 구도는 새 몸에 다시 맞추고, 캐릭터 설정화는 그대로다.
+      let sheetBefore = await store.load(id)?.0.proportions
+      setSceneHeads(4)
+      setSceneBuild(.deformed)
+      if let body = scene?.proportions {
+        r.check(
+          body.heads == 4 && body.build == .deformed
+            && scene?.settings.camera
+              == scene?.settings.quickCamera(lens: .standard, proportions: body),
+          "몸 ▾: 4등신 · 데포르메로 바꾸면 마네킹이 바뀌고 빠른 구도가 새 몸에 맞춰짐")
+      }
+      r.check(await store.load(id)?.0.proportions == sheetBefore, "장면의 몸을 바꿔도 캐릭터 비율은 그대로")
+      setSceneHeads(proportions.heads)
+      setSceneBuild(proportions.build)
       if pose {
         applyQuickFraming(shot: .full, angle: .low, direction: 30)
         setSceneLens(.wide)
@@ -875,13 +892,16 @@
 
       // 6. 저장했다 다시 열면 카메라 값과 상태가 그대로다.
       let kept = scene?.settings
-      await openSheet()
-      await openScene(sceneID)
-      r.check(scene?.settings == kept && isFramingScene, "다시 열어도 카메라 값과 구도 잡기 상태가 그대로")
+      let keptBody = scene?.proportions
+      await open(.character(id))
+      await open(.scene(sceneID))
+      r.check(
+        scene?.settings == kept && scene?.proportions == keptBody && isFramingScene,
+        "다시 열어도 카메라 값 · 몸 · 구도 잡기 상태가 그대로")
 
       // 7. 카메라 값이 들어오기 전 장면: 저장된 샷·앵글·방향·기울기의 빠른 구도로, 그리기 상태로 열린다.
-      await checkLegacyScene(&r, characterID: id)
-      await openScene(sceneID)
+      await checkLegacyScene(&r)
+      await open(.scene(sceneID))
 
       if draw {
         startDrawingScene()
@@ -899,14 +919,14 @@
       finishDemo(r, file: "scene-framing-report.txt", folder: folder)
     }
 
-    private func checkLegacyScene(_ r: inout DemoReport, characterID: String) async {
-      let legacyID = "legacy-scene"
-      let base = URL.documentsDirectory.appending(
-        path: "Characters/\(characterID)/scenes/\(legacyID)", directoryHint: .isDirectory)
+    /// 옮겨 온 옛 장면처럼 카메라 값이 없는 문서를 `Stories/`에 써서 연다(옮기기 자체는 FolioCore 시험이 본다).
+    private func checkLegacyScene(_ r: inout DemoReport) async {
+      let legacyID = "demo-legacy-scene"
+      guard let base = store.folder.storyDir(legacyID) else { return }
       try? FileManager.default.removeItem(at: base)
       let layerID = UUID()
       let json = """
-        {"id":"\(legacyID)","name":"옛 장면","characterID":"\(characterID)",
+        {"id":"\(legacyID)","name":"옛 장면","characterID":"시연-구도",
          "settings":{"aspect":"wide","motion":"walk","shot":"knee","angle":"low","dutch":-12,
                      "yaw":135,"composition":"thirds","showsFloor":true},
          "layers":[{"id":"\(layerID.uuidString)","name":"레이어 1","isVisible":true,"opacity":1}],
@@ -920,10 +940,10 @@
         r.check(false, "옛 장면을 쓰지 못함: \(error)")
         return
       }
-      await openScene(legacyID)
+      await open(.scene(legacyID))
       let expected = SceneCameraState.quick(
         shot: .knee, angle: .low, direction: 135, lens: .standard, roll: -12, motion: .walk,
-        aspect: .wide, proportions: character.proportions)
+        aspect: .wide, proportions: .defaults(heads: Format.headsDefault))
       r.check(
         scene?.id == legacyID && scene?.mode == .drawing && scene?.settings.camera == expected,
         "옛 장면(카메라 값 없음)은 저장된 무릎 위 · 로우 · 135° · 기울기 −12°의 빠른 구도로, 그리기 상태로 열림")
@@ -932,7 +952,7 @@
       let reread = saved.flatMap { try? JSONDecoder().decode(SceneDocument.self, from: $0) }
       r.check(
         reread?.settings.camera == expected && reread?.mode == .drawing, "다시 저장하면 카메라 값과 상태가 들어감")
-      await deleteScene(legacyID)
+      try? await store.deleteScene(legacyID)
     }
 
     /// 그리기 상태 스크린샷용: 마네킹 위에 몸 겉선을 몇 획 긋는다.
@@ -1019,8 +1039,7 @@
         message = "-demoSceneSetup 값을 읽지 못함: \(spec)"
         return
       }
-      await openFreshDemoCharacter("시연-장면")
-      if let error = await createScene(name: motion.label, aspect: .wide) {
+      if let error = await openFreshDemoScene("demo-setup", name: motion.label) {
         message = error
         return
       }

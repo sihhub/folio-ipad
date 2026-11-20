@@ -133,9 +133,12 @@ struct ProportionBar: View {
         systemImage: "wand.and.rays", compact: compact)
     }
     .popover(isPresented: $showingExaggeration) {
-      ExaggerationSlider(model: model)
-        .frame(width: 320)
-        .padding()
+      ExaggerationSlider(
+        value: proportions.exaggeration, onChange: model.dragExaggeration,
+        onEnd: model.endProportionDrag
+      )
+      .frame(width: 320)
+      .padding()
     }
   }
 
@@ -273,11 +276,15 @@ private struct MeasureRow: View {
 }
 
 /// 「과장」: 어깨와 허리의 대비, 손발 크기, 다리 길이를 소년만화처럼 키운다(명세 「가이드 그림체」).
-private struct ExaggerationSlider: View {
-  @Bindable var model: EditorModel
+/// 설정화의 비율 상태와 장면의 몸 ▾가 함께 쓴다.
+struct ExaggerationSlider: View {
+  let value: Double
+  /// 끄는 동안 — 가이드는 가벼운 미리보기로 따라온다.
+  let onChange: @MainActor (Double) -> Void
+  /// 손을 뗐을 때 — 정식 가이드로 다시 그린다.
+  let onEnd: @MainActor () -> Void
 
   var body: some View {
-    let value = model.character.proportions.exaggeration
     VStack(alignment: .leading, spacing: 10) {
       HStack {
         Text("과장").font(.headline).foregroundStyle(Theme.text)
@@ -285,11 +292,8 @@ private struct ExaggerationSlider: View {
         Text("\(Int((value * 100).rounded()))%").monospacedDigit().foregroundStyle(
           Theme.secondaryText)
       }
-      Slider(
-        value: Binding(get: { value }, set: { model.dragExaggeration($0) }),
-        in: 0...1
-      ) { editing in
-        if !editing { model.endProportionDrag() }
+      Slider(value: Binding(get: { value }, set: { onChange($0) }), in: 0...1) { editing in
+        if !editing { onEnd() }
       }
       Text("어깨와 허리의 대비, 손발 크기, 다리 길이를 키웁니다. 직접 고친 만큼은 그대로 남습니다.")
         .font(.caption)
