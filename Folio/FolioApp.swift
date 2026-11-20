@@ -34,7 +34,7 @@ struct RootView: View {
         case .editor:
           if let editor = app.editor {
             EditorScreen(
-              model: editor, backTitle: app.currentBook?.title ?? "서재",
+              model: editor, backTitle: app.editorBackTitle,
               onBack: { await app.closeEditor() }
             )
             .transition(.opacity.combined(with: .scale(scale: 0.985)))
@@ -60,6 +60,8 @@ struct RootView: View {
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { Task { await app.importIncoming() } }
+      // 메모는 쓰는 동안 저장을 잠시 모은다 — 앱을 떠나기 전에 써 둔다.
+      if phase == .background { Task { await app.story.flush() } }
     }
   }
 }

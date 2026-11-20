@@ -1,32 +1,43 @@
 import FolioCore
 import SwiftUI
 
-/// 스토리 흐름(명세 7단계 「보기」): 게임 속 이야기 진행처럼 에피소드 카드를 왼쪽에서 오른쪽으로 잇는다.
+/// 스토리 흐름(명세 7단계 「보기」): 게임 속 이야기 진행처럼 포인트 카드를 왼쪽에서 오른쪽으로 잇는다.
+/// 카드를 누르면 상세로 들어가고, 길게 눌러 고친다.
 struct StoryFlowView: View {
-  let outline: StoryOutline
+  let outlined: Story.Outlined
   @Bindable var story: StoryModel
-  var trailingInset: CGFloat
+  /// 포인트의 첫 장면 썸네일.
+  let thumbnail: (String) -> UIImage?
+
+  private var outline: StoryOutline { outlined.outline }
+
+  /// 썸네일이 하나라도 있으면 카드를 키워 그 자리를 둔다(카드 크기는 흐름 전체가 같다).
+  private static let thumbnailHeight: CGFloat = 64
 
   var body: some View {
-    let layout = StoryFlowMap(outline)
-    StoryCanvas(
-      bounds: layout.bounds.insetBy(dx: -40, dy: -34), trailingInset: trailingInset,
-      focus: focusPoint(layout), minFitScale: 0.8
+    let thumbnails = outlined.pointIDs.map(thumbnail)
+    var metrics = StoryFlowMap.Metrics()
+    if thumbnails.contains(where: { $0 != nil }) {
+      metrics.cardSize.height += Self.thumbnailHeight - 6
+    }
+    let layout = StoryFlowMap(outline, metrics: metrics)
+    return StoryCanvas(
+      bounds: layout.bounds.insetBy(dx: -40, dy: -34), focus: focusPoint(layout),
+      onFocused: { story.didFocus() }, minFitScale: 0.8
     ) { t in
       ZStack(alignment: .topLeading) {
-        Color.clear.contentShape(Rectangle())
-          .onTapGesture { story.select(nil) }
         arrows(layout, t)
         markers(layout, t)
         ForEach(layout.cards, id: \.episodeID) { card in
-          cardView(card, t)
+          cardView(card, thumbnail: thumbnails[card.episodeID], t)
         }
       }
     }
   }
 
   private func focusPoint(_ layout: StoryFlowMap) -> (point: CGPoint, stamp: Int)? {
-    guard let focus = story.focus, case .episode(let id) = focus.selection, id < layout.cards.count
+    guard let focus = story.focus, let id = outlined.episode(of: focus.pointID),
+      id < layout.cards.count
     else { return nil }
     let frame = layout.cards[id].frame
     return (CGPoint(x: frame.midX, y: frame.midY), focus.stamp)
@@ -39,10 +50,8 @@ struct StoryFlowView: View {
       for edge in layout.edges {
         let from = t.rect(layout.cards[edge.link.from].frame)
         let to = t.rect(layout.cards[edge.link.to].frame)
-        let touchesSelection =
-          story.selection == .episode(edge.link.from) || story.selection == .episode(edge.link.to)
-        let color = touchesSelection ? Theme.text : Theme.secondaryText.opacity(0.75)
-        let width = max(1, t.size(touchesSelection ? 2.4 : 1.6))
+        let color = Theme.secondaryText.opacity(0.75)
+        let width = max(1, t.size(1.6))
         var path = Path()
         let start: CGPoint
         let end: CGPoint
@@ -86,14 +95,12 @@ struct StoryFlowView: View {
             y: (start.y + 3 * control1.y + 3 * control2.y + end.y) / 8)
           let text = context.resolve(
             Text(label).font(.system(size: t.size(12), weight: .medium)).foregroundStyle(
-              touchesSelection ? Color.black : Theme.text))
+              Theme.text))
           let size = text.measure(in: CGSize(width: t.size(200), height: t.size(40)))
           let box = CGRect(
             x: mid.x - size.width / 2 - t.size(8), y: mid.y - size.height / 2 - t.size(4),
             width: size.width + t.size(16), height: size.height + t.size(8))
-          context.fill(
-            Capsule().path(in: box),
-            with: .color(touchesSelection ? Color.white : Theme.raised))
+          context.fill(Capsule().path(in: box), with: .color(Theme.raised))
           context.stroke(
             Capsule().path(in: box), with: .color(Theme.hairline), lineWidth: 1)
           context.draw(text, in: box.insetBy(dx: t.size(8), dy: t.size(4)))
@@ -154,15 +161,17 @@ struct StoryFlowView: View {
 
   // MARK: 카드
 
-  private func cardView(_ card: StoryFlowMap.Card, _ t: StoryTransform) -> some View {
+  private func cardView(_ card: StoryFlowMap.Card, thumbnail: UIImage?, _ t: StoryTransform)
+    -> some View
+  {
     let episode = outline.episodes[card.episodeID]
+    let pointID = outlined.pointIDs[card.episodeID]
     let chapter = outline.chapters[episode.chapterID]
     let color = StoryPalette.color(chapter, in: outline)
-    let selected = story.selection == .episode(episode.id)
     let frame = t.rect(card.frame)
     let shape = RoundedRectangle(cornerRadius: t.size(12), style: .continuous)
     return Button {
-      story.select(.episode(episode.id))
+      story.openDetail(pointID)
     } label: {
       HStack(spacing: 0) {
         color.frame(width: t.size(5))
@@ -177,23 +186,36 @@ struct StoryFlowView: View {
             .lineLimit(2)
             .multilineTextAlignment(.leading)
           Spacer(minLength: 0)
-          Text(episode.characters.isEmpty ? " " : episode.characters.joined(separator: " · "))
-            .font(.system(size: t.size(11.5)))
-            .foregroundStyle(Theme.tertiaryText)
-            .lineLimit(1)
+          if let thumbnail {
+            Image(uiImage: thumbnail).resizable().scaledToFill()
+              .frame(
+                width: t.size(
+                  min(
+                    card.frame.width - 29,
+                    Self.thumbnailHeight * thumbnail.size.width / max(thumbnail.size.height, 1))),
+                height: t.size(Self.thumbnailHeight)
+              )
+              .clipShape(RoundedRectangle(cornerRadius: t.size(4), style: .continuous))
+          } else {
+            Text(episode.characters.isEmpty ? " " : episode.characters.joined(separator: " · "))
+              .font(.system(size: t.size(11.5)))
+              .foregroundStyle(Theme.tertiaryText)
+              .lineLimit(1)
+          }
         }
         .padding(.horizontal, t.size(12))
         .padding(.vertical, t.size(10))
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .frame(width: frame.width, height: frame.height)
-      .background(shape.fill(selected ? Theme.raised : Theme.surface))
+      .background(shape.fill(Theme.surface))
       .clipShape(shape)
-      .overlay(
-        shape.strokeBorder(selected ? Color.white : Theme.hairline, lineWidth: selected ? 2 : 1))
+      .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
+      .contentShape(shape)
     }
     .buttonStyle(.plain)
+    .contextMenu { StoryPointMenu(story: story, pointID: pointID) }
     .position(x: frame.midX, y: frame.midY)
-    .accessibilityLabel("에피소드 \(episode.title)")
+    .accessibilityLabel("포인트 \(episode.title)")
   }
 }

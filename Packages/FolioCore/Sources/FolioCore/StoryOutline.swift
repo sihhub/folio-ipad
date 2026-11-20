@@ -33,6 +33,8 @@ public struct StoryEpisode: Equatable, Sendable, Identifiable {
   public var body: String
   public var openQuestions: [String]
   public var line: Int
+  /// 비지 않은 「다음」 줄(「끝」 포함)이 있었는지. 있으면 문서 순서로 잇지 않는다 — 가리킨 에피소드를 하나도 찾지 못했어도.
+  public var hasNext = false
 }
 
 /// 흐름 화살표 하나.
@@ -288,6 +290,7 @@ extension StoryOutline {
         case .next:
           let entry = Self.nextEntry(value, line: property.line)
           if let entry {
+            episode.hasNext = true
             // 갈래 끝에 「끝」을 써도(`포기한다 → 끝`) 그 갈래에서 끝나는 것으로 읽는다.
             if ["끝", "없음"].contains(Self.matchKey(entry.target)) {
               ended = true
