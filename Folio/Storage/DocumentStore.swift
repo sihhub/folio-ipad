@@ -8,6 +8,8 @@ nonisolated enum SketchRef: Hashable, Sendable {
   /// 장면 스케치(장면). 캐릭터와 떨어져 `Stories/<id>/`에 있다.
   case scene(String)
   case world(String)
+  /// 메카·소품 설정. 어느 탭인지는 문서가 안다(`Designs/<id>/`).
+  case design(String)
 }
 
 /// 갤러리 카드 하나. 썸네일 파일만 가리키고, 레이어 그림은 읽지 않는다.
@@ -29,6 +31,8 @@ nonisolated struct BookContents: Sendable, Equatable {
   var characters: [SketchCard] = []
   var worlds: [SketchCard] = []
   var scenes: [SketchCard] = []
+  var mecha: [SketchCard] = []
+  var props: [SketchCard] = []
 }
 
 /// 앱 안 저장소(배치는 `LibraryFolder`). 그리고 Documents/brushes.json · BrushTips/ · proportionPresets.json.
@@ -146,7 +150,7 @@ actor DocumentStore {
     try fm.removeItem(at: base)
   }
 
-  // MARK: 세계관
+  // MARK: 미술 설정 (옛 세계관 스케치)
 
   func saveWorld(
     _ world: WorldDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
@@ -176,12 +180,47 @@ actor DocumentStore {
     try fm.removeItem(at: base)
   }
 
+  // MARK: 메카·소품 설정 (명세 8단계)
+
+  func saveDesign(
+    _ design: DesignDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
+  ) throws {
+    guard let base = folder.designDir(design.id) else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    try write(
+      design, layers: layers, keep: design.layers, width: Format.canvasWidth,
+      height: Format.canvasHeight, thumbnail: thumbnail, in: base)
+  }
+
+  func loadDesign(_ id: String) -> (DesignDocument, [UUID: Data])? {
+    guard let base = folder.designDir(id), var loaded = read(DesignDocument.self, in: base) else {
+      return nil
+    }
+    // 폴더 이름이 곧 id다 — 저장이 다른 폴더로 가지 않게.
+    loaded.0.id = id
+    return loaded
+  }
+
+  func renameDesign(_ id: String, to name: String) throws {
+    guard let base = folder.designDir(id) else { return }
+    let file = base.appending(path: "document.json")
+    var design = try JSONDecoder().decode(DesignDocument.self, from: Data(contentsOf: file))
+    design.name = name
+    try writeJSON(design, to: base)
+  }
+
+  func deleteDesign(_ id: String) throws {
+    guard let base = folder.designDir(id), exists(base) else { return }
+    try fm.removeItem(at: base)
+  }
+
   // MARK: 밑깔림 (명세 6단계)
 
-  /// 장면·세계관 문서 폴더. 설정화에는 밑깔림이 없다.
+  /// 장면·미술 설정 문서 폴더. 설정화·메카·소품 설정에는 밑깔림이 없다.
   private func documentDir(_ ref: SketchRef) -> URL? {
     switch ref {
-    case .character: nil
+    case .character, .design: nil
     case .scene(let id): folder.storyDir(id)
     case .world(let id): folder.worldDir(id)
     }
@@ -236,10 +275,27 @@ actor DocumentStore {
       contents.scenes.append(
         card(.scene(id), name: scene.name, base: base, aspect: Double(w) / Double(h)))
     }
+    for id in book.designIDs {
+      guard let base = folder.designDir(id),
+        let json = try? Data(contentsOf: base.appending(path: "document.json")),
+        let design = try? JSONDecoder().decode(DesignDocument.self, from: json)
+      else { continue }
+      // 설정화처럼 그린 칸만 썸네일에 담으므로, 썸네일이 없을 때는 정면 칸 모양으로 자리를 잡는다.
+      let front = Thumbnail.sheetRect(painted: [])
+      var entry = card(
+        .design(id), name: design.name, base: base, aspect: front.width / front.height)
+      entry.detail = DesignSize.label(design.size)
+      switch design.kind {
+      case .mecha: contents.mecha.append(entry)
+      case .prop: contents.props.append(entry)
+      }
+    }
     let recentFirst = { (a: SketchCard, b: SketchCard) in a.modified > b.modified }
     contents.characters.sort(by: recentFirst)
     contents.worlds.sort(by: recentFirst)
     contents.scenes.sort(by: recentFirst)
+    contents.mecha.sort(by: recentFirst)
+    contents.props.sort(by: recentFirst)
     return contents
   }
 
@@ -258,6 +314,11 @@ actor DocumentStore {
     case .world(let id):
       guard let worldBase = folder.worldDir(id), let world = loadWorld(id)?.0 else { return nil }
       (base, layers, guide) = (worldBase, world.layers, .world(world))
+    case .design(let id):
+      guard let designBase = folder.designDir(id), let design = loadDesign(id)?.0 else {
+        return nil
+      }
+      (base, layers, guide) = (designBase, design.layers, .design(design))
     }
     let drawing = Thumbnailer.drawing(layers: layers, in: base, guide: guide)
     guard let png = Thumbnailer.png(Thumbnailer.Input(drawing: drawing, guide: guide)) else {

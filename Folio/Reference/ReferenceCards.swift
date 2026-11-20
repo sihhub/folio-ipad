@@ -155,7 +155,7 @@ nonisolated enum ReferenceCards {
           ctx.setLineWidth(1.8 * unit)
           ctx.strokeEllipse(in: ring)
         }
-      case .character:
+      case .character, .mecha, .prop:
         break
       }
     }

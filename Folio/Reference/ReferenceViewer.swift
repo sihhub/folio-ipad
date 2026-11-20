@@ -3,7 +3,8 @@ import SwiftUI
 
 /// 참고 스케치의 큰 그림(명세 6단계 「참고 스케치」 표). 그 탭의 선을 겹치고, 각 겹침을 켜고 끄고, 손으로 고친다.
 /// - 캐릭터: 그 사람 둘레를 크게 보인다. 자세 뼈대·행동선·등신 눈금, 관절·눈금 고치기, 「이 비율로 캐릭터 만들기」.
-/// - 세계관: 지평선·소실점·원근선·건물 선, 지평선·소실점 고치기, 「이 구도로 시작하기」(세계관 스케치).
+/// - 미술: 지평선·소실점·원근선·건물 선, 지평선·소실점 고치기, 「이 구도로 시작하기」(미술 설정).
+/// - 메카·소품: 크게 보기만 한다(선·고치기·시작하기 없음).
 /// - 장면: 구도선·지평선·주인공 자리·사람 뼈대, 고치기, 「이 구도로 시작하기」(장면 스케치).
 /// 다른 탭의 스케치를 만드는 버튼은 두지 않는다. 손가락과 펜슬 모두 끈다.
 struct ReferenceViewer: View {
@@ -31,7 +32,7 @@ struct ReferenceViewer: View {
         Group {
           if model.kind == .character {
             if model.pose != nil { FigureOverlayBar(model: model) }
-          } else if model.reading != nil {
+          } else if model.kind.isRead, model.reading != nil {
             ReferenceOverlayBar(model: model)
           }
         }
@@ -103,6 +104,8 @@ struct ReferenceViewer: View {
           Button("이 구도로 시작하기", systemImage: "square.and.pencil") { sheet = .start }
             .buttonStyle(PillButtonStyle(prominent: true))
             .disabled(model.reading == nil)
+        case .mecha, .prop:
+          EmptyView()
         }
       }
       .fixedSize()
@@ -156,6 +159,8 @@ struct ReferenceViewer: View {
         parts.append("\(name) · \(directionLabel(match.direction))")
       }
       return (parts.joined(separator: " · "), false, pose.isEdited)
+    case .mecha, .prop:
+      return (nil, false, false)
     case .world, .story:
       if model.isReading { return ("구도를 읽는 중…", true, false) }
       guard let reading = model.reading else { return (nil, false, false) }
@@ -213,6 +218,8 @@ struct ReferenceViewer: View {
             }
             ReferenceHandles(model: model, imageRect: rect, bounds: bounds, allowed: allowed)
           }
+        case .mecha, .prop:
+          EmptyView()
         }
       }
       .clipped()

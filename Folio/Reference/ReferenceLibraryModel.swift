@@ -177,16 +177,18 @@ final class ReferenceLibraryModel {
     }
   }
 
-  /// 세계관·장면 참고 스케치의 카드: 담은 순서(최근 것이 먼저).
+  /// 미술·메카·소품·장면 참고 스케치의 카드: 담은 순서(최근 것이 먼저).
   func pictures(_ kind: ReferenceKind) -> [ReferenceImage] {
     images.filter { $0.kind == kind && readIDs.contains($0.id) }
   }
 
-  /// 카드 그림 파일. 그림 폴더 이름은 정해져 있어 저장소에 묻지 않고 바로 만든다.
+  /// 카드 그림 파일. 그림 폴더 이름은 정해져 있어 저장소에 묻지 않고 바로 만든다. 메카·소품은 선을 긋지 않아 담을 때 만든
+  /// 작은 그림을 그대로 쓴다.
   func cardURL(_ image: ReferenceImage, figure index: Int? = nil) -> URL? {
     guard let bookID, let kind = image.kind,
       let base = store.folder.referenceDir(bookID: bookID, id: image.id)
     else { return nil }
+    guard kind.isRead else { return base.appending(path: ReferenceImage.thumbnailFileName) }
     let name =
       index.map(ReferenceImage.figureCardFileName) ?? ReferenceImage.cardFileName(kind)
     return base.appending(path: name)
@@ -312,6 +314,27 @@ final class ReferenceLibraryModel {
     return nil
   }
 
+  /// 그 탭의 그림 수(카드 수가 아니라 담은 그림 수, 아직 읽는 중인 것도 센다). 「모두 지우기」 확인에 보인다.
+  func count(_ kind: ReferenceKind) -> Int {
+    images.filter { $0.kind == kind }.count
+  }
+
+  /// 「이 탭의 참고 그림 모두 지우기」(명세 「담기」). 다른 탭의 그림은 그대로다. 읽는 중인 그림은 쓰기 전에 폴더가 있는지 보므로
+  /// (`ReferenceStore.write`) 지운 그림의 결과가 다시 생기지 않는다.
+  /// 알림에 띄울 한 줄을 돌려준다.
+  func deleteAll(_ kind: ReferenceKind) async -> String? {
+    guard let bookID else { return nil }
+    let line: String
+    do {
+      let count = try await store.deleteAll(bookID: bookID, kind: kind)
+      line = count > 0 ? "\(kind.label) 참고 그림 \(count)장을 지웠습니다" : "지울 그림이 없습니다"
+    } catch {
+      line = "다 지우지 못했습니다: \(error.localizedDescription)"
+    }
+    await refresh()
+    return line
+  }
+
   /// 그림을 지우면 그 그림의 카드도 사라진다(카드 그림과 읽기 결과는 그림 폴더 안에 있다).
   func delete(_ image: ReferenceImage) async -> String? {
     guard let bookID else { return nil }
@@ -340,7 +363,7 @@ nonisolated enum ReferencePreparer {
     let id = image.id
     guard let url = await store.originalURL(bookID: bookID, id: id) else { return nil }
     let saved = await store.saved(image, bookID: bookID)
-    if let kind = image.kind, saved.cardsReady, !redraw {
+    if let kind = image.kind, saved.cardsReady, !redraw || !kind.isRead {
       return Prepared(kind: kind, figures: saved.figures, reading: saved.reading)
     }
     var kind = image.kind
@@ -405,6 +428,8 @@ nonisolated enum ReferencePreparer {
           url: url, kind: kind, reading: reading, figures: figures)
       else { return [] }
       return [(ReferenceImage.cardFileName(kind), data)]
+    case .mecha, .prop:
+      return []
     }
   }
 }

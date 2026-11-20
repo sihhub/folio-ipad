@@ -5,7 +5,7 @@ import ImageIO
 
 /// 갤러리 카드의 썸네일 PNG를 만든다(명세 「서재와 책」). 저장하는 actor에서 부르므로 메인 스레드에 묶지 않는다.
 nonisolated enum Thumbnailer {
-  /// 보이는 그림 레이어를 합쳐 줄인 캔버스 전체(미리 곱한 RGBA). 설정화는 `Thumbnail.sheetScale`, 나머지는
+  /// 보이는 그림 레이어를 합쳐 줄인 캔버스 전체(미리 곱한 RGBA). 설정화·메카·소품 설정은 `Thumbnail.sheetScale`, 나머지는
   /// `Thumbnail.frameScale` 배율이다.
   struct Drawing: Sendable {
     var rgba: [UInt8]
@@ -18,15 +18,19 @@ nonisolated enum Thumbnailer {
     case sheet(ProportionSet)
     case scene(SceneSettings, ProportionSet)
     case world(WorldDocument)
+    case design(DesignDocument)
 
+    /// 설정화 칸으로 나뉜 캔버스인지 — 그린 칸만 담는다. 메카·소품 설정의 3면도 칸은 설정화 칸과 같은 자리다.
     var isSheet: Bool {
-      if case .sheet = self { return true }
-      return false
+      switch self {
+      case .sheet, .design: true
+      case .scene, .world: false
+      }
     }
 
     var canvasSize: (width: Int, height: Int) {
       switch self {
-      case .sheet: (Format.canvasWidth, Format.canvasHeight)
+      case .sheet, .design: (Format.canvasWidth, Format.canvasHeight)
       case .scene(let settings, _): settings.aspect.canvasSize
       case .world(let world): world.canvasSize
       }
@@ -83,6 +87,13 @@ nonisolated enum Thumbnailer {
         world.resolvedPerspective, canvas: world.canvasSize, on: &guideImage)
       ReferenceGuideImage.overlay(world.reference, canvas: world.canvasSize, on: &guideImage)
       image = guideImage
+    case .design(let design):
+      image = DesignGuideImage.render(design, scale: scale)
+      let rect = Thumbnail.sheetRect(painted: [])
+      return encode(
+        image.rgba, image.width, image.height, crop: scaled(rect, scale),
+        size: Thumbnail.fittedSize(width: rect.width, height: rect.height),
+        opacity: Thumbnail.guideOpacity)
     }
     return encode(
       image.rgba, image.width, image.height, crop: nil,

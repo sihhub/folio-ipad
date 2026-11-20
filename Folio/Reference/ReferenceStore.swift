@@ -112,6 +112,17 @@ actor ReferenceStore {
     try fm.removeItem(at: base)
   }
 
+  /// 「이 탭의 참고 그림 모두 지우기」 — 그 탭의 그림 폴더를 통째로 지운다(그림 파일 · 읽기 결과 · 손으로 고친 값 · 카드 그림).
+  /// 다른 탭의 그림은 그대로다. 지운 수를 돌려준다. 하나라도 지우지 못하면 그때까지 지운 것은 지운 채로 오류를 낸다.
+  func deleteAll(bookID: String, kind: ReferenceKind) throws -> Int {
+    var count = 0
+    for image in references(bookID: bookID) where image.kind == kind {
+      try delete(bookID: bookID, id: image.id)
+      count += 1
+    }
+    return count
+  }
+
   /// 책을 지울 때 그 책의 참고 그림도 지운다.
   func deleteBook(_ bookID: String) throws {
     guard let base = folder.bookDir(bookID), exists(base) else { return }
@@ -196,6 +207,8 @@ actor ReferenceStore {
         }
         ?? false
     case .world: ready = reading != nil && has(ReferenceImage.cardFileName(.world))
+    // 메카·소품은 읽지 않고 그림 그대로 카드로 쓴다(명세 6단계 표).
+    case .mecha, .prop: ready = true
     case .story:
       ready = reading != nil && figures != nil && has(ReferenceImage.cardFileName(.story))
     }
@@ -229,12 +242,14 @@ actor ReferenceStore {
 
   // MARK: 가져오기 폴더 · Folio로 열기
 
-  /// 파일 앱에 「Folio › 가져오기」와 그 안의 「캐릭터」·「세계관」·「장면」이 늘 보이게 만들어 둔다.
+  /// 파일 앱에 「Folio › 가져오기」와 그 안의 「캐릭터」·「미술」·「메카」·「소품」·「장면」이 늘 보이게 만들어 둔다.
   func prepareImportFolder() {
     for kind in ReferenceKind.allCases {
       let dir = folder.importDir.appending(path: kind.importFolderName, directoryHint: .isDirectory)
       // 탭 이름이 바뀌기 전 폴더(「스토리」)는 지금 이름으로 옮긴다 — 안에 넣어 둔 그림째. 이미 둘 다 있으면 둘 다 읽는다.
-      for legacy in kind.legacyImportFolderNames where !exists(dir) {
+      // 옛 「세계관」은 옮기지 않고 그 자리에서 읽는다(`importSources`).
+      for legacy in kind.legacyImportFolderNames
+      where kind.renamesLegacyImportFolder && !exists(dir) {
         let old = folder.importDir.appending(path: legacy, directoryHint: .isDirectory)
         if exists(old) { try? fm.moveItem(at: old, to: dir) }
       }
@@ -244,7 +259,7 @@ actor ReferenceStore {
 
   /// 「가져오기」(맨 위와 종류 폴더)에 담을 그림이 있는지 — 없으면 책을 새로 만들 까닭이 없다.
   func hasImportCandidates() -> Bool {
-    importSources().contains { !candidates(in: $0.dir).isEmpty }
+    importSources().contains { !candidates(in: $0.dir, kind: $0.kind).isEmpty }
   }
 
   /// 맨 위는 자동으로 나누고(nil), 종류 폴더는 그 탭으로.
@@ -257,24 +272,21 @@ actor ReferenceStore {
       }
   }
 
-  private func candidates(in dir: URL) -> [String] {
-    ((try? fm.contentsOfDirectory(atPath: fsPath(dir))) ?? [])
-      .filter(ReferenceImage.isImportCandidate)
-      .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+  /// 맨 위는 그 자리의 그림만 본다(종류 폴더가 그 안에 있다). 종류 폴더는 하위 폴더 안까지 본다.
+  private func candidates(in dir: URL, kind: ReferenceKind?) -> [URL] {
+    LibraryFolder.importCandidates(in: dir, nested: kind != nil)
   }
 
   /// 「가져오기」 폴더의 그림을 그 책에 담고 원본은 지운다. 이미 담긴 그림도 원본을 지운다 — 같은 파일을 두 번 넣지 않으려고.
-  /// 읽지 못한 그림은 그대로 두고 이름을 알린다. 그림이 아닌 파일·다른 하위 폴더는 건드리지 않는다.
+  /// 읽지 못한 그림은 그대로 두고 이름을 알린다. 그림이 아닌 파일과 폴더(비어도)는 건드리지 않는다 — 사용자가 만든 정리라서.
+  /// 참고 그림 이름은 파일 이름(확장자 뺌)이다. 하위 폴더 이름은 붙이지 않는다.
   func importFolder(into bookID: String) -> ImportSummary {
     prepareImportFolder()
     var summary = ImportSummary()
     for (dir, kind) in importSources() {
-      for name in candidates(in: dir) {
-        let url = dir.appending(path: name)
-        var isDirectory: ObjCBool = false
-        guard fm.fileExists(atPath: fsPath(url), isDirectory: &isDirectory),
-          !isDirectory.boolValue, let data = try? Data(contentsOf: url)
-        else { continue }
+      for url in candidates(in: dir, kind: kind) {
+        let name = url.lastPathComponent
+        guard let data = try? Data(contentsOf: url) else { continue }
         let outcome = add(
           data, suggestedName: ReferenceImage.name(fromFileName: name), bookID: bookID, kind: kind)
         switch outcome {
