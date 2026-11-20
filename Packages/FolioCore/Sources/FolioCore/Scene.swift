@@ -48,7 +48,7 @@ public enum Motion: String, CaseIterable, Codable, Sendable {
 
   public var label: String {
     switch self {
-    case .attention: "정면 차렷"
+    case .attention: "차렷"
     case .stand: "콘트라포스토 서기"
     case .handsOnHips: "허리에 손"
     case .walk: "걷기 접지"

@@ -169,14 +169,11 @@ struct ReferenceSketchesView: View {
       ReferenceCardImage(
         url: library.cardURL(card.image, figure: card.index),
         stamp: library.cardStamps[card.image.id] ?? 0, aspect: card.aspect)
-      HStack(alignment: .firstTextBaseline, spacing: 6) {
+      VStack(alignment: .leading, spacing: 2) {
         Text(card.figure.motion.label).font(.footnote)
           .foregroundStyle(card.figure.isOther ? Theme.tertiaryText : Theme.secondaryText)
           .lineLimit(1)
-        if let heads = card.heads {
-          Text("약 \(formatHeight((heads * 2).rounded() / 2))등신").font(.caption2)
-            .foregroundStyle(Theme.tertiaryText).lineLimit(1)
-        }
+        Text(figureDetail(card)).font(.caption2).foregroundStyle(Theme.tertiaryText).lineLimit(1)
       }
     }
     .contentShape(Rectangle())
@@ -185,6 +182,13 @@ struct ReferenceSketchesView: View {
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(.isButton)
     .accessibilityAction { open(card.image, person: card.index) }
+  }
+
+  /// 「뒤 160° · 약 7등신」. 등신을 짐작하지 못했으면 쓰지 않는다 — 처음 깐 7등신 눈금은 잰 값이 아니다.
+  private func figureDetail(_ card: ReferenceLibraryModel.FigureCard) -> String {
+    var parts = [directionLabel(card.figure.direction)]
+    if let heads = card.heads { parts.append("약 \(formatHeight((heads * 2).rounded() / 2))등신") }
+    return parts.joined(separator: " · ")
   }
 
   private func pictureCard(_ image: ReferenceImage) -> some View {

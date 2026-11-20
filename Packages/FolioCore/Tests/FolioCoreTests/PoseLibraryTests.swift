@@ -56,7 +56,7 @@ struct PoseCatalogTests {
     let names = MotionCategory.allCases.map { $0.motions.map(\.label) }
     #expect(
       names[0] == [
-        "정면 차렷", "콘트라포스토 서기", "허리에 손", "걷기 접지", "달리기 접지", "달리기 패싱", "달리기 체공",
+        "차렷", "콘트라포스토 서기", "허리에 손", "걷기 접지", "달리기 접지", "달리기 패싱", "달리기 체공",
         "점프 준비", "도약", "점프 정점", "히어로 착지",
       ])
     #expect(

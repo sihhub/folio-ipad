@@ -78,12 +78,14 @@ public enum FigureOverlay: String, CaseIterable, Codable, Sendable {
 /// 참고 그림 하나의 인물 읽기. 자리는 모두 그림 폭·높이에 대한 비율(왼쪽 위 0)이다. 그림 옆에 저장한다.
 public struct PoseReading: Codable, Equatable, Sendable {
   /// 읽는 규칙을 바꾸면 올린다 — 낮은 것은 다시 읽는다.
-  public static let currentVersion = 1
+  /// 2: 빈 관절을 가장 가까운 포즈·방향으로 채우고, 코를 못 찾으면 귀·눈으로 머리 자리를 잡는다.
+  public static let currentVersion = 2
 
   public var version: Int
   /// 그림 가로 ÷ 세로.
   public var aspect: Double
-  /// Vision이 찾은 관절. 사람을 못 찾았으면 비어 있다.
+  /// Vision이 찾은 관절. 코를 못 찾았으면 귀·눈으로 잡은 머리 자리가 `.nose`에 있다(`DetectedPerson.joints`).
+  /// 사람을 못 찾았으면 비어 있다.
   public var detected: [PoseJoint: CGPoint]
   /// 처음 깐 관절과 표시 점 — 「자동으로 되돌리기」가 여기로 돌아간다.
   public var initialJoints: [PoseJoint: CGPoint]
@@ -93,13 +95,14 @@ public struct PoseReading: Codable, Equatable, Sendable {
   public var marks: [HeightMark: CGPoint]
   public var hiddenOverlays: Set<FigureOverlay>
 
-  /// 찾은 관절로 시작한다. 못 찾은 관절은 기본 서기 자세를 찾은 관절에 맞춰 놓은 자리로 채우고(아무것도 못 찾았으면
-  /// 그림 가운데에 서 있게), 등신 표시 점은 관절에서 짐작해 몸 왼쪽에 세로로 놓는다 — 손으로 고칠 출발점이다.
-  public init(detected: [PoseJoint: CGPoint], aspect: Double) {
+  /// 찾은 관절로 시작한다. 못 찾은 관절은 가장 가까운 포즈를 그렇게 보이는 방향에서 본 자리로 채우고(`completedJoints`),
+  /// 등신 표시 점은 관절에서 짐작해 몸 왼쪽에 세로로 놓는다 — 손으로 고칠 출발점이다. `facingAway`는 얼굴은 못 찾고 귀만
+  /// 찾은 사람(뒷모습)이다.
+  public init(detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool = false) {
     version = Self.currentVersion
     self.aspect = aspect
     self.detected = detected
-    let joints = completedJoints(detected, aspect: aspect)
+    let joints = completedJoints(detected, aspect: aspect, facingAway: facingAway)
     let marks = estimatedMarks(
       joints, aspect: aspect, heads: estimatedHeads(detected, aspect: aspect))
     initialJoints = joints
@@ -286,6 +289,41 @@ public struct MotionMatch: Equatable, Sendable {
   public var distance: Double
 }
 
+/// 사람을 보는 방향의 이름(명세 「가장 가까운 포즈」). 정면(0°)에서 떨어진 각으로 나눈다 — 360°에 가까운 쪽도 같은 거리로.
+public enum ViewDirection: String, CaseIterable, Sendable {
+  case front, threeQuarter, side, backThreeQuarter, back
+
+  public init(degrees: Double) {
+    let a = normalizedDegrees(degrees)
+    switch min(a, 360 - a) {
+    case ...22.5: self = .front
+    case ...67.5: self = .threeQuarter
+    case ...112.5: self = .side
+    case ...157.5: self = .backThreeQuarter
+    default: self = .back
+    }
+  }
+
+  public var label: String {
+    switch self {
+    case .front: "정면"
+    case .threeQuarter: "3/4"
+    case .side: "옆"
+    case .backThreeQuarter: "뒤 3/4"
+    case .back: "뒤"
+    }
+  }
+
+  /// 얼굴이 카메라 반대쪽으로 돌아간 방향인지(옆보다 뒤).
+  var isAway: Bool { self == .backThreeQuarter || self == .back }
+}
+
+/// 방향을 이름과 각도로 쓴다(예: 「뒤 160°」). 각도는 0~359°의 정수로 접는다 — 이름도 그 각도로 붙여 둘이 어긋나지 않게.
+public func directionLabel(_ degrees: Double) -> String {
+  let d = Int(normalizedDegrees(degrees.rounded())) % 360
+  return "\(ViewDirection(degrees: Double(d)).label) \(d)°"
+}
+
 /// 방향을 이만큼씩 돌려 본다(도).
 let matchDirectionStep = 10.0
 /// 이보다 적은 관절로는 자세를 견주지 않는다.
@@ -334,8 +372,8 @@ public func motionMatches(
 }
 
 extension PoseReading {
-  /// 모션과 견줄 관절: 찾았거나 손으로 옮긴 관절. 못 찾아 기본 서기 자세로 채워 둔 관절까지 견주면 서 있는 자세 쪽으로
-  /// 끌리므로 뺀다. 그렇게 남은 관절이 8개보다 적으면 채운 관절까지 모두 쓴다 — 손으로 맞출 출발점에도 가까운 모션을 보이려고.
+  /// 모션과 견줄 관절: 찾았거나 손으로 옮긴 관절. 못 찾아 채워 둔 관절까지 견주면 채울 때 고른 포즈 쪽으로 끌리므로
+  /// 뺀다. 그렇게 남은 관절이 8개보다 적으면 채운 관절까지 모두 쓴다 — 손으로 맞출 출발점에도 가까운 모션을 보이려고.
   public var matchingJoints: [PoseJoint: CGPoint] {
     let real = joints.filter { detected[$0.key] != nil || initialJoints[$0.key] != $0.value }
     return real.count >= minimumMatchedJoints ? real : joints
@@ -456,32 +494,209 @@ public func figureJoints(
 
 // MARK: - 처음 깔 값
 
-/// 못 찾은 관절을 채운다: 기본 서기 자세(정면)를 찾은 관절에 위치·크기만 맞춰 놓고 그 자리를 쓴다.
-func completedJoints(_ detected: [PoseJoint: CGPoint], aspect: Double) -> [PoseJoint: CGPoint] {
-  let standing = figureJoints(.attention, direction: 0, aspect: aspect)
-  let common = PoseJoint.allCases.filter { detected[$0] != nil }
-  guard common.count >= 2 else {
-    return detected.isEmpty ? standing : detected.merging(standing) { a, _ in a }
-  }
-  func stats(_ points: [CGPoint]) -> (CGPoint, Double) {
-    let n = Double(points.count)
-    let c = CGPoint(x: points.reduce(0) { $0 + $1.x } / n, y: points.reduce(0) { $0 + $1.y } / n)
-    let r =
-      (points.reduce(0) { $0 + ($1.x - c.x) * ($1.x - c.x) + ($1.y - c.y) * ($1.y - c.y) } / n)
-      .squareRoot()
-    return (c, r)
+/// 못 찾은 관절을 채운다(명세 「자세 뼈대」): 그 사람의 가장 가까운 포즈를 그렇게 보이는 방향에서 본 마네킹을 찾은 관절에
+/// 위치·크기만 맞춰 놓고, 빈 관절은 그 마네킹 자리로 채운다. 정면 마네킹으로 채우면 뒷모습에서 채운 팔다리가 몸을 가로지른다.
+/// - 찾은 관절이 8개 이상이면 가장 가까운 모션과 방향(`motionMatches`의 첫 결과).
+/// - 그보다 적으면 차렷을 36방향으로 돌려 찾은 관절에 가장 잘 맞는 방향. 얼굴은 못 찾고 귀만 찾았으면(`facingAway`)
+///   옆보다 뒤인 방향 안에서 고른다.
+/// - 2개보다 적으면 맞출 수 없어 그림 가운데에 선 차렷(뒷모습이면 뒤에서 본 차렷)으로 둔다.
+///
+/// 빈 관절은 뼈로 가장 가까이 이어진 찾은 관절에 매단다(그 관절에서 마네킹의 뼈 모양만큼 떨어뜨린다) — 몸 전체로 맞춘 자리에
+/// 두면 찾은 어깨와 채운 팔꿈치 사이가 끊겨 보인다. 찾은 관절은 그대로 둔다.
+func completedJoints(_ detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool = false)
+  -> [PoseJoint: CGPoint]
+{
+  let found = PoseJoint.allCases.filter { detected[$0] != nil }
+  guard found.count >= 2 else {
+    let standing = figureJoints(.attention, direction: facingAway ? 180 : 0, aspect: aspect)
+    return detected.merging(standing) { a, _ in a }
   }
   let iso = { (p: CGPoint) in CGPoint(x: p.x * aspect, y: p.y) }
-  let (dc, dr) = stats(common.map { iso(detected[$0]!) })
-  let (sc, sr) = stats(common.map { iso(standing[$0]!) })
-  let scale = sr > 1e-9 && dr > 1e-9 ? dr / sr : 1
+  let model = fillingModel(detected, aspect: aspect, facingAway: facingAway)
+  let (dc, dr) = spread(found.map { iso(detected[$0]!) })
+  let (mc, mr) = spread(found.map { model[$0]! })
+  // 찾은 관절이 한 점에 몰렸으면 크기를 잴 수 없어 몸이 그림 높이의 70%인 크기로 둔다(아무것도 못 찾았을 때와 같다).
+  let ys = model.values.map(\.y)
+  let fallback = 0.7 / max((ys.max() ?? 1) - (ys.min() ?? 0), 1e-9)
+  let scale = mr > 1e-9 && dr > 1e-9 ? dr / mr : fallback
+  func fitted(_ j: PoseJoint) -> CGPoint {
+    CGPoint(x: dc.x + (model[j]!.x - mc.x) * scale, y: dc.y + (model[j]!.y - mc.y) * scale)
+  }
   var result = detected
-  for joint in PoseJoint.allCases where result[joint] == nil {
-    let s = iso(standing[joint]!)
-    result[joint] = CGPoint(
-      x: (dc.x + (s.x - sc.x) * scale) / aspect, y: dc.y + (s.y - sc.y) * scale)
+  for joint in PoseJoint.allCases where detected[joint] == nil {
+    let anchors = nearestFound(joint, in: detected)
+    let target = fitted(joint)
+    var sum = CGPoint.zero
+    for a in anchors {
+      let (p, f) = (iso(detected[a]!), fitted(a))
+      sum.x += p.x + target.x - f.x
+      sum.y += p.y + target.y - f.y
+    }
+    let n = Double(anchors.count)
+    result[joint] = CGPoint(x: sum.x / n / aspect, y: sum.y / n)
   }
   return result
+}
+
+/// 빈 관절을 채울 마네킹 관절(머리 배수, 화면 아래 +): 가장 가까운 모션을 그 방향에서 본 것.
+private func fillingModel(_ detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool)
+  -> [PoseJoint: CGPoint]
+{
+  let skeleton = Skeleton(proportions: .defaults(heads: Format.headsDefault))
+  if let match = motionMatches(detected, aspect: aspect).first {
+    return projectedJoints(skeleton.pose(match.motion), direction: match.direction, pitch: 0)
+  }
+  let body = skeleton.pose(.attention)
+  let keys = PoseJoint.allCases.filter { detected[$0] != nil }
+  let target = normalizedShape(
+    keys.map { CGPoint(x: detected[$0]!.x * aspect, y: detected[$0]!.y) })
+  // 같은 만큼 맞으면(가운데 관절만 찾았을 때처럼) 정면, 뒷모습이면 바로 뒤에 가까운 방향을 먼저 고른다.
+  let preferred: Double = facingAway ? 180 : 0
+  func away(_ d: Double) -> Double { abs(normalizedDegrees(d - preferred + 180) - 180) }
+  let steps = Int((360 / matchDirectionStep).rounded())
+  let directions: [Double] = (0..<steps).map { Double($0) * matchDirectionStep }
+    .filter { !facingAway || ViewDirection(degrees: $0).isAway }
+    .sorted { away($0) < away($1) }
+  var best: (direction: Double, distance: Double)?
+  for direction in directions {
+    let projected = projectedJoints(body, direction: direction, pitch: 0)
+    guard let target, let shape = normalizedShape(keys.map { projected[$0]! }) else { continue }
+    var d = 0.0
+    for (a, b) in zip(shape, target) {
+      let (dx, dy) = (a.x - b.x, a.y - b.y)
+      d += dx * dx + dy * dy
+    }
+    if d < (best?.distance ?? .infinity) - 1e-12 { best = (direction, d) }
+  }
+  return projectedJoints(body, direction: best?.direction ?? preferred, pitch: 0)
+}
+
+/// 점들의 가운데와, 가운데에서 떨어진 거리의 제곱 평균의 제곱근.
+private func spread(_ points: [CGPoint]) -> (center: CGPoint, radius: Double) {
+  let n = Double(max(points.count, 1))
+  let c = CGPoint(x: points.reduce(0) { $0 + $1.x } / n, y: points.reduce(0) { $0 + $1.y } / n)
+  let r =
+    (points.reduce(0) { $0 + ($1.x - c.x) * ($1.x - c.x) + ($1.y - c.y) * ($1.y - c.y) } / n)
+    .squareRoot()
+  return (c, r)
+}
+
+/// 빈 관절에서 뼈를 따라 가장 가까이 있는 찾은 관절들(같은 거리면 모두). 뼈대는 목에서 뻗는 나무라 늘 닿는다.
+private func nearestFound(_ joint: PoseJoint, in detected: [PoseJoint: CGPoint]) -> [PoseJoint] {
+  var seen: Set<PoseJoint> = [joint]
+  var level = [joint]
+  while !level.isEmpty {
+    let next = level.flatMap { jointNeighbors[$0] ?? [] }.filter { !seen.contains($0) }
+    seen.formUnion(next)
+    let hits = PoseJoint.allCases.filter { next.contains($0) && detected[$0] != nil }
+    if !hits.isEmpty { return hits }
+    level = next
+  }
+  return []
+}
+
+private let jointNeighbors: [PoseJoint: [PoseJoint]] = {
+  var map: [PoseJoint: [PoseJoint]] = [:]
+  for (a, b) in PoseJoint.bones {
+    map[a, default: []].append(b)
+    map[b, default: []].append(a)
+  }
+  return map
+}()
+
+// MARK: - 머리 자리
+
+/// Vision이 찾은 얼굴 점(그림 비율, 위가 0). `PoseJoint`에 넣지 않고, 코를 못 찾은 사람의 머리 자리를 잡는 데만 쓴다.
+public struct FacePoints: Equatable, Sendable {
+  public var leftEye: CGPoint?
+  public var rightEye: CGPoint?
+  public var leftEar: CGPoint?
+  public var rightEar: CGPoint?
+
+  public init(
+    leftEye: CGPoint? = nil, rightEye: CGPoint? = nil, leftEar: CGPoint? = nil,
+    rightEar: CGPoint? = nil
+  ) {
+    self.leftEye = leftEye
+    self.rightEye = rightEye
+    self.leftEar = leftEar
+    self.rightEar = rightEar
+  }
+}
+
+/// Vision이 찾은 사람 하나: 관절과 얼굴 점.
+public struct DetectedPerson: Equatable, Sendable {
+  public var joints: [PoseJoint: CGPoint]
+  public var face: FacePoints
+
+  public init(joints: [PoseJoint: CGPoint], face: FacePoints = FacePoints()) {
+    self.joints = joints
+    self.face = face
+  }
+
+  /// 얼굴(코·눈)은 못 찾고 귀만 찾았는지 — 뒷모습이다(Vision은 뒤통수에서 귀를 잘 찾는다).
+  public var facingAway: Bool {
+    joints[.nose] == nil && face.leftEye == nil && face.rightEye == nil
+      && (face.leftEar != nil || face.rightEar != nil)
+  }
+
+  /// 읽을 관절: 코를 못 찾았으면 귀나 눈으로 잡은 머리 자리를 `.nose`에 둔다(`headPoint`).
+  public func readJoints(aspect: Double) -> [PoseJoint: CGPoint] {
+    guard joints[.nose] == nil, let head = headPoint(joints, face: face, aspect: aspect) else {
+      return joints
+    }
+    return joints.merging([.nose: head]) { a, _ in a }
+  }
+}
+
+/// 귀 가운데에서 코까지를 목 → 귀 가운데 방향으로 잰 거리 ÷ 목 → 귀 가운데 길이. 음수라 코는 귀보다 조금 목 쪽(아래)이다.
+/// 실제 그림으로 쟀다(macOS Vision, 앱과 같은 긴 변 1024, 코·두 귀·목 모두 믿음 0.5 이상인 사람):
+/// 사용자 참고 그림 423장의 66명은 중앙값 −0.074(가운데 절반 −0.137 ~ −0.019), 지브리 장면 1,228장을 더한 172명은 −0.063.
+/// 옆으로 비킨 몫은 중앙값 0.01 아래라 두지 않는다.
+let earToNoseRatio = -0.07
+/// 눈 가운데에서 코까지, 같은 식. 코·두 눈·목을 찾은 626명(같은 두 묶음)의 중앙값 −0.155(가운데 절반 −0.197 ~ −0.124).
+let eyeToNoseRatio = -0.155
+
+/// 코를 못 찾은 사람의 머리 자리(명세 「자세 뼈대」 — 뒷모습). 뒤에서 본 숨은 코는 마네킹을 그 방향에서 본 코 자리와 같아서,
+/// 이 점을 코로 두면 모션 견주기와 등신 짐작(`estimatedHeads`)이 그대로 돈다.
+/// - 두 눈이 있으면 눈 가운데, 두 귀가 있으면 귀 가운데에서 목 반대쪽으로 잰 비(`eyeToNoseRatio`·`earToNoseRatio`)만큼 옮긴다.
+/// - 한쪽 귀(없으면 한쪽 눈)만 있으면 그 점을 몸 축(골반 → 목, 없으면 세로)으로 내려 놓고 같은 비로 옮긴다 — 두 귀를 찾은
+///   사람의 귀 가운데는 몸 축에서 거의 비키지 않는다(같은 172명 중 몸통까지 찾은 62명, 중앙값 −0.02).
+/// - 목이 없으면 두 어깨 가운데를 목으로 본다. 그것도 없으면 얼굴 점을 그대로 쓴다.
+/// 코가 있거나 얼굴 점이 하나도 없으면 nil.
+public func headPoint(_ joints: [PoseJoint: CGPoint], face: FacePoints, aspect: Double) -> CGPoint?
+{
+  guard joints[.nose] == nil else { return nil }
+  let iso = { (p: CGPoint) in CGPoint(x: p.x * aspect, y: p.y) }
+  func mid(_ a: CGPoint?, _ b: CGPoint?) -> CGPoint? {
+    guard let a, let b else { return nil }
+    return CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+  }
+  let neck = joints[.neck].map(iso) ?? mid(joints[.leftShoulder], joints[.rightShoulder]).map(iso)
+  let both: (CGPoint, Double)? =
+    mid(face.leftEye, face.rightEye).map { (iso($0), eyeToNoseRatio) }
+    ?? mid(face.leftEar, face.rightEar).map { (iso($0), earToNoseRatio) }
+  let one: (CGPoint, Double)? =
+    (face.leftEar ?? face.rightEar).map { (iso($0), earToNoseRatio) }
+    ?? (face.leftEye ?? face.rightEye).map { (iso($0), eyeToNoseRatio) }
+  guard let cue = both ?? one else { return nil }
+  var point = cue.0
+  let ratio = cue.1
+  guard let neck else { return CGPoint(x: point.x / aspect, y: point.y) }
+  if both == nil {
+    let root =
+      joints[.root].map(iso) ?? mid(joints[.leftHip], joints[.rightHip]).map(iso)
+    var up = CGPoint(x: 0, y: -1)
+    if let root, hypot(neck.x - root.x, neck.y - root.y) > 1e-9 {
+      let l = hypot(neck.x - root.x, neck.y - root.y)
+      up = CGPoint(x: (neck.x - root.x) / l, y: (neck.y - root.y) / l)
+    }
+    let h = (point.x - neck.x) * up.x + (point.y - neck.y) * up.y
+    point = CGPoint(x: neck.x + up.x * h, y: neck.y + up.y * h)
+  }
+  let head = CGPoint(
+    x: point.x + (point.x - neck.x) * ratio, y: point.y + (point.y - neck.y) * ratio)
+  return CGPoint(x: head.x / aspect, y: head.y)
 }
 
 // MARK: - 등신 짐작

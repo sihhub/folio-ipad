@@ -196,7 +196,7 @@ struct FigureReadingTests {
     #expect(!reading.isEdited)
   }
 
-  @Test func 못_찾은_관절은_찾은_관절에_맞춘_기본_자세로_채운다() throws {
+  @Test func 못_찾은_관절은_찾은_관절에_맞춘_가장_가까운_포즈로_채운다() throws {
     let full = figureJoints(
       .stand, direction: 0, aspect: aspect, center: CGPoint(x: 0.7, y: 0.4), height: 0.5)
     // 다리가 그림 밖으로 잘려 무릎·발목을 못 찾았다.

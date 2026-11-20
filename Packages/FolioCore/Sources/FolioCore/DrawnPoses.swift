@@ -41,12 +41,20 @@ public func figureArea(_ joints: [PoseJoint: CGPoint], aspect: Double) -> Double
 public func largestFigures(_ people: [[PoseJoint: CGPoint]], aspect: Double)
   -> [[PoseJoint: CGPoint]]
 {
-  people.enumerated()
-    .filter { $0.element.count >= minimumMatchedJoints }
-    .map { (offset: $0.offset, joints: $0.element, area: figureArea($0.element, aspect: aspect)) }
-    .sorted { $0.area != $1.area ? $0.area > $1.area : $0.offset < $1.offset }
-    .prefix(drawnFiguresPerPicture)
-    .map(\.joints)
+  largestFigures(people, joints: { $0 }, aspect: aspect)
+}
+
+func largestFigures<Person>(
+  _ people: [Person], joints: (Person) -> [PoseJoint: CGPoint], aspect: Double
+) -> [Person] {
+  var ranked: [(offset: Int, person: Person, area: Double)] = []
+  for (offset, person) in people.enumerated() {
+    let found = joints(person)
+    guard found.count >= minimumMatchedJoints else { continue }
+    ranked.append((offset, person, figureArea(found, aspect: aspect)))
+  }
+  ranked.sort { $0.area != $1.area ? $0.area > $1.area : $0.offset < $1.offset }
+  return ranked.prefix(drawnFiguresPerPicture).map(\.person)
 }
 
 // MARK: - 사람 하나
@@ -197,8 +205,9 @@ public func figureCardBox(_ box: CGRect, aspect: Double) -> CGRect {
 
 /// 참고 그림 한 장의 사람들(그 그림 폴더의 `figures.json`) — 캐릭터 참고 스케치에서 사람 하나가 카드 하나다.
 public struct PictureFigures: Codable, Equatable, Sendable {
-  /// 읽는 규칙을 바꾸면 올린다 — 낮은 것은 다시 읽는다.
-  public static let currentVersion = 1
+  /// 읽는 규칙을 바꾸면 올린다 — 낮은 것은 다시 읽고, 손으로 고친 사람은 옮겨 온다(`adopt(outdated:)`).
+  /// 2: `PoseReading` 2와 같다(빈 관절 채우기 · 뒷모습의 머리 자리).
+  public static let currentVersion = 2
 
   public var version: Int
   /// 그림 가로 ÷ 세로.
@@ -208,15 +217,22 @@ public struct PictureFigures: Codable, Equatable, Sendable {
   /// 사람마다 가장 가까운 포즈(`people`과 같은 순서). 고칠 때마다 그 사람만 다시 맞춘다.
   public private(set) var figures: [DrawnFigure]
 
-  /// Vision이 찾은 사람 모두(관절 수와 상관없이)를 받아 고르고 맞춘다.
-  public init(detected people: [[PoseJoint: CGPoint]], aspect: Double) {
+  /// Vision이 찾은 사람 모두(관절 수와 상관없이)를 받아 고르고 맞춘다. 코를 못 찾은 사람은 귀·눈으로 잡은 머리 자리도
+  /// 관절로 센다 — 뒷모습도 머리를 찾은 사람이다.
+  public init(people: [DetectedPerson], aspect: Double) {
     version = Self.currentVersion
     self.aspect = aspect
-    self.people = largestFigures(people, aspect: aspect).map {
-      PoseReading(detected: $0, aspect: aspect)
+    let read = people.map { (joints: $0.readJoints(aspect: aspect), facingAway: $0.facingAway) }
+    self.people = largestFigures(read, joints: \.joints, aspect: aspect).map {
+      PoseReading(detected: $0.joints, aspect: aspect, facingAway: $0.facingAway)
     }
     figures = []
     figures = self.people.map(Self.figure)
+  }
+
+  /// 얼굴 점 없이 관절만.
+  public init(detected people: [[PoseJoint: CGPoint]], aspect: Double) {
+    self.init(people: people.map { DetectedPerson(joints: $0) }, aspect: aspect)
   }
 
   /// 손으로 고친 그 사람을 저장하고 다시 맞춘다.
@@ -241,6 +257,45 @@ public struct PictureFigures: Codable, Equatable, Sendable {
       people = Array(people.prefix(drawnFiguresPerPicture))
       figures = Array(figures.prefix(drawnFiguresPerPicture))
     }
+  }
+
+  /// 읽는 규칙이 바뀌어 다시 읽은 그림에, 옛 읽기의 사람을 옮긴다 — 손으로 고친 관절과 눈금을 잃지 않게.
+  /// 같은 사람(Vision이 찾은 관절 범위가 가장 많이 겹치는 새 사람)이 있으면 새 읽기 위에 고친 것만 얹는다: 손으로 옮긴 관절은
+  /// 그 자리, 손대지 않은 관절은 새 규칙으로 채운 자리다. 눈금은 하나라도 고쳤으면 옛 눈금을 모두 쓴다 — 한 벌로 맞춘 자라서.
+  /// 켜고 끈 겹침도 옮긴다. 같은 사람이 없는데 고쳤으면 옛 사람을 그대로 맨 앞에 둔다(`adopt(legacy:)`처럼).
+  public mutating func adopt(outdated old: PictureFigures) {
+    var taken: Set<Int> = []
+    for person in old.people {
+      guard let box = Self.identityBox(person) else { continue }
+      let overlaps = people.indices.map { i -> Double in
+        guard !taken.contains(i), let b = Self.identityBox(people[i]) else { return 0 }
+        return overlap(b, box)
+      }
+      if let best = overlaps.indices.max(by: { overlaps[$0] < overlaps[$1] }),
+        overlaps[best] >= Self.sameFigureOverlap
+      {
+        taken.insert(best)
+        var merged = people[best]
+        for (joint, p) in person.joints where person.initialJoints[joint] != p {
+          merged.joints[joint] = p
+        }
+        if person.marks != person.initialMarks { merged.marks = person.marks }
+        merged.hiddenOverlays = person.hiddenOverlays
+        if merged != people[best] { update(best, to: merged) }
+      } else if person.isEdited {
+        people.insert(person, at: 0)
+        figures.insert(Self.figure(person), at: 0)
+        taken = Set(taken.map { $0 + 1 })
+        taken.insert(0)
+        people = Array(people.prefix(drawnFiguresPerPicture))
+        figures = Array(figures.prefix(drawnFiguresPerPicture))
+      }
+    }
+  }
+
+  /// 같은 사람인지 가릴 범위: Vision이 찾은 관절(손으로 찍은 사람이면 견줄 관절).
+  private static func identityBox(_ person: PoseReading) -> CGRect? {
+    jointBox(person.detected) ?? jointBox(person.matchingJoints)
   }
 
   /// 견줄 수 없어도(관절이 한 점에 몰려 크기가 0) 카드는 남기고 「그 밖의 자세」로 둔다. 차이 4는 몸 크기를 1로 둔 모양끼리

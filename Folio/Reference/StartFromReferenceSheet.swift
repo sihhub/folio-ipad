@@ -145,7 +145,7 @@ struct StartFromReferenceSheet: View {
           .font(.callout).foregroundStyle(Theme.text)
         Text(
           pose.map {
-            "마네킹 자세: 그림 속 가장 큰 사람에 가장 가까운 \($0.motion.label) · 방향 \(Int($0.direction.rounded()))°"
+            "마네킹 자세: 그림 속 가장 큰 사람에 가장 가까운 \($0.motion.label) · \(directionLabel($0.direction))"
           }
             ?? "마네킹 자세: 그림에서 사람을 찾지 못해 기본 자세"
         )
