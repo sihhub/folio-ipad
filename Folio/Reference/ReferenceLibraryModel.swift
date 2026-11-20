@@ -177,16 +177,18 @@ final class ReferenceLibraryModel {
     }
   }
 
-  /// 세계관·장면 참고 스케치의 카드: 담은 순서(최근 것이 먼저).
+  /// 미술·메카·소품·장면 참고 스케치의 카드: 담은 순서(최근 것이 먼저).
   func pictures(_ kind: ReferenceKind) -> [ReferenceImage] {
     images.filter { $0.kind == kind && readIDs.contains($0.id) }
   }
 
-  /// 카드 그림 파일. 그림 폴더 이름은 정해져 있어 저장소에 묻지 않고 바로 만든다.
+  /// 카드 그림 파일. 그림 폴더 이름은 정해져 있어 저장소에 묻지 않고 바로 만든다. 메카·소품은 선을 긋지 않아 담을 때 만든
+  /// 작은 그림을 그대로 쓴다.
   func cardURL(_ image: ReferenceImage, figure index: Int? = nil) -> URL? {
     guard let bookID, let kind = image.kind,
       let base = store.folder.referenceDir(bookID: bookID, id: image.id)
     else { return nil }
+    guard kind.isRead else { return base.appending(path: ReferenceImage.thumbnailFileName) }
     let name =
       index.map(ReferenceImage.figureCardFileName) ?? ReferenceImage.cardFileName(kind)
     return base.appending(path: name)
@@ -340,7 +342,7 @@ nonisolated enum ReferencePreparer {
     let id = image.id
     guard let url = await store.originalURL(bookID: bookID, id: id) else { return nil }
     let saved = await store.saved(image, bookID: bookID)
-    if let kind = image.kind, saved.cardsReady, !redraw {
+    if let kind = image.kind, saved.cardsReady, !redraw || !kind.isRead {
       return Prepared(kind: kind, figures: saved.figures, reading: saved.reading)
     }
     var kind = image.kind
@@ -405,6 +407,8 @@ nonisolated enum ReferencePreparer {
           url: url, kind: kind, reading: reading, figures: figures)
       else { return [] }
       return [(ReferenceImage.cardFileName(kind), data)]
+    case .mecha, .prop:
+      return []
     }
   }
 }

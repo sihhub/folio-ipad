@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 
 /// 탭마다의 「참고 스케치」(명세 6단계): 그 탭의 가이드 선이 이미 그려진 실제 그림 카드의 엇갈린 갤러리.
 /// - 캐릭터: 그림 속 사람 하나가 카드 하나. 가장 가까운 포즈의 분류별로 놓고, 위쪽 「포즈 ▾」로 한 포즈만 걸러 본다.
-/// - 세계관·장면: 그림 전체가 카드 하나. 담은 순서로 놓는다.
+/// - 미술·장면: 그림 전체가 카드 하나. 담은 순서로 놓는다.
+/// - 메카·소품: 그림 전체가 카드 하나, 선은 긋지 않는다(아직 읽지 않는다). 카드 아래는 그림 이름.
 /// 끌어다 놓기는 어디서나 되고 지금 탭으로 들어간다. 카드를 길게 눌러 이름 바꾸기 · 옮기기 · 삭제.
 struct ReferenceSketchesView: View {
   @Bindable var app: AppModel
@@ -49,7 +50,7 @@ struct ReferenceSketchesView: View {
       GeometryReader { geo in
         ScrollView {
           // 캐릭터 카드는 사람 하나라 작아도 몸이 읽힌다: 11인치 세로에서 네 줄, 13인치 가로에서 여섯 줄.
-          // 세계관·장면는 그림 전체라 다른 탭의 스케치 카드와 같은 폭.
+          // 미술·메카·소품·장면은 그림 전체라 다른 탭의 스케치 카드와 같은 폭.
           let width = kind == .character ? 186.0 : 230
           let columns = max(2, Int((geo.size.width - 48 + 16) / width))
           if isEmpty {
@@ -202,8 +203,11 @@ struct ReferenceSketchesView: View {
       .padding(.bottom, 3)
       if let line = summary(image) {
         Text(line).font(.footnote).foregroundStyle(Theme.secondaryText).lineLimit(1)
+        Text(image.name).font(.caption2).foregroundStyle(Theme.tertiaryText).lineLimit(1)
+      } else {
+        // 읽은 한 줄이 없는 카드(메카·소품)는 그림 이름이 그 자리에 온다.
+        Text(image.name).font(.footnote).foregroundStyle(Theme.secondaryText).lineLimit(1)
       }
-      Text(image.name).font(.caption2).foregroundStyle(Theme.tertiaryText).lineLimit(1)
     }
     .contentShape(Rectangle())
     .onTapGesture { open(image) }
@@ -213,9 +217,9 @@ struct ReferenceSketchesView: View {
     .accessibilityAction { open(image) }
   }
 
-  /// 카드 아래 한 줄: 세계관 「1점 투시 · 하이 앵글」, 장면 「3분할 · 로우 앵글 · 인물 2」.
+  /// 카드 아래 한 줄: 미술 「1점 투시 · 하이 앵글」, 장면 「3분할 · 로우 앵글 · 인물 2」. 메카·소품은 읽지 않아 없다.
   private func summary(_ image: ReferenceImage) -> String? {
-    guard let reading = library.readings[image.id] else { return nil }
+    guard kind.isRead, let reading = library.readings[image.id] else { return nil }
     return kind == .world
       ? reading.perspectiveSummary
       : reading.current.sceneSummary(people: library.figures[image.id]?.people.count ?? 0)
@@ -226,11 +230,19 @@ struct ReferenceSketchesView: View {
       renameText = image.name
       renaming = image
     }
+    // 다섯 가지를 다 보이고, 지금 탭은 표시만 한다.
     Menu("옮기기", systemImage: "arrow.right.square") {
-      ForEach(ReferenceKind.allCases.filter { $0 != kind }) { target in
-        Button(target.label) {
+      ForEach(ReferenceKind.allCases) { target in
+        Button {
           Task { if let error = await library.move(image, to: target) { app.message = error } }
+        } label: {
+          if target == kind {
+            Label(target.label, systemImage: "checkmark")
+          } else {
+            Text(target.label)
+          }
         }
+        .disabled(target == kind)
       }
     }
     Button("삭제", systemImage: "trash", role: .destructive) { deleting = image }
@@ -343,6 +355,8 @@ struct ReferenceSketchesView: View {
       switch kind {
       case .character: "그림 속 사람마다 자세 뼈대·행동선·등신 눈금을 그려 가장 가까운 포즈별로 모읍니다."
       case .world: "그림마다 지평선·소실점·원근선·건물 선을 그려 둡니다."
+      case .mecha: "탈것·기계 그림을 그대로 모아 크게 봅니다. 선은 긋지 않습니다."
+      case .prop: "소품 그림을 그대로 모아 크게 봅니다. 선은 긋지 않습니다."
       case .story: "그림마다 구도선·지평선·주인공 자리·사람 뼈대를 그려 둡니다."
       }
     return what

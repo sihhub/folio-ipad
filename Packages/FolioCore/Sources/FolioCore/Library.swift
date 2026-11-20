@@ -30,6 +30,8 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
   public var worldIDs: [String]
   /// 장면 스케치(`Stories/<id>/`). 캐릭터와 떨어져 있어 캐릭터를 지우거나 이름을 바꿔도 그대로다.
   public var storyIDs: [String]
+  /// 메카·소품 설정(`Designs/<id>/`). 어느 탭인지는 문서(`DesignDocument.kind`)가 안다.
+  public var designIDs: [String] = []
 
   public init(
     id: String = Book.makeID(), title: String, cover: CoverColor, createdAt: Date,
@@ -46,6 +48,7 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case id, title, cover, createdAt, characterIDs, worldIDs, storyIDs
+    case designIDs
   }
 
   /// 나중에 들어온 목록이 빠진 파일도 읽는다 — 서재를 못 읽으면 책 구성을 통째로 잃는다.
@@ -59,6 +62,7 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     characterIDs = try c.decodeIfPresent([String].self, forKey: .characterIDs) ?? []
     worldIDs = try c.decodeIfPresent([String].self, forKey: .worldIDs) ?? []
     storyIDs = try c.decodeIfPresent([String].self, forKey: .storyIDs) ?? []
+    designIDs = try c.decodeIfPresent([String].self, forKey: .designIDs) ?? []
   }
 
   public static func makeID() -> String { UUID().uuidString.lowercased() }
@@ -78,17 +82,20 @@ public struct Library: Codable, Equatable, Sendable {
     self.books = books
   }
 
-  /// 서재가 없을 때(처음 실행, 또는 읽지 못한 서재를 치워 둔 뒤): 이미 있는 캐릭터·세계관·장면 스케치를 「첫 번째 책」
-  /// 하나에 담는다. 담을 것이 없으면 빈 서재다.
+  /// 서재가 없을 때(처음 실행, 또는 읽지 못한 서재를 치워 둔 뒤): 이미 있는 캐릭터·미술·장면 스케치와 메카·소품 설정을
+  /// 「첫 번째 책」 하나에 담는다. 담을 것이 없으면 빈 서재다.
   public static func firstLaunch(
-    characterIDs: [String], worldIDs: [String] = [], storyIDs: [String] = [], now: Date
+    characterIDs: [String], worldIDs: [String] = [], storyIDs: [String] = [],
+    designIDs: [String] = [], now: Date
   ) -> Library {
-    guard !characterIDs.isEmpty || !worldIDs.isEmpty || !storyIDs.isEmpty else {
+    guard !characterIDs.isEmpty || !worldIDs.isEmpty || !storyIDs.isEmpty || !designIDs.isEmpty
+    else {
       return Library()
     }
-    let first = Book(
+    var first = Book(
       title: firstBookTitle, cover: .rust, createdAt: now, characterIDs: characterIDs,
       worldIDs: worldIDs, storyIDs: storyIDs)
+    first.designIDs = designIDs
     return Library(books: [first])
   }
 
@@ -104,6 +111,10 @@ public struct Library: Codable, Equatable, Sendable {
 
   public func book(containingStory id: String) -> Book? {
     books.first { $0.storyIDs.contains(id) }
+  }
+
+  public func book(containingDesign id: String) -> Book? {
+    books.first { $0.designIDs.contains(id) }
   }
 
   /// 앞뒤 공백을 뺀 제목. 비면 nil.
@@ -180,6 +191,17 @@ public struct Library: Codable, Equatable, Sendable {
 
   public mutating func removeStory(_ storyID: String) {
     for i in books.indices { books[i].storyIDs.removeAll { $0 == storyID } }
+  }
+
+  @discardableResult
+  public mutating func addDesign(_ designID: String, to bookID: String) -> Bool {
+    guard book(containingDesign: designID) == nil, let i = index(bookID) else { return false }
+    books[i].designIDs.append(designID)
+    return true
+  }
+
+  public mutating func removeDesign(_ designID: String) {
+    for i in books.indices { books[i].designIDs.removeAll { $0 == designID } }
   }
 
   private func index(_ id: String) -> Int? { books.firstIndex { $0.id == id } }

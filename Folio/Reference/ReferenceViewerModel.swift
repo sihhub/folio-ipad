@@ -6,7 +6,8 @@ import UIKit
 /// 참고 스케치의 큰 그림 하나(명세 6단계 「참고 스케치」 표). 그 탭의 선을 겹치고 손으로 고친다. 고친 값은 그림 폴더에 저장하고,
 /// 닫을 때 카드의 선을 다시 그린다.
 /// - 캐릭터: 그림 속 사람 하나 — 그 사람 둘레를 크게 보이고 관절·등신 눈금을 고친다.
-/// - 세계관: 지평선·소실점을 고친다.
+/// - 미술: 지평선·소실점을 고친다.
+/// - 메카·소품: 크게 보기만 한다.
 /// - 장면: 구도선 종류·지평선·주인공 자리를 고친다. 사람 뼈대는 보기만 한다(사람은 캐릭터 참고에서 고친다).
 @Observable
 final class ReferenceViewerModel: Identifiable {
@@ -76,7 +77,7 @@ final class ReferenceViewerModel: Identifiable {
       display = big
     }
     rematch()
-    guard kind != .character else { return }
+    guard kind == .world || kind == .story else { return }
     if figures == nil { figures = await store.figures(bookID: bookID, id: image.id) }
     if let saved = await store.reading(bookID: bookID, id: image.id) {
       reading = saved

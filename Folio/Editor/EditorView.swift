@@ -1,7 +1,8 @@
 import FolioCore
 import SwiftUI
 
-/// 편집 화면의 상태(명세 「화면 구성」). 설정화는 그리기 | 비율, 장면은 구도 | 그리기. 상태마다 펜슬이 하는 일과 보이는 조절이 다르다.
+/// 편집 화면의 상태(명세 「화면 구성」). 설정화는 그리기 | 비율, 장면·미술 설정은 구도 | 그리기, 메카·소품 설정은 그리기만.
+/// 상태마다 펜슬이 하는 일과 보이는 조절이 다르다.
 enum EditorMode: Hashable {
   /// `perspective`: 세계관 스케치의 원근 격자 고치기(명세 5단계 「원근 격자」).
   case drawing, proportions, framing, perspective
@@ -99,7 +100,12 @@ struct EditorScreen: View {
   private func topBar(compact: Bool) -> some View {
     CenteredBarLayout(spacing: compact ? 8 : 12) {
       SketchTitle(model: model, backTitle: backTitle, onBack: onBack)
-      ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
+      // 메카·소품 설정은 상태 전환 없이 그리기만 한다(명세 「화면 구성」). 가운데 자리는 비워 둔다.
+      if model.isDesign {
+        Color.clear.frame(width: 0, height: 0)
+      } else {
+        ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
+      }
       TopBarTools(model: model, compact: compact) { pick(.exchangeFolder) }
     }
     .padding(.horizontal, EditorLayout.edge)
@@ -395,6 +401,17 @@ private struct TopBarTools: View {
         Toggle(isOn: $model.fingerDrawing) {
           Label("손가락으로 그리기", systemImage: "hand.draw")
         }
+        if let design = model.design {
+          // 기초선만 다시 깐다 — 그린 그림은 그대로다(명세 8단계).
+          Picker(
+            selection: Binding(get: { design.size }, set: { model.setDesignSize($0) })
+          ) {
+            ForEach(DesignSize.options, id: \.self) { Text(DesignSize.label($0)).tag($0) }
+          } label: {
+            Label("크기 바꾸기", systemImage: "ruler")
+          }
+          .pickerStyle(.menu)
+        }
         Button("교환 폴더 바꾸기…", systemImage: "folder") { pickExchangeFolder() }
       } label: {
         Label("더보기", systemImage: "ellipsis")
@@ -417,7 +434,7 @@ private struct TopBarTools: View {
       Label("추출", systemImage: "square.and.arrow.up")
     }
     .disabled(model.isExporting || model.isSwitching)
-    .background(ShareSheetAnchor(url: $model.shareURL))
+    .background(ShareSheetAnchor(urls: $model.shareFiles))
     if compact {
       button.buttonStyle(IconButtonStyle(selected: true))
     } else {

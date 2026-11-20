@@ -4,7 +4,7 @@ import Testing
 
 @testable import FolioCore
 
-@Suite("세계관 스케치")
+@Suite("미술 설정(옛 세계관 스케치)")
 struct WorldDocumentTests {
   @Test func 새_세계관은_레이어_한_장과_3분할_구도선으로_시작한다() {
     let world = WorldDocument.new(name: "항구", aspect: .cinema)
@@ -86,7 +86,9 @@ struct WorldDocumentTests {
   }
 
   @Test func 기본_이름은_다음_번호다() {
-    #expect(WorldDocument.defaultName(existing: []) == "세계관 1")
-    #expect(WorldDocument.defaultName(existing: ["세계관 2", "항구", "세계관 7"]) == "세계관 8")
+    #expect(WorldDocument.defaultName(existing: []) == "미술 1")
+    #expect(WorldDocument.defaultName(existing: ["미술 2", "항구", "미술 7"]) == "미술 8")
+    // 탭 이름을 바꾸기 전의 「세계관 N」도 센다.
+    #expect(WorldDocument.defaultName(existing: ["세계관 4", "미술 2"]) == "미술 5")
   }
 }

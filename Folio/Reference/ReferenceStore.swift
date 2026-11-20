@@ -196,6 +196,8 @@ actor ReferenceStore {
         }
         ?? false
     case .world: ready = reading != nil && has(ReferenceImage.cardFileName(.world))
+    // 메카·소품은 읽지 않고 그림 그대로 카드로 쓴다(명세 6단계 표).
+    case .mecha, .prop: ready = true
     case .story:
       ready = reading != nil && figures != nil && has(ReferenceImage.cardFileName(.story))
     }
@@ -229,12 +231,14 @@ actor ReferenceStore {
 
   // MARK: 가져오기 폴더 · Folio로 열기
 
-  /// 파일 앱에 「Folio › 가져오기」와 그 안의 「캐릭터」·「세계관」·「장면」이 늘 보이게 만들어 둔다.
+  /// 파일 앱에 「Folio › 가져오기」와 그 안의 「캐릭터」·「미술」·「메카」·「소품」·「장면」이 늘 보이게 만들어 둔다.
   func prepareImportFolder() {
     for kind in ReferenceKind.allCases {
       let dir = folder.importDir.appending(path: kind.importFolderName, directoryHint: .isDirectory)
       // 탭 이름이 바뀌기 전 폴더(「스토리」)는 지금 이름으로 옮긴다 — 안에 넣어 둔 그림째. 이미 둘 다 있으면 둘 다 읽는다.
-      for legacy in kind.legacyImportFolderNames where !exists(dir) {
+      // 옛 「세계관」은 옮기지 않고 그 자리에서 읽는다(`importSources`).
+      for legacy in kind.legacyImportFolderNames
+      where kind.renamesLegacyImportFolder && !exists(dir) {
         let old = folder.importDir.appending(path: legacy, directoryHint: .isDirectory)
         if exists(old) { try? fm.moveItem(at: old, to: dir) }
       }

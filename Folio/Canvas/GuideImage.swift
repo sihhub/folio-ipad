@@ -84,7 +84,7 @@ nonisolated enum GuideImage {
     ctx.setLineDash(phase: 0, lengths: [])
   }
 
-  private static func font(size: CGFloat, semibold: Bool) -> CTFont {
+  static func font(size: CGFloat, semibold: Bool) -> CTFont {
     let base = CTFontCreateUIFontForLanguage(.system, size, nil)!
     guard semibold else { return base }
     // UIFont.Weight.semibold와 같은 값.

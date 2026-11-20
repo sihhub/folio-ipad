@@ -3,16 +3,21 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 책 안의 탭(명세 「서재와 책」). 참고 그림은 따로 탭을 두지 않고 스케치 탭마다 「참고 스케치」로 본다(명세 6단계).
-/// 스토리 탭은 스케치가 아니라 스토리 파일을 본다(명세 7단계).
+/// 책 안의 탭(명세 「서재와 책」). 설정 탭(캐릭터·미술·메카·소품)은 애니 제작 현장의 설정 분류를 따른다. 참고 그림은 따로 탭을
+/// 두지 않고 스케치 탭마다 「참고 스케치」로 본다(명세 6단계). 스토리 탭은 스케치가 아니라 스토리 파일을 본다(명세 7단계).
+/// `worlds`는 미술 설정(옛 세계관 스케치)이다 — 이름만 바뀌어 저장 위치는 그대로다.
 enum BookTab: String, CaseIterable, Identifiable {
-  case characters, worlds, scenes, story
+  case characters, worlds
+  case mecha, props
+  case scenes, story
   var id: Self { self }
 
   var title: String {
     switch self {
-    case .characters: "캐릭터 스케치"
-    case .worlds: "세계관 스케치"
+    case .characters: "캐릭터 설정"
+    case .worlds: "미술 설정"
+    case .mecha: DesignKind.mecha.label
+    case .props: DesignKind.prop.label
     case .scenes: "장면 스케치"
     case .story: "스토리"
     }
@@ -23,8 +28,19 @@ enum BookTab: String, CaseIterable, Identifiable {
     switch self {
     case .characters: .character
     case .worlds: .world
+    case .mecha: .mecha
+    case .props: .prop
     case .scenes: .story
     case .story: nil
+    }
+  }
+
+  /// 메카·소품 설정 탭에 놓이는 문서 종류(명세 8단계). 두 탭은 같은 틀을 쓴다.
+  var designKind: DesignKind? {
+    switch self {
+    case .mecha: .mecha
+    case .props: .prop
+    default: nil
     }
   }
 }
@@ -49,7 +65,8 @@ final class AppModel {
   /// 지금 책의 스케치들.
   private(set) var contents = BookContents()
   /// 책마다 담긴 스케치 수(서재 화면의 작은 글씨).
-  private(set) var counts: [String: (characters: Int, worlds: Int, stories: Int)] = [:]
+  private(set) var counts:
+    [String: (characters: Int, worlds: Int, mecha: Int, props: Int, stories: Int)] = [:]
   private(set) var thumbnails: [SketchRef: (modified: Date, image: UIImage)] = [:]
   var message: String?
   /// 지금 책의 참고 그림(명세 6단계 「참고 스케치」). 뒤에서 읽기를 쥐고 있어 화면을 옮겨도 이어서 읽는다.
@@ -137,7 +154,7 @@ final class AppModel {
     return await saveLibrary(next) ? nil : "책을 고치지 못했습니다"
   }
 
-  /// 책과 그 안의 스케치(캐릭터·세계관·장면)와 스토리를 모두 지운다. 교환 폴더에 추출한 파일은 건드리지 않는다.
+  /// 책과 그 안의 스케치(캐릭터·미술·메카·소품 설정, 장면)와 스토리를 모두 지운다. 교환 폴더에 추출한 파일은 건드리지 않는다.
   func deleteBook(_ id: String) async {
     guard let book = library.book(id) else { return }
     var next = library
@@ -147,6 +164,7 @@ final class AppModel {
     for character in book.characterIDs { try? await store.deleteCharacter(character) }
     for world in book.worldIDs { try? await store.deleteWorld(world) }
     for story in book.storyIDs { try? await store.deleteScene(story) }
+    for design in book.designIDs { try? await store.deleteDesign(design) }
     try? await references.store.deleteBook(id)
     await refreshCounts()
   }
@@ -164,12 +182,17 @@ final class AppModel {
   }
 
   private func refreshCounts() async {
-    var result: [String: (Int, Int, Int)] = [:]
+    var result: [String: (Int, Int, Int, Int, Int)] = [:]
     for book in library.books {
       let found = await store.contents(of: book)
-      result[book.id] = (found.characters.count, found.worlds.count, found.scenes.count)
+      result[book.id] = (
+        found.characters.count, found.worlds.count, found.mecha.count, found.props.count,
+        found.scenes.count
+      )
     }
-    counts = result.mapValues { (characters: $0.0, worlds: $0.1, stories: $0.2) }
+    counts = result.mapValues {
+      (characters: $0.0, worlds: $0.1, mecha: $0.2, props: $0.3, stories: $0.4)
+    }
   }
 
   // MARK: 책 안
@@ -179,13 +202,16 @@ final class AppModel {
     let found = await store.contents(of: book)
     guard currentBook?.id == book.id else { return }
     contents = found
-    await loadThumbnails(found.characters + found.worlds + found.scenes)
+    await loadThumbnails(
+      found.characters + found.worlds + found.scenes + found.mecha + found.props)
   }
 
   func cards(_ tab: BookTab) -> [SketchCard] {
     switch tab {
     case .characters: contents.characters
     case .worlds: contents.worlds
+    case .mecha: contents.mecha
+    case .props: contents.props
     case .scenes: contents.scenes
     case .story: []
     }
@@ -256,7 +282,7 @@ final class AppModel {
     if let underlay { world.underlay = ReferenceUnderlay(fileName: underlay.fileName) }
     var next = library
     next.addWorld(world.id, to: book.id)
-    guard await saveLibrary(next) else { return "세계관 스케치를 만들지 못했습니다" }
+    guard await saveLibrary(next) else { return "미술 설정을 만들지 못했습니다" }
     do {
       if let underlay {
         try await store.writeUnderlay(
@@ -264,9 +290,26 @@ final class AppModel {
       }
       try await store.saveWorld(world, layers: [:])
     } catch {
-      return "세계관 스케치를 만들지 못했습니다: \(error.localizedDescription)"
+      return "미술 설정을 만들지 못했습니다: \(error.localizedDescription)"
     }
     await open(.world(world.id))
+    return nil
+  }
+
+  /// 메카·소품 설정(명세 8단계). 크기(가장 긴 변, m)로 3면도 기초선을 깐다 — 만든 뒤 「⋯ › 크기 바꾸기」로 바꾼다.
+  func createDesign(named name: String, kind: DesignKind, size: Double) async -> String? {
+    guard let book = currentBook else { return nil }
+    guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
+    let design = DesignDocument.new(name: name, kind: kind, size: size)
+    var next = library
+    next.addDesign(design.id, to: book.id)
+    guard await saveLibrary(next) else { return "\(kind.label)을 만들지 못했습니다" }
+    do {
+      try await store.saveDesign(design, layers: [:])
+    } catch {
+      return "\(kind.label)을 만들지 못했습니다: \(error.localizedDescription)"
+    }
+    await open(.design(design.id))
     return nil
   }
 
@@ -311,6 +354,8 @@ final class AppModel {
     switch tab {
     case .characters: ""
     case .worlds: WorldDocument.defaultName(existing: contents.worlds.map(\.name))
+    case .mecha: DesignDocument.defaultName(kind: .mecha, existing: contents.mecha.map(\.name))
+    case .props: DesignDocument.defaultName(kind: .prop, existing: contents.props.map(\.name))
     case .scenes: SceneDocument.defaultName(existing: contents.scenes.map(\.name))
     case .story: ""
     }
@@ -345,6 +390,9 @@ final class AppModel {
       case .world(let id):
         guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
         try await store.renameWorld(id, to: name)
+      case .design(let id):
+        guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
+        try await store.renameDesign(id, to: name)
       }
     } catch {
       return "이름을 바꾸지 못했습니다: \(error.localizedDescription)"
@@ -371,6 +419,11 @@ final class AppModel {
         try await store.deleteWorld(id)
         var next = library
         next.removeWorld(id)
+        await saveLibrary(next)
+      case .design(let id):
+        try await store.deleteDesign(id)
+        var next = library
+        next.removeDesign(id)
         await saveLibrary(next)
       }
     } catch {

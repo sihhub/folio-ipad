@@ -1,7 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// 세계관 스케치 하나(명세 「서재와 책」): 배경·장소·소품을 그리는 자유 캔버스. 형식은 앱 내부용이라 약속에 들지 않는다.
+/// 미술 설정(옛 이름 세계관 스케치) 하나(명세 「서재와 책」): 건물·거리·방·자연 같은 장소를 그리는 자유 캔버스. 형식은 앱 내부용이라
+/// 약속에 들지 않는다. 이름만 바뀌어 타입·폴더(`Worlds/`)는 그대로다.
 public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
   /// 앱 안 폴더 이름. 사용자가 고치는 이름(`name`)과 나눠, 이름을 바꿔도 폴더는 그대로 둔다.
   public var id: String
@@ -65,13 +66,15 @@ public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
   /// 폴더 이름 규칙은 장면과 같다.
   public static func isValidID(_ id: String) -> Bool { SceneDocument.isValidID(id) }
 
-  /// 「세계관 N」에서 지금 있는 가장 큰 N 다음 번호.
+  /// 「미술 N」에서 지금 있는 가장 큰 N 다음 번호. 탭 이름을 바꾸기 전에 만든 「세계관 N」도 센다 — 번호가 처음으로 돌아가 보이지 않게.
   public static func defaultName(existing names: [String]) -> String {
     let numbers = names.compactMap { name -> Int? in
-      guard name.hasPrefix("세계관 ") else { return nil }
-      return Int(name.dropFirst(4))
+      for prefix in ["미술 ", "세계관 "] where name.hasPrefix(prefix) {
+        return Int(name.dropFirst(prefix.count))
+      }
+      return nil
     }
-    return "세계관 \((numbers.max() ?? 0) + 1)"
+    return "미술 \((numbers.max() ?? 0) + 1)"
   }
 }
 

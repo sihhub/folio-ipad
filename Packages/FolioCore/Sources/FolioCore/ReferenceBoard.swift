@@ -3,28 +3,45 @@ import Foundation
 
 // 명세 6단계 「참고 스케치」 · 「담기」 · 「이 구도로 시작하기」. 형식은 앱 내부용이라 약속에 들지 않는다.
 
-/// 참고 그림의 종류 — 어느 탭(캐릭터·세계관·장면 스케치)의 참고 스케치에 놓이는지. `story`는 장면 스케치다
-/// (탭 이름이 「장면 스케치」였던 때의 값이라, 저장된 파일과 맞추려고 그대로 둔다).
+/// 참고 그림의 종류 — 어느 탭(캐릭터·미술·메카·소품 설정, 스토리의 장면)의 참고 스케치에 놓이는지. 저장된 파일과 맞추려고
+/// 탭 이름이 바뀌기 전의 값을 그대로 둔다: `world`는 미술 설정(옛 세계관 스케치), `story`는 장면(옛 장면 스케치)이다.
 public enum ReferenceKind: String, Codable, CaseIterable, Sendable, Identifiable {
-  case character, world, story
+  case character, world, mecha, prop, story
 
   public var id: Self { self }
 
   public var label: String {
     switch self {
     case .character: "캐릭터"
-    case .world: "세계관"
+    case .world: "미술"
+    case .mecha: "메카"
+    case .prop: "소품"
     case .story: "장면"
+    }
+  }
+
+  /// 그림을 읽어 카드에 선을 긋는지. 메카·소품은 아직 읽지 않는다(명세 6단계 표) — 카드는 그림 그대로고 큰 그림은 보기만 한다.
+  public var isRead: Bool {
+    switch self {
+    case .character, .world, .story: true
+    case .mecha, .prop: false
     }
   }
 
   /// 「가져오기」 안의 하위 폴더 — 거기 넣은 그림은 이 탭으로 들어온다.
   public var importFolderName: String { label }
 
-  /// 탭 이름을 바꾸기 전의 하위 폴더. 처음 열 때 지금 이름으로 바꾸고, 이미 둘 다 있으면 둘 다 읽는다.
+  /// 탭 이름을 바꾸기 전의 하위 폴더. 이것도 읽어 이 탭으로 넣는다.
   public var legacyImportFolderNames: [String] {
-    self == .story ? ["스토리"] : []
+    switch self {
+    case .world: ["세계관"]
+    case .story: ["스토리"]
+    case .character, .mecha, .prop: []
+    }
   }
+
+  /// 옛 하위 폴더를 처음 열 때 지금 이름으로 바꾸는지(이미 둘 다 있으면 둘 다 읽는다). 옛 「세계관」은 바꾸지 않고 그대로 읽는다(명세 「담기」).
+  public var renamesLegacyImportFolder: Bool { self == .story }
 }
 
 /// 담은 그림 하나. 그 책 폴더 안에만 둔다:
@@ -118,8 +135,8 @@ public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
 // MARK: - 자동으로 나누기
 
 /// 「가져오기」 맨 위·「Folio로 열기」로 들어온 그림과 「참고」 탭 시절의 그림을 나누는 규칙(명세 「담기」):
-/// 관절 8개 이상인 사람이 그림 높이의 1/3 넘게 서 있으면 캐릭터, 사람이 없거나 작고(1/4 아래) 장소로 읽히면 세계관,
-/// 나머지는 장면.
+/// 관절 8개 이상인 사람이 그림 높이의 1/3 넘게 서 있으면 캐릭터, 사람이 없거나 작고(1/4 아래) 장소로 읽히면 미술(`world`),
+/// 나머지는 장면. 메카·소품으로는 보내지 않는다 — 그 탭에서 담거나 옮겨 온 그림만 놓인다.
 ///
 /// 장소는 Vision 그림 분류 표지(`placeLabels`) 가운데 하나가 믿음 0.3 이상이면 장소로 본다. 소실점은 쓰지 않는다 — 만화 한
 /// 쪽은 칸 테두리가 소실점처럼 모여 거의 다 장소가 되어 버린다(시험한 만화 쪽 197장 중 140장). 사람 크기는 관절 범위의 높이다.

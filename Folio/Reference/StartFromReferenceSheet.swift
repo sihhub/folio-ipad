@@ -24,7 +24,7 @@ enum ReferenceAction: Sendable {
   case character(name: String, proportions: ProportionSet)
 }
 
-/// 이름·화면 비율·밑깔림을 정해 그 탭의 새 스케치를 만든다 — 세계관 참고는 세계관 스케치, 장면 참고는 장면 스케치.
+/// 이름·화면 비율·밑깔림을 정해 그 탭의 새 스케치를 만든다 — 미술 참고는 미술 설정, 장면 참고는 장면 스케치.
 /// 다른 탭의 스케치는 만들지 않는다.
 struct StartFromReferenceSheet: View {
   let image: ReferenceImage
@@ -46,7 +46,7 @@ struct StartFromReferenceSheet: View {
       VStack(alignment: .leading, spacing: 22) {
         VStack(alignment: .leading, spacing: 6) {
           Text("이 구도로 시작하기").font(.title2.weight(.bold)).foregroundStyle(Theme.text)
-          Text(isWorld ? "새 세계관 스케치를 만듭니다." : "새 장면 스케치를 만듭니다.")
+          Text(isWorld ? "새 미술 설정을 만듭니다." : "새 장면 스케치를 만듭니다.")
             .font(.subheadline).foregroundStyle(Theme.secondaryText)
         }
         field
