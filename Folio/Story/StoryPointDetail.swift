@@ -64,9 +64,10 @@ struct StoryPointDetail: View {
   // MARK: 위쪽 한 줄
 
   private func topRow(_ point: Story.Point, width: CGFloat) -> some View {
-    // 좁으면 앞·다음에 갈래 이름만 두고 제목은 메뉴에서 본다.
-    let neighborWidth: CGFloat = width < 1100 ? 120 : 200
-    return HStack(spacing: 10) {
+    // 11인치 세로처럼 좁으면 앞·다음 글자를 줄이고 칩의 아이콘을 빼서 한 줄에 둔다.
+    let compact = width < 1000
+    let neighborWidth: CGFloat = compact ? 84 : width < 1100 ? 120 : 200
+    return HStack(spacing: compact ? 8 : 10) {
       Button {
         commitTitle()
         story.closeDetail()
@@ -89,15 +90,15 @@ struct StoryPointDetail: View {
         .onSubmit(commitTitle)
         .onChange(of: titleFocused) { _, focused in if !focused { commitTitle() } }
         .padding(.horizontal, 10)
-        .frame(minWidth: 120, maxWidth: 360)
+        .frame(minWidth: compact ? 96 : 120, maxWidth: 360)
         .frame(height: 40)
         .background(
           RoundedRectangle(cornerRadius: 10)
             .fill(titleFocused ? Theme.raised : Color.clear)
         )
         .accessibilityLabel("포인트 제목")
-      chapterMenu(point)
-      Spacer(minLength: 8)
+      chapterMenu(point, compact: compact)
+      Spacer(minLength: compact ? 4 : 8)
       neighbors(
         story.story.links.filter { $0.to == point.id }.compactMap { link in
           story.story.point(link.from).map { ($0, link.label) }
@@ -109,7 +110,8 @@ struct StoryPointDetail: View {
       Button {
         editingNext = true
       } label: {
-        chip("다음", value: nextSummary(point), systemImage: "arrow.triangle.branch")
+        chip(
+          "다음", value: nextSummary(point), systemImage: "arrow.triangle.branch", compact: compact)
       }
       .buttonStyle(.plain)
       .accessibilityLabel("다음 고치기")
@@ -136,7 +138,7 @@ struct StoryPointDetail: View {
     story.openDetail(other.id)
   }
 
-  private func chapterMenu(_ point: Story.Point) -> some View {
+  private func chapterMenu(_ point: Story.Point, compact: Bool) -> some View {
     Menu {
       Picker(
         "장",
@@ -152,7 +154,7 @@ struct StoryPointDetail: View {
     } label: {
       chip(
         "장", value: story.story.chapter(point.chapterID)?.title ?? "장 없음",
-        systemImage: "books.vertical")
+        systemImage: "books.vertical", compact: compact)
     }
     .accessibilityLabel("장 고르기")
   }
@@ -224,17 +226,20 @@ struct StoryPointDetail: View {
     return point.endsFlow ? "끝" : "장 안 순서"
   }
 
-  private func chip(_ title: String, value: String, systemImage: String) -> some View {
+  private func chip(_ title: String, value: String, systemImage: String, compact: Bool)
+    -> some View
+  {
     HStack(spacing: 6) {
-      Image(systemName: systemImage).foregroundStyle(Theme.secondaryText)
+      if !compact { Image(systemName: systemImage).foregroundStyle(Theme.secondaryText) }
       Text(title).font(.caption).foregroundStyle(Theme.secondaryText)
       Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+        .frame(maxWidth: compact ? 110 : 180)
+        .fixedSize(horizontal: true, vertical: false)
       Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
         .foregroundStyle(Theme.tertiaryText)
     }
     .lineLimit(1)
-    .padding(.horizontal, 12)
-    .frame(maxWidth: 220)
+    .padding(.horizontal, compact ? 10 : 12)
     .frame(height: 36)
     .background(Capsule().fill(Theme.raised))
     .contentShape(Capsule())

@@ -26,8 +26,9 @@ struct StorySceneCard: View {
           ProgressView()
         }
       }
-      Text(card.name).font(.footnote).foregroundStyle(Theme.secondaryText).lineLimit(1)
-        .frame(width: width, alignment: .leading)
+      // 세로로 긴 장면은 썸네일이 좁아 이름이 잘리지 않게 글자 칸을 조금 넓힌다.
+      Text(card.name).font(.footnote).foregroundStyle(Theme.secondaryText).lineLimit(2)
+        .frame(width: max(width, 150), alignment: .leading)
     }
     .contentShape(Rectangle())
     .onTapGesture { Task { await app.openScene(card.ref) } }
