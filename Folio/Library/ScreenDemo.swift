@@ -1,0 +1,509 @@
+import CoreML
+import FolioCore
+import SwiftUI
+import UIKit
+import Vision
+
+#if DEBUG
+  /// 시뮬레이터에는 펜슬도 손가락도 없어, 띄울 화면을 실행 인자로 고른다(`scripts/sim-shots.sh`).
+  /// 고른 화면이 다 뜨고 읽기·그림 불러오기가 끝나면 `Documents/DemoExport/ready.txt`를 써서 찍어도 된다고 알린다.
+  /// 인자가 하나도 없으면 아무것도 하지 않는다 — Debug로 깐 앱도 평소대로 연다.
+  struct ScreenDemo {
+    var landscape = false
+    var bookTitle: String?
+    var tab: BookTab?
+    var references = false
+    var poseFilter = DrawnPoseFilter.all
+    /// 「포즈 ▾」에 분류를 주면 거르지 않고 그 분류 첫머리로 내린다(메뉴는 포즈로만 거른다).
+    var poseGroup: DrawnPoseGroup?
+    var scrollTo: Int?
+    var reference: String?
+    var figure: Int?
+    var sketch: String?
+    var visionCheck = false
+    /// 읽지 못한 인자 — 준비 신호에 적어 스크립트가 알린다.
+    var problems: [String] = []
+
+    static let flags: Set<String> = [
+      "-demoReady", "-demoLandscape", "-demoBook", "-demoTab", "-demoReferences",
+      "-demoPoseFilter", "-demoScrollTo", "-demoReference", "-demoFigure", "-demoSketch",
+      "-demoVisionCheck",
+    ]
+
+    static let current = ScreenDemo(CommandLine.arguments)
+
+    static var readyFile: URL {
+      URL.documentsDirectory.appending(path: "DemoExport").appending(path: "ready.txt")
+    }
+
+    /// 책을 열고 나면 켠다 — 참고 스케치 쪽이 저장된 결과를 다 보기 전에 다 읽었다고 여기지 않게.
+    static var bookOpened = false
+    /// 참고 스케치 쪽 시연은 한 번만 한다(탭을 바꾸면 그 화면을 다시 만든다).
+    static var referencesShown = false
+
+    init?(_ args: [String]) {
+      guard args.contains(where: Self.flags.contains) else { return nil }
+      func value(_ flag: String) -> String? {
+        guard let i = args.firstIndex(of: flag) else { return nil }
+        guard i + 1 < args.count else {
+          problems.append("\(flag) 값이 없음")
+          return nil
+        }
+        return args[i + 1]
+      }
+      func number(_ flag: String) -> Int? {
+        guard let text = value(flag) else { return nil }
+        guard let n = Int(text), n >= 0 else {
+          problems.append("\(flag) 값을 읽지 못함: \(text)")
+          return nil
+        }
+        return n
+      }
+      landscape = args.contains("-demoLandscape")
+      bookTitle = value("-demoBook")
+      if let text = value("-demoTab") {
+        tab = Self.tab(text)
+        if tab == nil { problems.append("-demoTab 값을 읽지 못함: \(text)") }
+      }
+      if let text = value("-demoPoseFilter") {
+        if !applyPoseFilter(text) { problems.append("-demoPoseFilter 값을 읽지 못함: \(text)") }
+      }
+      scrollTo = number("-demoScrollTo")
+      reference = value("-demoReference")
+      figure = number("-demoFigure")
+      sketch = value("-demoSketch")
+      visionCheck = args.contains("-demoVisionCheck")
+      references =
+        args.contains("-demoReferences") || reference != nil || scrollTo != nil
+        || args.contains("-demoPoseFilter")
+    }
+
+    private static func tab(_ text: String) -> BookTab? {
+      switch text {
+      case "character", "characters", "캐릭터": .characters
+      case "world", "worlds", "세계관": .worlds
+      case "story", "stories", "스토리": .stories
+      default: nil
+      }
+    }
+
+    /// 포즈 이름(「달리기 접지」나 `run…`), 분류 이름(「싸움」·「그 밖의 자세」), 「모든 포즈」.
+    private mutating func applyPoseFilter(_ text: String) -> Bool {
+      if ["all", "모든 포즈"].contains(text) {
+        poseFilter = .all
+      } else if let motion = Motion.allCases.first(where: {
+        $0.label == text || $0.rawValue == text
+      }) {
+        poseFilter = .motion(motion)
+      } else if let group = DrawnPoseGroup.allCases.first(where: {
+        $0.label == text || $0.rawValue == text
+      }) {
+        if group == .other { poseFilter = .other } else { poseGroup = group }
+      } else {
+        return false
+      }
+      return true
+    }
+
+    /// 책·탭·참고 스케치 중 무엇이든 골랐으면 책을 연다. 아니면 서재에 머문다.
+    private var opensBook: Bool {
+      bookTitle != nil || tab != nil || references || sketch != nil
+    }
+
+    // MARK: 띄우기
+
+    /// `app.start()`(가져오기 포함)를 마친 뒤에 부른다.
+    func run(_ app: AppModel) async {
+      let started = Date()
+      guard opensBook else {
+        await settle()
+        signalReady(["화면: 서재"], since: started)
+        return
+      }
+      let books = app.library.books
+      guard let book = books.first(where: { $0.title == bookTitle }) ?? books.first else {
+        signalReady(["화면: 서재", "책이 없음"], since: started)
+        return
+      }
+      var notes: [String] = []
+      if let bookTitle, book.title != bookTitle { notes.append("책 「\(bookTitle)」이 없어 첫 책을 엶") }
+      // 큰 그림 하나만 골랐으면 그 그림이 놓인 탭으로 간다.
+      if let tab {
+        app.tab = tab
+      } else if let reference,
+        let kind = await app.references.store.references(bookID: book.id)
+          .first(where: { $0.name == reference })?.kind
+      {
+        app.tab = Self.tab(kind)
+      }
+      await app.openBook(book.id)
+      // 참고 스케치 쪽이 책을 다 읽어 오기 전에 떠서, 책을 읽어 오며 지운 읽기를 사람이 누른 것처럼 다시 시작한다.
+      if references { app.references.startReading(prioritizing: app.tab.referenceKind) }
+      Self.bookOpened = true
+      if let sketch {
+        guard let card = app.cards(app.tab).first(where: { $0.name == sketch }) else {
+          signalReady(notes + ["화면: 책 「\(book.title)」", "스케치 「\(sketch)」이 없음"], since: started)
+          return
+        }
+        await app.open(card.ref)
+        await settle(seconds: 1)
+        signalReady(notes + ["화면: 편집 「\(sketch)」"], since: started)
+        return
+      }
+      // 참고 스케치는 그 화면이 다 읽고 내린 뒤에 알린다(`ReferenceScreenDemo`).
+      guard !references else { return }
+      await settle()
+      signalReady(
+        notes + ["화면: 책 「\(book.title)」 · \(app.tab.title)", "카드 \(app.cards(app.tab).count)장"],
+        since: started)
+    }
+
+    private static func tab(_ kind: ReferenceKind) -> BookTab {
+      switch kind {
+      case .character: .characters
+      case .world: .worlds
+      case .story: .stories
+      }
+    }
+
+    /// 화면이 바뀐 뒤 한두 프레임과 전환 효과를 기다린다.
+    func settle(seconds: Double = 0.6) async {
+      try? await Task.sleep(for: .seconds(seconds))
+    }
+
+    /// 사용자는 iPad를 가로로 쓴다. 창 방향을 바꿔 달라고 하고, 창 모드가 막으면(시뮬레이터의 iPadOS 26은
+    /// UISceneErrorDomain 101로 막는다) 창을 시계 방향으로 90° 돌려 가로 크기로 놓는다 — 화면 배치는 가로와 같고,
+    /// 찍은 그림은 스크립트가 바로 세운다. 기기 방향은 바꾸지 않는다.
+    func rotateToLandscape() async {
+      guard landscape,
+        let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
+      else { return }
+      scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { error in
+        Task { @MainActor in
+          ScreenDemo.rotationNotes.append("방향 요청을 거절함: \(error.localizedDescription)")
+        }
+      }
+      for _ in 0..<15 where !scene.effectiveGeometry.interfaceOrientation.isLandscape {
+        try? await Task.sleep(for: .milliseconds(100))
+      }
+      guard !scene.effectiveGeometry.interfaceOrientation.isLandscape,
+        let window = scene.windows.first, window.bounds.height > window.bounds.width
+      else { return }
+      let size = window.bounds.size
+      window.transform = CGAffineTransform(rotationAngle: .pi / 2)
+      window.bounds = CGRect(x: 0, y: 0, width: size.height, height: size.width)
+      window.center = CGPoint(x: size.width / 2, y: size.height / 2)
+      Self.rotationNotes.append(Self.turnedWindowNote)
+      try? await Task.sleep(for: .milliseconds(300))
+    }
+
+    static var rotationNotes: [String] = []
+    /// 스크립트가 이 줄을 보고 찍은 그림을 돌린다.
+    static let turnedWindowNote = "돌린 창: 시계 방향 90°"
+
+    // MARK: 준비 신호
+
+    func signalReady(_ lines: [String], since started: Date? = nil) {
+      var all = lines
+      if let started {
+        all.append(String(format: "시연을 시작한 뒤 준비까지 %.1f초", Date().timeIntervalSince(started)))
+      }
+      if let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+        .first?.windows.first
+      {
+        all.append("창: \(Int(window.bounds.width))×\(Int(window.bounds.height))")
+      }
+      all += problems.map { "인자 문제: \($0)" }
+      all += Self.rotationNotes
+      Self.write(all)
+    }
+
+    static func write(_ lines: [String]) {
+      let url = readyFile
+      try? FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try? (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    /// 시뮬레이터에서 Vision이 iPad와 같게 읽는지: 앱이 쓰는 요청마다 이 기기에서 되는지, CPU로 돌리면 되는지,
+    /// Mac에서 읽어 둔 결과(`simulatorVision`)가 있는지.
+    nonisolated static func visionCheck(url: URL) -> [String] {
+      guard let image = ReferenceImageIO.image(url: url, maxPixel: CompositionReader.analysisSide)
+      else { return ["Vision: 그림을 열지 못함"] }
+      func run(_ request: VNRequest, cpu: Bool) -> String {
+        if cpu {
+          let devices = (try? request.supportedComputeStageDevices) ?? [:]
+          for (stage, choices) in devices {
+            let found = choices.first { if case .cpu = $0 { true } else { false } }
+            if let found { request.setComputeDevice(found, for: stage) }
+          }
+        }
+        do {
+          try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+          return describe(request.results ?? [])
+        } catch {
+          return "실패(\(error.localizedDescription))"
+        }
+      }
+      let requests: [(String, () -> VNRequest)] = [
+        ("사람 뼈대", { VNDetectHumanBodyPoseRequest() }),
+        ("그림 분류", { VNClassifyImageRequest() }),
+        ("지평선", { VNDetectHorizonRequest() }),
+        ("돌출 영역", { VNGenerateAttentionBasedSaliencyImageRequest() }),
+      ]
+      var lines = requests.map { name, make in
+        "Vision \(name): 이 기기 \(run(make(), cpu: false)) · CPU \(run(make(), cpu: true))"
+      }
+      let mac: [(String, [VNObservation]?)] = [
+        ("사람 뼈대", simulatorVision(VNHumanBodyPoseObservation.self, for: url)),
+        ("그림 분류", simulatorVision(VNClassificationObservation.self, for: url)),
+        ("지평선", simulatorVision(VNHorizonObservation.self, for: url)),
+        ("돌출 영역", simulatorVision(VNSaliencyImageObservation.self, for: url)),
+      ]
+      lines.append(
+        "Mac에서 읽어 둔 결과: "
+          + mac.map { "\($0.0) \($0.1.map(describe) ?? "없음")" }.joined(separator: " · "))
+      return lines
+    }
+
+    nonisolated private static func describe(_ results: [VNObservation]) -> String {
+      if let labels = results as? [VNClassificationObservation] {
+        let top = labels.sorted { $0.confidence > $1.confidence }.prefix(3)
+          .map { "\($0.identifier) \(String(format: "%.2f", $0.confidence))" }
+        return "\(labels.count)개(\(top.joined(separator: ", ")))"
+      }
+      if let people = results as? [VNHumanBodyPoseObservation] { return "\(people.count)명" }
+      if let horizon = results.first as? VNHorizonObservation {
+        return String(format: "%.1f°", Double(horizon.angle) * 180 / .pi)
+      }
+      return "\(results.count)개"
+    }
+  }
+
+  /// 참고 스케치 쪽 시연: 다 읽기를 기다려 「포즈 ▾」대로 n번째 카드까지 내리고, 큰 그림을 연 뒤 준비 신호를 쓴다.
+  private struct ReferenceScreenDemo: ViewModifier {
+    let demo: ScreenDemo
+    let library: ReferenceLibraryModel
+    let kind: ReferenceKind
+    let filter: DrawnPoseFilter
+    @Binding var viewing: ReferenceViewerModel?
+
+    func body(content: Content) -> some View {
+      ScrollViewReader { proxy in
+        content.task {
+          guard !ScreenDemo.referencesShown else { return }
+          await show(proxy)
+        }
+      }
+    }
+
+    private func show(_ proxy: ScrollViewProxy) async {
+      let started = Date()
+      while !(ScreenDemo.bookOpened && library.demoSettled) {
+        try? await Task.sleep(for: .milliseconds(250))
+        if Task.isCancelled { return }
+      }
+      let readSeconds = Date().timeIntervalSince(started)
+      // 카드가 화면에 놓이고 첫 그림을 불러오기 시작할 틈.
+      try? await Task.sleep(for: .milliseconds(500))
+      guard !Task.isCancelled else { return }
+      ScreenDemo.referencesShown = true
+      var lines = ["화면: \(kind.label) 참고 스케치", counts()]
+      lines.append(String(format: "참고 스케치를 연 뒤 다 읽기까지 %.1f초", readSeconds))
+      if let target = scrollTarget() {
+        let reached = await scroll(to: target.target, proxy)
+        lines.append("맨 위: \(target.label)" + (reached ? "" : " — 닿지 못함"))
+      } else if demo.scrollTo != nil || demo.poseGroup != nil {
+        lines.append("내릴 카드가 없음")
+      }
+      if let name = demo.reference {
+        if let viewer = openViewer(name) {
+          await waitUntilLoaded(viewer)
+          lines.append(
+            "큰 그림: 「\(name)」" + (viewer.person.map { " 사람 \($0)" } ?? "")
+              + (viewer.failure.map { " · \($0)" } ?? ""))
+        } else {
+          lines.append("큰 그림: 「\(name)」" + (demo.figure.map { " 사람 \($0)" } ?? "") + "을 찾지 못함")
+        }
+      }
+      if demo.visionCheck,
+        let image = library.images.first(where: { $0.name == demo.reference })
+          ?? library.images.first, let bookID = library.bookID,
+        let url = await library.store.originalURL(bookID: bookID, id: image.id)
+      {
+        lines.append("Vision 검사 그림: 「\(image.name)」")
+        lines += await Task.detached { ScreenDemo.visionCheck(url: url) }.value
+      }
+      await waitForCardImages()
+      demo.signalReady(lines)
+    }
+
+    private func counts() -> String {
+      let images = library.images
+      let unsorted = images.filter { $0.kind == nil }.count
+      var parts = ["그림 \(images.count)장", "캐릭터 카드 \(library.figureCards.count)장"]
+      for kind in ReferenceKind.allCases {
+        parts.append("\(kind.label) 그림 \(images.filter { $0.kind == kind }.count)장")
+      }
+      if unsorted > 0 { parts.append("아직 안 나눔 \(unsorted)장") }
+      parts.append("읽지 못함 \(images.count - library.readIDs.count)장")
+      return parts.joined(separator: " · ")
+    }
+
+    /// 화면에 놓인 순서(분류 · 포즈 순)로 센 n번째 카드. 분류를 골랐으면 그 분류 안에서 센다(n이 없으면 분류 제목).
+    private enum Target {
+      case card(String)
+      case group(DrawnPoseGroup)
+    }
+
+    private func scrollTarget() -> (target: Target, label: String)? {
+      let n = demo.scrollTo ?? 0
+      if kind != .character {
+        let pictures = library.pictures(kind)
+        guard demo.scrollTo != nil, pictures.indices.contains(n) else { return nil }
+        return (.card(pictures[n].id), "\(n)번째 카드 「\(pictures[n].name)」")
+      }
+      let cards = library.figureCards.filter { filter.includes($0.figure) }
+      let groups = drawnPoseGallery(cards) { $0.figure }
+      var list = groups.flatMap(\.items)
+      if let group = demo.poseGroup {
+        guard let found = groups.first(where: { $0.group == group }) else { return nil }
+        guard demo.scrollTo != nil else { return (.group(group), "분류 「\(group.label)」") }
+        list = found.items
+      }
+      guard demo.scrollTo != nil, list.indices.contains(n) else { return nil }
+      let card = list[n]
+      return (
+        .card(card.id),
+        "\(n)번째 카드 「\(card.image.name)」 사람 \(card.index) · \(card.figure.motion.label)"
+      )
+    }
+
+    /// 카드는 줄마다 게으르게 만들어, 아직 만들지 않은 카드에는 `scrollTo`가 닿지 않는다. 그래서 스크롤을 한 화면씩
+    /// 내리며 `scrollTo`를 불러 보고, 움직이면(그 카드가 만들어졌으면) 거기서 맞춘다.
+    private func scroll(to target: Target, _ proxy: ScrollViewProxy) async -> Bool {
+      func jump() {
+        switch target {
+        case .card(let id): proxy.scrollTo(id, anchor: .top)
+        case .group(let group): proxy.scrollTo(group, anchor: .top)
+        }
+      }
+      guard let scrollView = Self.mainScrollView() else {
+        jump()
+        return false
+      }
+      for _ in 0..<400 {
+        let before = scrollView.contentOffset.y
+        jump()
+        try? await Task.sleep(for: .milliseconds(120))
+        if abs(scrollView.contentOffset.y - before) > 0.5 {
+          // 만든 카드의 실제 높이로 위쪽 자리가 바뀔 수 있어 한 번 더 맞춘다.
+          try? await Task.sleep(for: .milliseconds(300))
+          jump()
+          try? await Task.sleep(for: .milliseconds(300))
+          return true
+        }
+        let bottom =
+          scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
+          - scrollView.bounds.height
+        guard before < bottom - 1 else { return false }
+        let next = min(before + scrollView.bounds.height * 0.8, bottom)
+        scrollView.setContentOffset(
+          CGPoint(x: scrollView.contentOffset.x, y: next), animated: false)
+        try? await Task.sleep(for: .milliseconds(120))
+      }
+      return false
+    }
+
+    /// 화면에서 가장 큰 세로 스크롤(참고 스케치 갤러리).
+    private static func mainScrollView() -> UIScrollView? {
+      guard
+        let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+          .first?.windows.first
+      else { return nil }
+      var best: UIScrollView?
+      var stack: [UIView] = [window]
+      while let view = stack.popLast() {
+        if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height,
+          scroll.bounds.width * scroll.bounds.height
+            > (best.map { $0.bounds.width * $0.bounds.height } ?? 0)
+        {
+          best = scroll
+        }
+        stack += view.subviews
+      }
+      return best
+    }
+
+    /// 카드를 눌렀을 때(`ReferenceSketchesView.open`)와 같게 연다.
+    private func openViewer(_ name: String) -> ReferenceViewerModel? {
+      guard let bookID = library.bookID,
+        let image = library.images.first(where: { $0.name == name })
+      else { return nil }
+      let figures = library.figures[image.id]
+      let person = image.kind == .character ? (demo.figure ?? 0) : nil
+      if let person, figures?.figures.indices.contains(person) != true { return nil }
+      let viewer = ReferenceViewerModel(
+        image: image, bookID: bookID, store: library.store, figures: figures, person: person)
+      viewing = viewer
+      return viewer
+    }
+
+    private func waitUntilLoaded(_ viewer: ReferenceViewerModel) async {
+      for _ in 0..<240 {
+        let shown = viewer.display != nil || viewer.failure != nil
+        let read =
+          viewer.kind == .character || viewer.reading != nil || viewer.failure != nil
+        if shown, read, !viewer.isReading { break }
+        try? await Task.sleep(for: .milliseconds(250))
+      }
+      // 덮개가 다 올라오고 큰 그림이 한 번 그려질 틈.
+      try? await Task.sleep(for: .milliseconds(900))
+    }
+
+    /// 화면에 든 카드 그림을 다 불러올 때까지(잠깐 조용할 때까지).
+    private func waitForCardImages() async {
+      var quiet = 0
+      for _ in 0..<120 where quiet < 3 {
+        try? await Task.sleep(for: .milliseconds(200))
+        quiet = ReferenceCardCache.shared.loading == 0 ? quiet + 1 : 0
+      }
+    }
+  }
+#endif
+
+extension View {
+  /// 참고 스케치의 스크롤 안쪽에 붙인다. 릴리스에서는 아무것도 하지 않는다.
+  @ViewBuilder func referenceScreenDemo(
+    library: ReferenceLibraryModel, kind: ReferenceKind, filter: DrawnPoseFilter,
+    viewing: Binding<ReferenceViewerModel?>
+  ) -> some View {
+    #if DEBUG
+      if let demo = ScreenDemo.current, demo.references {
+        modifier(
+          ReferenceScreenDemo(
+            demo: demo, library: library, kind: kind, filter: filter, viewing: viewing))
+      } else {
+        self
+      }
+    #else
+      self
+    #endif
+  }
+}
+
+/// 처음 보이는 「내 스케치 | 참고 스케치」. 시연 인자(`-demoReferences` 등)가 있으면 탭마다 참고 스케치 쪽이다.
+func demoShowsReferences() -> Set<BookTab> {
+  #if DEBUG
+    if ScreenDemo.current?.references == true { return Set(BookTab.allCases) }
+  #endif
+  return []
+}
+
+/// 처음 고른 「포즈 ▾」(`-demoPoseFilter`).
+func demoPoseFilter() -> DrawnPoseFilter {
+  #if DEBUG
+    if let filter = ScreenDemo.current?.poseFilter { return filter }
+  #endif
+  return .all
+}

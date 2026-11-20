@@ -1,0 +1,214 @@
+#!/bin/bash
+# 시뮬레이터에서 손대지 않고 Folio 화면을 찍는다. 앱(Debug)은 실행 인자 `-demo…`로 화면을 고르고, 고른 화면이 다 뜨고
+# 가져오기·뒤에서 읽기·그림 불러오기가 끝나면 앱 문서 폴더에 `DemoExport/ready.txt`를 쓴다. 이 스크립트는 그 신호를 기다렸다가 찍는다.
+#
+# 쓰는 법:
+#   scripts/sim-shots.sh [옵션] setup <그림 폴더>     시뮬레이터를 켜고, 앱을 지운 뒤 Debug로 빌드해 깔고, 그림을 앱의
+#                                                   Documents/가져오기/에 넣어 한 번 띄운다. 가져오기와 읽기가 끝날 때까지 기다린다.
+#                                                   시뮬레이터는 Vision 사람 뼈대·그림 분류를 돌리지 못해, 같은 그림을 Mac에서
+#                                                   읽어(scripts/sim-vision.swift) 앱이 대신 쓰게 넣어 둔다.
+#   scripts/sim-shots.sh [옵션] build                 다시 빌드해 깐다. 앱 데이터(담은 그림·읽은 결과)는 그대로다.
+#   scripts/sim-shots.sh [옵션] shot <이름> [인자…]    그 인자로 앱을 다시 띄워, 준비 신호를 기다렸다가 <이름>.png로 찍고 경로를 출력한다.
+#                                                   준비 신호에 적힌 내용(카드 수 등)은 <이름>.txt로 함께 둔다.
+#   scripts/sim-shots.sh [옵션] shutdown              시뮬레이터를 끈다.
+#
+# 옵션(환경 변수로도 준다):
+#   --device <UDID 또는 이름>   SIM_SHOTS_DEVICE   기본: 「Folio iPad Air 11-inch (M2)」(없으면 가장 새 iOS로 만든다)
+#   --build <폴더>              SIM_SHOTS_BUILD    빌드 폴더. 기본: ~/Library/Caches/FolioSimShots (저장소 밖)
+#   --out <폴더>                SIM_SHOTS_OUT      찍은 그림 폴더. 기본: $TMPDIR/folio-sim-shots
+#   --timeout <초>              SIM_SHOTS_TIMEOUT  shot이 준비 신호를 기다리는 시간. 기본 180 (setup은 SIM_SHOTS_SETUP_TIMEOUT, 기본 5400)
+#
+# 앱 실행 인자(Debug 빌드에서만 읽는다). shot은 늘 `-demoReady`를 붙여 준비 신호를 받는다:
+#   -demoLandscape                         가로로 세운다. 시뮬레이터의 iPadOS 26 창 모드는 앱이 방향을 바꾸지 못하게 해서
+#                                          앱이 창을 90° 돌려 가로 크기로 놓고, shot이 찍은 그림을 바로 세운다(기기는 세로라
+#                                          시스템 상태 막대가 그림 왼쪽 가장자리에 세로로 남는다).
+#   -demoBook <책 이름>                     그 책을 연다(없으면 첫 책).
+#   -demoTab character|world|story         탭을 고른다.
+#   -demoReferences                        「참고 스케치」 쪽을 보인다.
+#   -demoPoseFilter <포즈 또는 분류>         캐릭터 참고의 「포즈 ▾」. 포즈 이름(「달리기 접지」)이나 「그 밖의 자세」로 거른다.
+#                                          분류(기본·싸움·일상·감정)는 거르지 않고 그 분류 첫머리로 내린다.
+#   -demoScrollTo <n>                      화면 순서로 n번째 카드(0부터)가 맨 위에 오게 내린다. 분류를 골랐으면 그 분류 안에서 센다.
+#   -demoReference <참고 그림 이름>           그 그림의 큰 그림 보기를 연다. -demoTab이 없으면 그 그림의 탭으로 간다.
+#   -demoFigure <i>                        캐릭터 그림이면 i번째 사람(0부터, 기본 0).
+#   -demoSketch <스케치 이름>                지금 탭의 내 스케치를 편집 화면으로 연다.
+#   -demoVisionCheck                       준비 신호에 Vision 검사 결과를 적는다: 앱이 쓰는 요청마다 시뮬레이터에서 되는지,
+#                                          CPU로는 되는지, Mac에서 읽어 둔 결과가 있는지(-demoReference 그림, 없으면 첫 그림).
+#   편집 화면 시연(-demo, -demoScene, -demoSceneSetup …, -demoPopover <이름>)도 그대로 받는다.
+#
+# 예:
+#   scripts/sim-shots.sh setup ~/Pictures/참고
+#   scripts/sim-shots.sh shot 캐릭터-맨위 -demoLandscape -demoReferences -demoTab character
+#   scripts/sim-shots.sh shot 캐릭터-30 -demoLandscape -demoReferences -demoTab character -demoScrollTo 30
+#   scripts/sim-shots.sh shot 바다-0 -demoLandscape -demoReference "인물 · 바다가 들린다 23" -demoFigure 0
+#   scripts/sim-shots.sh shutdown
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUNDLE=io.github.sihhub.sketchguide
+DEVICE_NAME="Folio iPad Air 11-inch (M2)"
+DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2
+
+DEVICE="${SIM_SHOTS_DEVICE:-}"
+BUILD_DIR="${SIM_SHOTS_BUILD:-$HOME/Library/Caches/FolioSimShots}"
+OUT_DIR="${SIM_SHOTS_OUT:-${TMPDIR:-/tmp}/folio-sim-shots}"
+TIMEOUT="${SIM_SHOTS_TIMEOUT:-180}"
+SETUP_TIMEOUT="${SIM_SHOTS_SETUP_TIMEOUT:-5400}"
+
+usage() {
+  sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2
+  exit 64
+}
+
+while [[ $# -gt 0 && $1 == --* ]]; do
+  [[ $# -ge 2 ]] || usage
+  case $1 in
+    --device) DEVICE=$2 ;;
+    --build) BUILD_DIR=$2 ;;
+    --out) OUT_DIR=$2 ;;
+    --timeout) TIMEOUT=$2 ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+[[ $# -ge 1 ]] || usage
+COMMAND=$1
+shift
+
+APP="$BUILD_DIR/Build/Products/Debug-iphonesimulator/Folio.app"
+LOG="$BUILD_DIR/app.log"
+
+say() { echo "sim-shots: $*" >&2; }
+fail() {
+  say "$*"
+  exit 1
+}
+
+# 이름 그대로 찾고, 없으면 사용자 iPad와 같은 기종으로 가장 새 iOS에 만든다.
+resolve_device() {
+  local name=${DEVICE:-$DEVICE_NAME}
+  if [[ $name =~ ^[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}$ ]]; then
+    UDID=$name
+    return
+  fi
+  UDID=$(xcrun simctl list devices available |
+    grep -F "    $name (" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/' || true)
+  if [[ -z $UDID ]]; then
+    [[ -z $DEVICE ]] || fail "시뮬레이터 「${name}」이 없습니다"
+    local runtime
+    runtime=$(xcrun simctl list runtimes available | grep '^iOS' | tail -1 | awk '{print $NF}')
+    [[ -n $runtime ]] || fail "iOS 시뮬레이터 런타임이 없습니다"
+    say "「${name}」을 $runtime 으로 만듭니다"
+    UDID=$(xcrun simctl create "$name" "$DEVICE_TYPE" "$runtime")
+  fi
+}
+
+boot() {
+  local others
+  others=$(xcrun simctl list devices booted | grep -E '\(Booted\)' | grep -vF "$UDID" || true)
+  [[ -z $others ]] || say "다른 시뮬레이터가 켜져 있습니다(끄지 않음):"$'\n'"$others"
+  xcrun simctl bootstatus "$UDID" -b >/dev/null
+}
+
+build_app() {
+  say "빌드: $BUILD_DIR"
+  xcodebuild -project "$ROOT/Folio.xcodeproj" -scheme Folio -configuration Debug \
+    -destination "platform=iOS Simulator,id=$UDID,arch=$(uname -m)" -derivedDataPath "$BUILD_DIR" build CODE_SIGNING_ALLOWED=NO -quiet
+  [[ -d $APP ]] || fail "빌드한 앱이 없습니다: $APP"
+}
+
+install_app() {
+  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+  xcrun simctl install "$UDID" "$APP"
+}
+
+container() {
+  xcrun simctl get_app_container "$UDID" "$BUNDLE" data
+}
+
+# 띄우고 준비 신호를 기다린다. 신호의 내용을 ${READY_TEXT}에 둔다.
+launch_and_wait() {
+  local timeout=$1
+  shift
+  local ready
+  ready="$(container)/Documents/DemoExport/ready.txt"
+  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+  rm -f "$ready"
+  mkdir -p "$BUILD_DIR"
+  local start=$SECONDS
+  xcrun simctl launch --stdout="$LOG" --stderr="$LOG" "$UDID" "$BUNDLE" -demoReady "$@" >/dev/null
+  until [[ -s $ready ]]; do
+    if ((SECONDS - start >= timeout)); then
+      say "준비 신호를 ${timeout}초 안에 받지 못했습니다. 앱 로그: $LOG"
+      tail -20 "$LOG" >&2 || true
+      return 1
+    fi
+    sleep 0.5
+  done
+  WAITED=$((SECONDS - start))
+  READY_TEXT=$(cat "$ready")
+}
+
+shoot() {
+  local name=$1
+  shift
+  mkdir -p "$OUT_DIR"
+  local png="$OUT_DIR/$name.png"
+  local ok=0
+  launch_and_wait "$TIMEOUT" "$@" || ok=1
+  xcrun simctl io "$UDID" screenshot --type=png "$png" >/dev/null 2>&1
+  if ((ok == 0)); then
+    # 앱이 창을 시계 방향으로 돌려 가로로 놓았으면(기기는 세로) 반대로 돌려 바로 세운다.
+    if grep -q '^돌린 창: 시계 방향 90°' <<<"$READY_TEXT"; then
+      sips -r 270 "$png" >/dev/null
+    fi
+    printf '%s\n준비까지 %s초\n' "$READY_TEXT" "$WAITED" >"$OUT_DIR/$name.txt"
+    sed 's/^/  /' "$OUT_DIR/$name.txt" >&2
+  else
+    say "준비 신호 없이 찍었습니다"
+  fi
+  echo "$png"
+  return $ok
+}
+
+case $COMMAND in
+  setup)
+    [[ $# -eq 1 && -d $1 ]] || usage
+    pictures=$1
+    resolve_device
+    boot
+    build_app
+    # 담은 그림·읽은 결과가 그림 폴더와 꼭 맞게 새로 깐다.
+    xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+    install_app
+    inbox="$(container)/Documents/가져오기"
+    mkdir -p "$inbox"
+    find "$pictures" -maxdepth 1 -type f ! -name '.*' -exec cp {} "$inbox/" \;
+    # 시뮬레이터는 사람 뼈대 등 Vision 모델을 돌리지 못해, Mac에서 같은 크기로 읽어 둔 결과를 앱에 넣는다.
+    side=$(sed -nE 's/^public let compositionAnalysisSide = ([0-9]+).*/\1/p' \
+      "$ROOT/Packages/FolioCore/Sources/FolioCore/CompositionReading.swift")
+    xcrun swift "$ROOT/scripts/sim-vision.swift" "$pictures" "$(container)/Documents/DemoExport/Vision" \
+      "${side:?compositionAnalysisSide를 찾지 못했습니다}" >&2
+    say "그림 $(find "$inbox" -maxdepth 1 -type f | wc -l | tr -d ' ')장을 넣었습니다. 가져오기와 읽기를 기다립니다(최대 ${SETUP_TIMEOUT}초)"
+    launch_and_wait "$SETUP_TIMEOUT" -demoReferences -demoTab character
+    mkdir -p "$OUT_DIR"
+    printf '%s\n띄운 뒤 다 읽기까지 %s초\n' "$READY_TEXT" "$WAITED" | tee "$OUT_DIR/setup.txt" >&2
+    ;;
+  build)
+    [[ $# -eq 0 ]] || usage
+    resolve_device
+    boot
+    build_app
+    install_app
+    ;;
+  shot)
+    [[ $# -ge 1 ]] || usage
+    resolve_device
+    boot
+    shoot "$@"
+    ;;
+  shutdown)
+    resolve_device
+    xcrun simctl shutdown "$UDID" 2>/dev/null || true
+    ;;
+  *) usage ;;
+esac
