@@ -5,6 +5,7 @@
 # 쓰는 법:
 #   scripts/sim-shots.sh [옵션] setup <그림 폴더>     시뮬레이터를 켜고, 앱을 지운 뒤 Debug로 빌드해 깔고, 그림을 앱의
 #                                                   Documents/가져오기/에 넣어 한 번 띄운다. 가져오기와 읽기가 끝날 때까지 기다린다.
+#                                                   맨 위 그림은 앱이 읽어 탭을 나누고, 「미술」·「메카」 같은 탭 폴더는 하위 폴더째 그 탭으로 간다.
 #                                                   시뮬레이터는 Vision 사람 뼈대·그림 분류를 돌리지 못해, 같은 그림을 Mac에서
 #                                                   읽어(scripts/sim-vision.swift) 앱이 대신 쓰게 넣어 둔다.
 #   scripts/sim-shots.sh [옵션] build                 다시 빌드해 깐다. 앱 데이터(담은 그림·읽은 결과)는 그대로다.
@@ -23,7 +24,7 @@
 #                                          앱이 창을 90° 돌려 가로 크기로 놓고, shot이 찍은 그림을 바로 세운다(기기는 세로라
 #                                          시스템 상태 막대가 그림 왼쪽 가장자리에 세로로 남는다).
 #   -demoBook <책 이름>                     그 책을 연다(없으면 첫 책).
-#   -demoTab character|world|scene|story   탭을 고른다(scene은 스토리 탭의 장면 모음, story는 스토리 탭).
+#   -demoTab character|world|mecha|prop|scene|story  탭을 고른다(world는 미술 설정, scene은 스토리 탭의 장면 모음).
 #   -demoReferences                        「참고 스케치」 쪽을 보인다.
 #   -demoPoseFilter <포즈 또는 분류>         캐릭터 참고의 「포즈 ▾」. 포즈 이름(「달리기 접지」)이나 「그 밖의 자세」로 거른다.
 #                                          분류(기본·싸움·일상·감정)는 거르지 않고 그 분류 첫머리로 내린다.
@@ -188,12 +189,14 @@ case $COMMAND in
     inbox="$(container)/Documents/가져오기"
     mkdir -p "$inbox"
     find "$pictures" -maxdepth 1 -type f ! -name '.*' -exec cp {} "$inbox/" \;
+    # 탭 폴더(「캐릭터」 · 「미술」 · 「메카」 · 「소품」 · 「장면」)는 하위 폴더째 넣는다 — 앱이 그 탭으로 담는다.
+    find "$pictures" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -exec cp -R {} "$inbox/" \;
     # 시뮬레이터는 사람 뼈대 등 Vision 모델을 돌리지 못해, Mac에서 같은 크기로 읽어 둔 결과를 앱에 넣는다.
     side=$(sed -nE 's/^public let compositionAnalysisSide = ([0-9]+).*/\1/p' \
       "$ROOT/Packages/FolioCore/Sources/FolioCore/CompositionReading.swift")
     xcrun swift "$ROOT/scripts/sim-vision.swift" "$pictures" "$(container)/Documents/DemoExport/Vision" \
       "${side:?compositionAnalysisSide를 찾지 못했습니다}" >&2
-    say "그림 $(find "$inbox" -maxdepth 1 -type f | wc -l | tr -d ' ')장을 넣었습니다. 가져오기와 읽기를 기다립니다(최대 ${SETUP_TIMEOUT}초)"
+    say "그림 $(find "$inbox" -type f ! -name '.*' | wc -l | tr -d ' ')장을 넣었습니다. 가져오기와 읽기를 기다립니다(최대 ${SETUP_TIMEOUT}초)"
     launch_and_wait "$SETUP_TIMEOUT" -demoReferences -demoTab character
     mkdir -p "$OUT_DIR"
     printf '%s\n띄운 뒤 다 읽기까지 %s초\n' "$READY_TEXT" "$WAITED" | tee "$OUT_DIR/setup.txt" >&2

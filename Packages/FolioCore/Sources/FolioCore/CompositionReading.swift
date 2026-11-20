@@ -217,6 +217,14 @@ extension ReadComposition {
       verticalPoint: vanishingPoints.first { $0.role == .vertical }.map { centered($0.position) })
   }
 
+  /// 읽은 앵글. 근거(지평선이나, 셀 만큼 가까운 세로 소실점 — `estimateAngle`이 보는 것)가 없으면 nil이다.
+  /// 그때 `angle`은 눈높이로 떨어질 뿐 읽은 값이 아니어서 요약 줄에 쓰지 않는다 — 원근이 없는 정면도에 「눈높이」가 붙던 것.
+  public var readAngle: CameraAngle? {
+    let vertical = vanishingPoints.first { $0.role == .vertical }.map { centered($0.position) }
+    let hasVertical = vertical.map { hypot($0.x, $0.y) <= countedVanishingDistance } ?? false
+    return horizon != nil || hasVertical ? angle : nil
+  }
+
   /// 한 줄 요약. 예: 「3분할 · 로우 앵글 · 광각 · 소실점 2개 · 기울기 4°」
   public var summary: String {
     let count = countedVanishingPoints.count
@@ -228,7 +236,8 @@ extension ReadComposition {
     } else {
       tilt = "지평선 못 찾음"
     }
-    return [grid.label, angle.label, lens.label, points, tilt].joined(separator: " · ")
+    return [grid.label, readAngle?.label, lens.label, points, tilt].compactMap { $0 }
+      .joined(separator: " · ")
   }
 }
 

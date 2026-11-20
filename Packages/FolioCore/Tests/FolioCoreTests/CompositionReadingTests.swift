@@ -358,7 +358,10 @@ struct CompositionReadingTests {
       ])
     #expect(c.summary == "3분할 · 로우 앵글 · 광각 · 소실점 2개 · 기울기 4°")
     // 찾지 못한 것은 못 찾았다고 적는다.
-    #expect(ReadComposition(aspect: 1).summary == "3분할 · 눈높이 · 표준 · 소실점 못 찾음 · 지평선 못 찾음")
+    // 지평선도 세로 소실점도 없으면 앵글을 짐작하지 않는다 — 기본값 「눈높이」를 읽은 것처럼 쓰지 않게.
+    #expect(ReadComposition(aspect: 1).readAngle == nil)
+    #expect(ReadComposition(aspect: 1.5, horizon: HorizonLine(height: 0.5)).readAngle == .eye)
+    #expect(ReadComposition(aspect: 1).summary == "3분할 · 표준 · 소실점 못 찾음 · 지평선 못 찾음")
   }
 
   @Test func 고윳값이_가장_작은_고유벡터() {

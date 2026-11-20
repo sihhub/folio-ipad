@@ -21,8 +21,9 @@ let maxPixel = args.count > 3 ? Int(args[3]) ?? 1024 : 1024
 let minimumLabelConfidence: Float = 0.01
 
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-let files = try FileManager.default.contentsOfDirectory(atPath: input.path)
-  .filter { !$0.hasPrefix(".") }
+// 탭 폴더(「미술」 등)와 그 안의 하위 폴더에 든 그림도 앱이 담으므로 함께 읽는다.
+let files = (FileManager.default.enumerator(atPath: input.path)?.allObjects as? [String] ?? [])
+  .filter { !($0 as NSString).lastPathComponent.hasPrefix(".") }
   .sorted()
 
 var written = 0

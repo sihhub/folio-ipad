@@ -175,7 +175,8 @@ let placeLabels: Set<String> = [
 extension ReadComposition {
   /// 장면 참고 카드 아래 한 줄. 예: 「3분할 · 로우 앵글 · 인물 2」
   public func sceneSummary(people: Int) -> String {
-    var parts = [grid.label, angle.label]
+    var parts = [grid.label]
+    if let readAngle { parts.append(readAngle.label) }
     if people > 0 { parts.append("인물 \(people)") }
     return parts.joined(separator: " · ")
   }
@@ -484,12 +485,13 @@ extension CompositionReading {
     }
   }
 
-  /// 세계관 참고 카드 아래 한 줄. 예: 「1점 투시 · 하이 앵글」. 소실점을 찾았지만 근거가 약하면 「원근이 약함」.
+  /// 미술 참고 카드 아래 한 줄. 예: 「1점 투시 · 하이 앵글」. 소실점을 찾았지만 근거가 약하면 「원근이 약함」.
+  /// 앵글은 읽은 것만 쓴다(`ReadComposition.readAngle`).
   public var perspectiveSummary: String {
     let count = min(fanPoints.count, 3)
     let points =
       count > 0 ? "\(count)점 투시" : current.countedVanishingPoints.isEmpty ? "소실점 못 찾음" : "원근이 약함"
-    return [points, current.angle.label].joined(separator: " · ")
+    return [points, current.readAngle?.label].compactMap { $0 }.joined(separator: " · ")
   }
 }
 
