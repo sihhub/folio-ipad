@@ -1,7 +1,8 @@
 import FolioCore
 import SwiftUI
 
-/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 스케치 · 세계관 스케치 · 스토리 스케치」, 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다.
+/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 스케치 · 세계관 스케치 · 스토리 스케치」, 탭마다 그 아래 작은 전환
+/// 「내 스케치 | 참고 스케치」(명세 6단계), 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다.
 struct BookView: View {
   @Bindable var app: AppModel
   @State private var creating: BookTab?
@@ -9,19 +10,18 @@ struct BookView: View {
   @State private var renameText = ""
   @State private var deleting: SketchCard?
   @State private var pending: SketchRef?
-  /// 참고 탭 안에서 앱에 들어 있는 포즈 모음(명세 6단계 「포즈 라이브러리」)을 보는지.
-  @State private var showsPoses = false
+  /// 탭마다 참고 스케치를 보는지 — 탭을 오가도 탭마다 기억한다.
+  @State private var showsReferences: Set<BookTab> = []
+
+  private var showingReferences: Bool { showsReferences.contains(app.tab) }
 
   var body: some View {
     VStack(spacing: 0) {
       topBar
-      if app.tab == .references {
-        ReferenceShelfPicker(showsPoses: $showsPoses)
-        if showsPoses {
-          PoseLibraryView(app: app)
-        } else {
-          ReferenceBoardView(app: app)
-        }
+      shelfPicker
+      if showingReferences {
+        ReferenceSketchesView(app: app, kind: app.tab.referenceKind)
+          .id(app.tab)
       } else {
         gallery
       }
@@ -110,10 +110,8 @@ struct BookView: View {
           .lineLimit(1)
       }
       tabs
-      if app.tab == .references {
-        ReferenceAddMenu(app: app)
-          .opacity(showsPoses ? 0 : 1)
-          .disabled(showsPoses)
+      if showingReferences {
+        ReferenceAddMenu(app: app, kind: app.tab.referenceKind)
       } else {
         Button("새로 만들기", systemImage: "plus") { creating = app.tab }
           .buttonStyle(PillButtonStyle(prominent: true))
@@ -122,6 +120,26 @@ struct BookView: View {
     }
     .padding(.horizontal, 24)
     .padding(.vertical, 12)
+  }
+
+  /// 「내 스케치 | 참고 스케치」.
+  private var shelfPicker: some View {
+    Picker(
+      "\(app.tab.title) 보기",
+      selection: Binding(
+        get: { showingReferences },
+        set: { shows in
+          if shows { showsReferences.insert(app.tab) } else { showsReferences.remove(app.tab) }
+        })
+    ) {
+      Text("내 스케치").tag(false)
+      Text("참고 스케치").tag(true)
+    }
+    .pickerStyle(.segmented)
+    .fixedSize()
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 24)
+    .padding(.bottom, 4)
   }
 
   private var tabs: some View {
@@ -232,7 +250,6 @@ struct BookView: View {
     case .characters: "정면·옆·뒤 설정화 틀(기초선)을 깔고 그 위에 그립니다."
     case .worlds: "기본 세계를 걷거나 돌며 구도를 찾고, 그 시점의 선을 깔아 배경·장소를 그립니다."
     case .stories: "마네킹 둘레로 카메라를 움직여 장면 구도를 잡습니다. 마네킹의 몸은 스토리 안에서 정합니다."
-    case .references: ""
     }
   }
 }
@@ -400,7 +417,6 @@ struct NewSketchSheet: View {
         case .worlds:
           await app.createWorld(named: name, aspect: aspect, world: World.named(worldID))
         case .stories: await app.createStory(named: name, aspect: aspect)
-        case .references: nil
         }
       working = false
       if let failure {

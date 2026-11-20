@@ -3,9 +3,9 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 책 안의 탭(명세 「서재와 책」).
+/// 책 안의 탭(명세 「서재와 책」). 참고 그림은 따로 탭을 두지 않고 탭마다 「참고 스케치」로 본다(명세 6단계).
 enum BookTab: String, CaseIterable, Identifiable {
-  case characters, worlds, stories, references
+  case characters, worlds, stories
   var id: Self { self }
 
   var title: String {
@@ -13,7 +13,15 @@ enum BookTab: String, CaseIterable, Identifiable {
     case .characters: "캐릭터 스케치"
     case .worlds: "세계관 스케치"
     case .stories: "스토리 스케치"
-    case .references: "참고"
+    }
+  }
+
+  /// 이 탭의 참고 스케치에 놓이는 그림 종류.
+  var referenceKind: ReferenceKind {
+    switch self {
+    case .characters: .character
+    case .worlds: .world
+    case .stories: .story
     }
   }
 }
@@ -40,11 +48,9 @@ final class AppModel {
   /// 책마다 담긴 스케치 수(서재 화면의 작은 글씨).
   private(set) var counts: [String: (characters: Int, worlds: Int, stories: Int)] = [:]
   private(set) var thumbnails: [SketchRef: (modified: Date, image: UIImage)] = [:]
-  /// 포즈 라이브러리 카드 그림. 탭을 오가도 다시 그리지 않게 앱이 쥔다.
-  let poseImages = PoseImages()
   var message: String?
-  /// 지금 책의 참고 보드(명세 6단계).
-  let references = ReferenceBoardModel()
+  /// 지금 책의 참고 그림(명세 6단계 「참고 스케치」). 뒤에서 읽기를 쥐고 있어 화면을 옮겨도 이어서 읽는다.
+  let references = ReferenceLibraryModel()
   /// 「가져오기」 폴더를 비우는 중인지 — 앱이 앞으로 올 때마다 부르므로 겹치지 않게.
   @ObservationIgnored private var isImporting = false
   /// 준비되기 전에 들어온 「Folio로 열기」.
@@ -175,7 +181,6 @@ final class AppModel {
     case .characters: contents.characters
     case .worlds: contents.worlds
     case .stories: contents.scenes
-    case .references: []
     }
   }
 
@@ -300,7 +305,6 @@ final class AppModel {
     case .characters: ""
     case .worlds: WorldDocument.defaultName(existing: contents.worlds.map(\.name))
     case .stories: SceneDocument.defaultName(existing: contents.scenes.map(\.name))
-    case .references: ""
     }
   }
 
@@ -427,7 +431,7 @@ final class AppModel {
     await announce(summary, into: book)
   }
 
-  /// 다른 앱의 「Folio로 열기」.
+  /// 다른 앱의 「Folio로 열기」 — 어느 탭의 참고인지는 읽을 때 자동으로 나눈다.
   func importOpened(_ url: URL) async {
     guard isReady else {
       pendingOpens.append(url)
@@ -435,19 +439,22 @@ final class AppModel {
     }
     guard let book = await importBook() else { return }
     var summary = ReferenceStore.ImportSummary()
-    switch await references.store.importFile(at: url, into: book.id) {
-    case .added: summary.added = 1
+    switch await references.store.importFile(at: url, into: book.id, kind: nil) {
+    case .added(let image): summary.added = [image.id]
     case .duplicate: summary.duplicates = 1
     case .unreadable: summary.failed = [url.lastPathComponent]
     }
     await announce(summary, into: book)
   }
 
+  /// 지금 연 책으로 들어왔으면 바로 뒤에서 읽는다. 다른 책이면 그 책의 참고 스케치를 열 때 읽는다.
   private func announce(_ summary: ReferenceStore.ImportSummary, into book: Book) async {
     guard !summary.isEmpty else { return }
-    if currentBook?.id == book.id { await references.refresh() }
+    if currentBook?.id == book.id { await references.didAdd(summary.added) }
     var parts: [String] = []
-    if summary.added > 0 { parts.append("「\(book.title)」 참고 보드에 그림 \(summary.added)장을 담았습니다") }
+    if !summary.added.isEmpty {
+      parts.append("「\(book.title)」 참고 스케치에 그림 \(summary.added.count)장을 담았습니다")
+    }
     if summary.duplicates > 0 { parts.append("이미 담긴 그림 \(summary.duplicates)장은 건너뛰었습니다") }
     if !summary.failed.isEmpty {
       parts.append("읽지 못한 그림: \(summary.failed.joined(separator: ", "))")

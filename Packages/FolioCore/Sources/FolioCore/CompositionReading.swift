@@ -127,7 +127,8 @@ public struct GridScore: Codable, Equatable, Sendable {
 
 /// 참고 그림 겹침 — 각각 켜고 끈다.
 public enum ReferenceOverlay: String, CaseIterable, Codable, Sendable {
-  case grid, horizon, perspective, buildings, subject
+  /// 사람 뼈대는 스토리 참고 스케치에서만 겹친다(새 스케치의 참고 구도에는 긋지 않는다).
+  case grid, horizon, perspective, buildings, subject, people
 
   public var label: String {
     switch self {
@@ -136,6 +137,16 @@ public enum ReferenceOverlay: String, CaseIterable, Codable, Sendable {
     case .perspective: "소실점"
     case .buildings: "건물 선"
     case .subject: "주인공 자리"
+    case .people: "사람 뼈대"
+    }
+  }
+
+  /// 그 탭의 참고 스케치에 겹치는 선(명세 「참고 스케치」 표).
+  public static func shown(in kind: ReferenceKind) -> [ReferenceOverlay] {
+    switch kind {
+    case .character: []
+    case .world: [.horizon, .perspective, .buildings]
+    case .story: [.grid, .horizon, .subject, .people]
     }
   }
 }
@@ -399,6 +410,8 @@ struct VanishingFit {
   var role: VanishingPoint.Role
   var spread: Double
   let aspect: Double
+  /// 모인 선분들 방향의 가운데값(도, 시계 방향 +, −90~90). 먼 가로 묶음이 정면 수평선인지 볼 때 쓴다.
+  var lineAngle = 0.0
 
   /// 아주 먼 점은 이 거리(높이 배수)에 둔다 — 비율 좌표로 저장해야 해서.
   static let farLimit = 1000.0
@@ -530,7 +543,33 @@ func findVanishingPoints(_ segments: [LineSegment], size: CGSize, maximum: Int =
       return fit.isCounted && weak && long < 6
     }
   }
+  for i in fits.indices { fits[i].lineAngle = lineDirection(fits[i].inliers.map { lines[$0] }) }
   return fits
+}
+
+/// 선분들 방향의 가운데값(도, 시계 방향 +, −90~90). 평균이 아니라 가운데값이라, 거의 다 수평인 서랍 선 사이에 비스듬한 선
+/// 몇이 섞여도 끌려가지 않는다. 방향은 180°마다 같으므로 먼저 평균 방향 둘레(±90°)로 펴 놓고 고른다.
+private func lineDirection(_ segments: [CenteredSegment]) -> Double {
+  var (c, s) = (0.0, 0.0)
+  for segment in segments {
+    let a = 2 * atan2(segment.d.y, segment.d.x)
+    c += cos(a)
+    s += sin(a)
+  }
+  guard c != 0 || s != 0, !segments.isEmpty else { return 0 }
+  let center = atan2(s, c) / 2
+  let angles = segments.map { segment -> Double in
+    var a = atan2(segment.d.y, segment.d.x) - center
+    while a > .pi / 2 { a -= .pi }
+    while a < -.pi / 2 { a += .pi }
+    return a
+  }.sorted()
+  let mid = angles.count / 2
+  let median = angles.count % 2 == 1 ? angles[mid] : (angles[mid - 1] + angles[mid]) / 2
+  var degrees = (center + median) * 180 / .pi
+  if degrees > 90 { degrees -= 180 }
+  if degrees < -90 { degrees += 180 }
+  return degrees
 }
 
 /// 모인 선분이 놓인 그림 칸 수(칸 크기 `evidenceCell`).
@@ -938,10 +977,17 @@ let horizonVanishingDistance = 30.0
 /// 「가로」 소실점은 잘못 찾은 것으로 보고 지평선을 정하는 데 쓰지 않는다.
 let horizonVanishingHeight = 3.0
 
+/// 정면 수평선으로 보는 먼 가로 묶음이 세로선과 직각에서 벗어나도 되는 각(도). 화면과 나란한 서랍·창틀·벽 띠는 세로선과
+/// 직각으로 그린다(세로선이 없으면 수평과 견준다).
+let frontalSquareAngle = 2.0
+
 /// 지평선 짐작. 가로 방향의 소실점은 모두 지평선 위에 있다.
 ///
 /// 1. 가로 소실점이 둘 이상이면 가장 강한 둘을 지나는 직선이 지평선이다(높이·기울기 모두).
 ///    그 직선이 25°보다 가파르거나 Vision 지평선 기울기와 10° 넘게 어긋나면 잘못 찾은 점이 섞였다고 보고 2로 간다.
+///    둘 중 하나가 정면 수평선 묶음(셀 수 없이 먼 점, 선분 `frontalGroup`개 넘게, 세로선과 직각)이고 다른 하나가 셀 수 있는
+///    점(1점 투시의 깊이 소실점)이면, 지평선은 그 점을 지나고 정면 수평선과 나란하다. 손으로 그은 서랍·창틀 선은 그림 밖
+///    아주 먼 한 점으로 조금 모이는데, 그 점을 둘째 가로 소실점으로 이으면 1점 투시 실내의 지평선이 기운다.
 /// 2. 하나면 지평선이 그 점을 지난다. 기울기는 Vision 지평선 검출 값(30° 안일 때), 없으면 세로선이 기운 만큼(20° 안일 때),
 ///    그것도 없으면 0 — 더 크게 기운 값은 그림체나 잡음에서 나온 것일 때가 많다.
 /// 3. 없으면 기울기는 2와 같게 정하고, 높이는 세로선이 모이는 점에서 구한다 — 카메라가 높이각 p만큼 들리면 세로 소실점은
@@ -956,7 +1002,19 @@ func estimateHorizon(
   }
   let vertical = fits.first { $0.role == .vertical }
   let vision = visionTilt.flatMap { abs($0) <= 30 ? $0 : nil }
+  let level = vertical.map { verticalTilt($0.centered) } ?? 0
+  func isFrontal(_ fit: VanishingFit) -> Bool {
+    !fit.isCounted && fit.inliers.count >= frontalGroup
+      && abs(fit.lineAngle - level) <= frontalSquareAngle
+  }
   if horizontals.count >= 2 {
+    let pair = [horizontals[0], horizontals[1]]
+    if let frontal = pair.first(where: isFrontal),
+      let depth = pair.first(where: { $0.isCounted })?.centered
+    {
+      let tilt = frontal.lineAngle
+      return HorizonLine(height: depth.y - depth.x * tan(tilt * .pi / 180) + 0.5, tilt: tilt)
+    }
     let (p, q) = (horizontals[0].centered, horizontals[1].centered)
     let (left, right) = p.x <= q.x ? (p, q) : (q, p)
     let tilt = atan2(right.y - left.y, right.x - left.x) * 180 / .pi

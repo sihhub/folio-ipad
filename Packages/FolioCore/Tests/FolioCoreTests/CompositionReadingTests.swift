@@ -202,6 +202,45 @@ struct CompositionReadingTests {
     #expect(abs(horizon.tilt - 2) < 1e-9)
   }
 
+  /// 서랍장을 정면에서 본 1점 투시 실내: 깊이 소실점으로 모이는 바닥·천장선, 기둥, 그리고 화면과 나란한 서랍 선 여럿.
+  /// 서랍 선은 손으로 그은 듯 그림 밖 아주 먼 오른쪽 한 점(서랍 높이)으로 아주 조금 모인다.
+  var frontalInterior: (segments: [LineSegment], depth: CGPoint) {
+    let depth = CGPoint(x: 720, y: 140)
+    let around = (0..<16).map { i -> CGPoint in
+      let angle = Double(i) / 16 * 2 * .pi + 0.2
+      return CGPoint(x: depth.x + cos(angle) * 300, y: depth.y + 80 + sin(angle) * 200)
+    }
+    let radial = converging(to: depth, through: around, length: 140)
+    let far = CGPoint(x: 8600, y: 470)
+    let drawers = (0..<20).map { i -> LineSegment in
+      let x = 80 + Double(i % 5) * 220
+      let y = 380 + Double(i / 5) * 55 + Double(i % 3) * 6
+      return converging(to: far, through: [CGPoint(x: x, y: y)], length: 180)[0]
+    }
+    let posts = verticals((0..<16).map { 40 + Double($0) * 74 }, from: 300, to: 590)
+    return (radial + drawers + posts, depth)
+  }
+
+  @Test func 정면_수평선이_많으면_지평선은_그_선과_나란하다() throws {
+    // 깊이 소실점과 먼 서랍 점을 이으면 2.4°쯤 기울지만, 지평선은 서랍 선과 나란하고 깊이 소실점을 지난다.
+    // 그림을 통째로 돌려 찍었으면(더치) 서랍 선도 세로선과 함께 돌아가므로 그만큼 기운다.
+    for degrees in [0.0, 4.0] {
+      let (flat, depth) = frontalInterior
+      let segments = rotated(flat, by: degrees)
+      let c = readComposition(CompositionEvidence(size: size, segments: segments)).detected
+      #expect(c.countedVanishingPoints.count == 1)
+      let horizon = try #require(c.horizon)
+      #expect(abs(horizon.tilt - degrees) < 0.5)
+      let r = degrees * .pi / 180
+      let (dx, dy) = (depth.x - 600, depth.y - 300)
+      let turned = CGPoint(x: 600 + dx * cos(r) - dy * sin(r), y: 300 + dx * sin(r) + dy * cos(r))
+      let found = try #require(c.countedVanishingPoints.first)
+      #expect(close(found.position, normalized(turned), within: 0.01))
+      let at = horizon.height(at: turned.x / size.width, aspect: 2)
+      #expect(abs(at - turned.y / size.height) < 0.01)
+    }
+  }
+
   // MARK: 앵글 · 렌즈 규칙
 
   @Test func 지평선_높이로_눈높이_로우_하이를_가른다() {
