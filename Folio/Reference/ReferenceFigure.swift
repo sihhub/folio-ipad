@@ -170,9 +170,7 @@ struct FigureHandles: View {
 
   var body: some View {
     ZStack {
-      Color.clear
-        .contentShape(Rectangle())
-        .gesture(dragGesture)
+      HandleDragArea(grab: grab, move: move, release: release)
       ForEach(spots, id: \.handle) { spot in
         handleView(spot.handle)
           .position(spot.point)
@@ -204,39 +202,38 @@ struct FigureHandles: View {
   /// 관절이 붙어 있어 조금 작게 잡는다 — 가장 가까운 것을 고르므로 손가락이 닿는 쪽이 잡힌다.
   private static let grabRadius: CGFloat = 28
 
-  private var dragGesture: some Gesture {
-    DragGesture(minimumDistance: 0, coordinateSpace: .local)
-      .onChanged { value in
-        if drag == nil {
-          let start = value.startLocation
-          guard
-            let spot = spots.min(by: {
-              hypot($0.point.x - start.x, $0.point.y - start.y)
-                < hypot($1.point.x - start.x, $1.point.y - start.y)
-            }), hypot(spot.point.x - start.x, spot.point.y - start.y) <= Self.grabRadius
-          else { return }
-          drag = Drag(
-            handle: spot.handle,
-            offset: CGSize(width: spot.point.x - start.x, height: spot.point.y - start.y))
-        }
-        guard let drag else { return }
-        // 그림 밖으로 잘린 팔다리도 짐작해 둘 수 있게 화면 안이면 그림 밖에도 놓는다.
-        let p = CGPoint(
-          x: min(max(value.location.x + drag.offset.width, bounds.minX), bounds.maxX),
-          y: min(max(value.location.y + drag.offset.height, bounds.minY), bounds.maxY))
-        let n = map.picture(p)
-        model.updatePose { pose in
-          switch drag.handle {
-          case .joint(let joint): pose.joints[joint] = n
-          case .mark(let mark): pose.marks[mark] = n
-          }
-        }
+  private func grab(at start: CGPoint) -> Bool {
+    guard
+      let spot = spots.min(by: {
+        hypot($0.point.x - start.x, $0.point.y - start.y)
+          < hypot($1.point.x - start.x, $1.point.y - start.y)
+      }), hypot(spot.point.x - start.x, spot.point.y - start.y) <= Self.grabRadius
+    else { return false }
+    drag = Drag(
+      handle: spot.handle,
+      offset: CGSize(width: spot.point.x - start.x, height: spot.point.y - start.y))
+    return true
+  }
+
+  private func move(to location: CGPoint) {
+    guard let drag else { return }
+    // 그림 밖으로 잘린 팔다리도 짐작해 둘 수 있게 화면 안이면 그림 밖에도 놓는다.
+    let p = CGPoint(
+      x: min(max(location.x + drag.offset.width, bounds.minX), bounds.maxX),
+      y: min(max(location.y + drag.offset.height, bounds.minY), bounds.maxY))
+    let n = map.picture(p)
+    model.updatePose { pose in
+      switch drag.handle {
+      case .joint(let joint): pose.joints[joint] = n
+      case .mark(let mark): pose.marks[mark] = n
       }
-      .onEnded { _ in
-        guard drag != nil else { return }
-        drag = nil
-        model.commitPose()
-      }
+    }
+  }
+
+  private func release() {
+    guard drag != nil else { return }
+    drag = nil
+    model.commitPose()
   }
 }
 

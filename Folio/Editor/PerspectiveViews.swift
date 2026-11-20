@@ -61,9 +61,9 @@ struct PerspectiveHandles: View {
         let spots = spots(grid, map: map, reach: bounds.insetBy(dx: 26, dy: 26))
         ZStack {
           gridLines(grid, map: map)
-          Color.clear
-            .contentShape(Rectangle())
-            .gesture(dragGesture(spots: spots, map: map))
+          HandleDragArea(
+            grab: { grab(at: $0, spots: spots) }, move: { move(to: $0, map: map) },
+            release: release)
           ForEach(spots, id: \.handle) { spot in
             handleView(spot)
               .position(spot.point)
@@ -206,30 +206,29 @@ struct PerspectiveHandles: View {
 
   // MARK: 끌기
 
-  private func dragGesture(spots: [Spot], map: CanvasMapping) -> some Gesture {
-    DragGesture(minimumDistance: 0, coordinateSpace: .local)
-      .onChanged { value in
-        if drag == nil {
-          let start = value.startLocation
-          guard let grid = model.perspectiveGrid,
-            let spot = spots.min(by: {
-              hypot($0.point.x - start.x, $0.point.y - start.y)
-                < hypot($1.point.x - start.x, $1.point.y - start.y)
-            }), hypot(spot.point.x - start.x, spot.point.y - start.y) <= Self.grabRadius
-          else { return }
-          drag = Drag(
-            handle: spot.handle, start: grid, startLocation: start,
-            offset: CGSize(width: spot.point.x - start.x, height: spot.point.y - start.y),
-            atEdge: spot.atEdge)
-        }
-        guard let drag else { return }
-        model.dragPerspective(moved(drag, to: value.location, map: map))
-      }
-      .onEnded { _ in
-        guard drag != nil else { return }
-        drag = nil
-        model.commitPerspective()
-      }
+  private func grab(at start: CGPoint, spots: [Spot]) -> Bool {
+    guard let grid = model.perspectiveGrid,
+      let spot = spots.min(by: {
+        hypot($0.point.x - start.x, $0.point.y - start.y)
+          < hypot($1.point.x - start.x, $1.point.y - start.y)
+      }), hypot(spot.point.x - start.x, spot.point.y - start.y) <= Self.grabRadius
+    else { return false }
+    drag = Drag(
+      handle: spot.handle, start: grid, startLocation: start,
+      offset: CGSize(width: spot.point.x - start.x, height: spot.point.y - start.y),
+      atEdge: spot.atEdge)
+    return true
+  }
+
+  private func move(to location: CGPoint, map: CanvasMapping) {
+    guard let drag else { return }
+    model.dragPerspective(moved(drag, to: location, map: map))
+  }
+
+  private func release() {
+    guard drag != nil else { return }
+    drag = nil
+    model.commitPerspective()
   }
 
   private func moved(_ drag: Drag, to location: CGPoint, map: CanvasMapping) -> PerspectiveGrid {
