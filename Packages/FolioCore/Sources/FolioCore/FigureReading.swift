@@ -79,7 +79,8 @@ public enum FigureOverlay: String, CaseIterable, Codable, Sendable {
 public struct PoseReading: Codable, Equatable, Sendable {
   /// 읽는 규칙을 바꾸면 올린다 — 낮은 것은 다시 읽는다.
   /// 2: 빈 관절을 가장 가까운 포즈·방향으로 채우고, 코를 못 찾으면 귀·눈으로 머리 자리를 잡는다.
-  public static let currentVersion = 2
+  /// 3: 통째로 못 찾은 팔다리는 맞춘 포즈가 아니라 같은 방향에서 본 차렷처럼 내려 둔다.
+  public static let currentVersion = 3
 
   public var version: Int
   /// 그림 가로 ÷ 세로.
@@ -501,6 +502,10 @@ public func figureJoints(
 ///   옆보다 뒤인 방향 안에서 고른다.
 /// - 2개보다 적으면 맞출 수 없어 그림 가운데에 선 차렷(뒷모습이면 뒤에서 본 차렷)으로 둔다.
 ///
+/// 팔이나 다리 하나를 통째로 못 찾았으면(팔꿈치·손목, 또는 무릎·발목 모두) 그 팔다리(못 찾은 어깨·고관절까지)는 같은 방향에서
+/// 본 차렷처럼 내려 둔다 — 맞춘 포즈는 그 팔다리를 보지 않고 고른 것이라, 그 팔다리를 가져오면 턱을 괸 팔·꼰 다리처럼 몸 앞을
+/// 근거 없이 가로지른다. 끝 관절 하나만 없으면 남은 마디가 포즈를 받쳐 주므로 맞춘 포즈로 채운다.
+///
 /// 빈 관절은 뼈로 가장 가까이 이어진 찾은 관절에 매단다(그 관절에서 마네킹의 뼈 모양만큼 떨어뜨린다) — 몸 전체로 맞춘 자리에
 /// 두면 찾은 어깨와 채운 팔꿈치 사이가 끊겨 보인다. 찾은 관절은 그대로 둔다.
 func completedJoints(_ detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool = false)
@@ -512,25 +517,27 @@ func completedJoints(_ detected: [PoseJoint: CGPoint], aspect: Double, facingAwa
     return detected.merging(standing) { a, _ in a }
   }
   let iso = { (p: CGPoint) in CGPoint(x: p.x * aspect, y: p.y) }
-  let model = fillingModel(detected, aspect: aspect, facingAway: facingAway)
-  let (dc, dr) = spread(found.map { iso(detected[$0]!) })
-  let (mc, mr) = spread(found.map { model[$0]! })
+  let pose = fillingPose(detected, aspect: aspect, facingAway: facingAway)
+  let skeleton = Skeleton(proportions: .defaults(heads: Format.headsDefault))
+  let model = projectedJoints(skeleton.pose(pose.motion), direction: pose.direction, pitch: 0)
+  let hanging = projectedJoints(skeleton.pose(.attention), direction: pose.direction, pitch: 0)
+  let hidden = Set(
+    limbChains.filter { detected[$0[1]] == nil && detected[$0[2]] == nil }.joined())
+  let dr = spread(found.map { iso(detected[$0]!) }).radius
+  let mr = spread(found.map { model[$0]! }).radius
   // 찾은 관절이 한 점에 몰렸으면 크기를 잴 수 없어 몸이 그림 높이의 70%인 크기로 둔다(아무것도 못 찾았을 때와 같다).
   let ys = model.values.map(\.y)
   let fallback = 0.7 / max((ys.max() ?? 1) - (ys.min() ?? 0), 1e-9)
   let scale = mr > 1e-9 && dr > 1e-9 ? dr / mr : fallback
-  func fitted(_ j: PoseJoint) -> CGPoint {
-    CGPoint(x: dc.x + (model[j]!.x - mc.x) * scale, y: dc.y + (model[j]!.y - mc.y) * scale)
-  }
   var result = detected
   for joint in PoseJoint.allCases where detected[joint] == nil {
+    let source = hidden.contains(joint) ? hanging : model
     let anchors = nearestFound(joint, in: detected)
-    let target = fitted(joint)
     var sum = CGPoint.zero
     for a in anchors {
-      let (p, f) = (iso(detected[a]!), fitted(a))
-      sum.x += p.x + target.x - f.x
-      sum.y += p.y + target.y - f.y
+      let p = iso(detected[a]!)
+      sum.x += p.x + (source[joint]!.x - source[a]!.x) * scale
+      sum.y += p.y + (source[joint]!.y - source[a]!.y) * scale
     }
     let n = Double(anchors.count)
     result[joint] = CGPoint(x: sum.x / n / aspect, y: sum.y / n)
@@ -538,15 +545,20 @@ func completedJoints(_ detected: [PoseJoint: CGPoint], aspect: Double, facingAwa
   return result
 }
 
-/// 빈 관절을 채울 마네킹 관절(머리 배수, 화면 아래 +): 가장 가까운 모션을 그 방향에서 본 것.
-private func fillingModel(_ detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool)
-  -> [PoseJoint: CGPoint]
+/// 팔다리 하나의 관절(뿌리 → 끝).
+private let limbChains: [[PoseJoint]] = [
+  [.leftShoulder, .leftElbow, .leftWrist], [.rightShoulder, .rightElbow, .rightWrist],
+  [.leftHip, .leftKnee, .leftAnkle], [.rightHip, .rightKnee, .rightAnkle],
+]
+
+/// 빈 관절을 채울 포즈와 방향: 가장 가까운 모션, 견줄 수 없으면 가장 잘 맞는 방향의 차렷.
+private func fillingPose(_ detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool)
+  -> (motion: Motion, direction: Double)
 {
-  let skeleton = Skeleton(proportions: .defaults(heads: Format.headsDefault))
   if let match = motionMatches(detected, aspect: aspect).first {
-    return projectedJoints(skeleton.pose(match.motion), direction: match.direction, pitch: 0)
+    return (match.motion, match.direction)
   }
-  let body = skeleton.pose(.attention)
+  let body = Skeleton(proportions: .defaults(heads: Format.headsDefault)).pose(.attention)
   let keys = PoseJoint.allCases.filter { detected[$0] != nil }
   let target = normalizedShape(
     keys.map { CGPoint(x: detected[$0]!.x * aspect, y: detected[$0]!.y) })
@@ -568,7 +580,7 @@ private func fillingModel(_ detected: [PoseJoint: CGPoint], aspect: Double, faci
     }
     if d < (best?.distance ?? .infinity) - 1e-12 { best = (direction, d) }
   }
-  return projectedJoints(body, direction: best?.direction ?? preferred, pitch: 0)
+  return (.attention, best?.direction ?? preferred)
 }
 
 /// 점들의 가운데와, 가운데에서 떨어진 거리의 제곱 평균의 제곱근.

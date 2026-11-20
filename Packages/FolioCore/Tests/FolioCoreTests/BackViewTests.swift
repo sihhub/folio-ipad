@@ -52,6 +52,28 @@ struct BackViewTests {
 
   // MARK: 빈 관절 채우기
 
+  /// 맞춘 방향에서 본 차렷의 그 관절 자리를, 찾은 뿌리 관절(어깨·고관절 또는 목·골반)에 매단 것.
+  func hanging(
+    _ joint: PoseJoint, from anchor: PoseJoint, found: [PoseJoint: CGPoint], scale: Double,
+    direction: Double
+  ) -> CGPoint {
+    let att = projectedJoints(
+      Skeleton(proportions: .defaults(heads: Format.headsDefault)).pose(.attention),
+      direction: direction, pitch: 0)
+    let a = found[anchor]!
+    return CGPoint(
+      x: a.x + (att[joint]!.x - att[anchor]!.x) * scale / aspect,
+      y: a.y + (att[joint]!.y - att[anchor]!.y) * scale)
+  }
+
+  /// `figure`가 마네킹(머리 배수)을 그림에 놓은 배율.
+  func figureScale(_ motion: Motion, direction: Double, height: Double = 0.6) -> Double {
+    let projected = projectedJoints(
+      Skeleton(proportions: .defaults(heads: 7)).pose(motion), direction: direction, pitch: 0)
+    let ys = projected.values.map(\.y)
+    return height / (ys.max()! - ys.min()!)
+  }
+
   @Test func 뒤에서_본_걷기에서_한쪽_팔을_지우면_채운_팔이_화면_같은_쪽에_온다() throws {
     let full = figure(.walk, direction: 180).joints
     // 뒤에서 보면 왼쪽 어깨가 화면 왼쪽이다.
@@ -59,23 +81,85 @@ struct BackViewTests {
     for hidden in [[PoseJoint.leftElbow, .leftWrist], [.rightElbow, .rightWrist]] {
       let found = full.filter { !hidden.contains($0.key) }
       let reading = PoseReading(detected: found, aspect: aspect)
+      let shoulder = hidden[0].isLeft ? PoseJoint.leftShoulder : .rightShoulder
+      let match = try #require(motionMatches(found, aspect: aspect).first)
       for joint in hidden {
         let filled = try #require(reading.joints[joint])
-        let shoulder = joint.isLeft ? full[.leftShoulder]! : full[.rightShoulder]!
-        #expect(side(filled, full) * side(shoulder, full) > 0)
-        #expect(distance(filled, full[joint]!) < 0.02)
+        #expect(side(filled, full) * side(full[shoulder]!, full) > 0)
+        // 팔을 통째로 못 찾았으니 걷기의 흔든 팔이 아니라 같은 방향에서 본 차렷처럼 내려 둔다.
+        let expected = hanging(
+          joint, from: shoulder, found: found, scale: figureScale(.walk, direction: 180),
+          direction: match.direction)
+        #expect(distance(filled, expected) < 1e-6)
       }
     }
   }
 
-  @Test func 정면_마네킹이_아니라_맞춘_포즈와_방향으로_채운다() throws {
-    // 뒤 3/4에서 본 허리에 손: 왼팔을 가렸다. 찾은 관절 13개로 맞춘 포즈 그대로 팔이 허리로 온다.
+  @Test func 끝_관절만_없으면_맞춘_포즈와_방향으로_채운다() throws {
+    // 뒤 3/4에서 본 허리에 손: 왼손목만 가렸다. 찾은 팔꿈치가 포즈를 받쳐 손이 허리로 온다.
     let full = figure(.handsOnHips, direction: 150).joints
-    let found = full.filter { ![.leftElbow, .leftWrist].contains($0.key) }
+    let found = full.filter { $0.key != .leftWrist }
     let reading = PoseReading(detected: found, aspect: aspect)
-    for joint in [PoseJoint.leftElbow, .leftWrist] {
-      #expect(distance(try #require(reading.joints[joint]), full[joint]!) < 0.02)
+    #expect(distance(try #require(reading.joints[.leftWrist]), full[.leftWrist]!) < 0.02)
+    // 뒤에서 본 걷기의 손목 하나도 그렇다.
+    let walk = figure(.walk, direction: 180).joints
+    for wrist in [PoseJoint.leftWrist, .rightWrist] {
+      let one = PoseReading(detected: walk.filter { $0.key != wrist }, aspect: aspect)
+      #expect(distance(try #require(one.joints[wrist]), walk[wrist]!) < 0.02)
     }
+  }
+
+  @Test func 팔을_통째로_못_찾으면_맞춘_포즈의_팔을_가져오지_않고_내려_둔다() throws {
+    // 정면 칼 팔상: 두 손이 오른 어깨 위에 있다. 왼 팔꿈치·손목을 못 찾았으면 왼손을 오른 어깨로 가져가지 않는다.
+    let full = figure(.swordShoulder, direction: 0).joints
+    // 정면이라 왼쪽 어깨는 화면 오른쪽이고, 칼 팔상의 왼손목은 몸을 가로질러 화면 왼쪽에 있다.
+    #expect(side(full[.leftShoulder]!, full) > 0 && side(full[.leftWrist]!, full) < 0)
+    let found = full.filter { ![.leftElbow, .leftWrist].contains($0.key) }
+    let match = try #require(motionMatches(found, aspect: aspect).first)
+    let reading = PoseReading(detected: found, aspect: aspect)
+    let shoulder = full[.leftShoulder]!
+    for joint in [PoseJoint.leftElbow, .leftWrist] {
+      let filled = try #require(reading.joints[joint])
+      #expect(side(filled, full) > 0)
+      #expect(filled.y > shoulder.y)
+      let expected = hanging(
+        joint, from: .leftShoulder, found: found,
+        scale: figureScale(.swordShoulder, direction: 0), direction: match.direction)
+      #expect(distance(filled, expected) < 1e-6)
+    }
+    #expect(reading.joints[.leftWrist]!.y > reading.joints[.leftElbow]!.y)
+  }
+
+  @Test func 다리를_통째로_못_찾으면_꼰_다리를_가져오지_않고_내려_둔다() throws {
+    // 정면 다리 꼬고 앉기: 오른 무릎·발목을 못 찾았다. 채운 오른다리는 오른 고관절 쪽(화면 왼쪽)에서 아래로 내려온다.
+    let full = figure(.sit, direction: 0).joints
+    let found = full.filter { ![.rightKnee, .rightAnkle].contains($0.key) }
+    let reading = PoseReading(detected: found, aspect: aspect)
+    let hip = full[.rightHip]!
+    #expect(side(hip, full) < 0)
+    for joint in [PoseJoint.rightKnee, .rightAnkle] {
+      let filled = try #require(reading.joints[joint])
+      #expect(side(filled, full) < 0)
+      #expect(filled.y > hip.y)
+    }
+    #expect(reading.joints[.rightAnkle]!.y > reading.joints[.rightKnee]!.y)
+  }
+
+  @Test func 어깨까지_못_찾아도_차렷처럼_내려_둔다() throws {
+    let full = figure(.joy, direction: 180).joints
+    let found = full.filter { ![.leftShoulder, .leftElbow, .leftWrist].contains($0.key) }
+    let match = try #require(motionMatches(found, aspect: aspect).first)
+    let reading = PoseReading(detected: found, aspect: aspect)
+    for joint in [PoseJoint.leftShoulder, .leftElbow, .leftWrist] {
+      let filled = try #require(reading.joints[joint])
+      // 뒷모습이라 왼팔은 화면 왼쪽, 목에 매달려 차렷처럼 내려와 있다(기쁨처럼 들지 않는다).
+      #expect(side(filled, full) < 0)
+      let expected = hanging(
+        joint, from: .neck, found: found, scale: figureScale(.joy, direction: 180),
+        direction: match.direction)
+      #expect(distance(filled, expected) < 1e-6)
+    }
+    #expect(reading.joints[.leftWrist]!.y > full[.neck]!.y)
   }
 
   @Test func 찾은_관절이_적으면_차렷을_돌려_가장_잘_맞는_방향으로_채운다() throws {

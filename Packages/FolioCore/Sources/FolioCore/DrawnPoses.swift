@@ -206,8 +206,8 @@ public func figureCardBox(_ box: CGRect, aspect: Double) -> CGRect {
 /// 참고 그림 한 장의 사람들(그 그림 폴더의 `figures.json`) — 캐릭터 참고 스케치에서 사람 하나가 카드 하나다.
 public struct PictureFigures: Codable, Equatable, Sendable {
   /// 읽는 규칙을 바꾸면 올린다 — 낮은 것은 다시 읽고, 손으로 고친 사람은 옮겨 온다(`adopt(outdated:)`).
-  /// 2: `PoseReading` 2와 같다(빈 관절 채우기 · 뒷모습의 머리 자리).
-  public static let currentVersion = 2
+  /// 2·3: `PoseReading` 2·3과 같다(빈 관절 채우기 · 뒷모습의 머리 자리 · 통째로 못 찾은 팔다리).
+  public static let currentVersion = 3
 
   public var version: Int
   /// 그림 가로 ÷ 세로.
