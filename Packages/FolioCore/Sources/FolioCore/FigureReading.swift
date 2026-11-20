@@ -297,16 +297,18 @@ public func motionMatches(
     CGPoint(x: $0.x * cos(r) - $0.y * sin(r), y: $0.x * sin(r) + $0.y * cos(r))
   }
   guard let target = normalizedShape(level) else { return [] }
-  let skeleton = Skeleton(proportions: proportions)
   let steps = Int((360 / matchDirectionStep).rounded())
+  let up = cameraUp(pitch: pitch)
   var matches: [MotionMatch] = []
-  for motion in Motion.allCases {
-    let body = skeleton.pose(motion)
+  for (motion, body) in zip(Motion.allCases, posedFigures(proportions)) {
+    let points = keys.map { body[$0]! }
     var best: MotionMatch?
     for i in 0..<steps {
       let direction = Double(i) * matchDirectionStep
-      let projected = projectedJoints(body, direction: direction, pitch: pitch)
-      guard let shape = normalizedShape(keys.map { projected[$0]! }) else { continue }
+      let turn = cameraTurn(direction: direction)
+      guard let shape = normalizedShape(points.map { screenPoint($0, turn: turn, up: up) }) else {
+        continue
+      }
       var d = 0.0
       for (a, b) in zip(shape, target) {
         d += (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)
@@ -319,6 +321,32 @@ public func motionMatches(
     if let best { matches.append(best) }
   }
   return matches.sorted { $0.distance < $1.distance }
+}
+
+extension PoseReading {
+  /// 모션과 견줄 관절: 찾았거나 손으로 옮긴 관절. 못 찾아 기본 서기 자세로 채워 둔 관절까지 견주면 서 있는 자세 쪽으로
+  /// 끌리므로 뺀다. 그렇게 남은 관절이 8개보다 적으면 채운 관절까지 모두 쓴다 — 손으로 맞출 출발점에도 가까운 모션을 보이려고.
+  public var matchingJoints: [PoseJoint: CGPoint] {
+    let real = joints.filter { detected[$0.key] != nil || initialJoints[$0.key] != $0.value }
+    return real.count >= minimumMatchedJoints ? real : joints
+  }
+
+  /// 견줄 마네킹의 비율 — 등신 표시 점을 손으로 찍었으면 잰 비율, 아니면 기본 등신. 처음 짐작한 표시 점은 7등신 마네킹에
+  /// 관절 높이를 얹은 것이라, 앉거나 웅크린 사람에서는 가랑이와 무릎이 겹쳐 엉뚱한 비율이 나오고 맞추기가 틀어진다.
+  public var matchingProportions: ProportionSet {
+    guard marks != initialMarks, let measurement else {
+      return .defaults(heads: Format.headsDefault)
+    }
+    return ProportionSet.measured(measurement).proportions
+  }
+
+  /// 가장 가까운 모션. 보기 화면의 「가까운 모션」과 그림 포즈 카드가 같은 값을 보이도록 둘 다 이것을 쓴다.
+  /// 카메라 높이각·기울기는 구도 읽기가 짐작한 값(없으면 0).
+  public func motionMatch(pitch: Double = 0, roll: Double = 0) -> MotionMatch? {
+    motionMatches(
+      matchingJoints, aspect: aspect, pitch: pitch, roll: roll, proportions: matchingProportions
+    ).first
+  }
 }
 
 /// 가운데를 0에 두고 관절이 가운데에서 떨어진 거리의 제곱 평균이 1이 되게 줄인다.
@@ -336,13 +364,50 @@ private func normalizedShape(_ points: [CGPoint]) -> [CGPoint]? {
 /// 마네킹 관절을 장면 카메라 방향·높이각으로 본 화면 자리(정사영, 머리 배수, 아래 +). 원근은 몸 하나 크기에서는 작아서 뺀다.
 /// 방향 d로 보는 것은 몸을 d만큼 돌려 정면 카메라로 보는 것과 같다(`PosedBody.turned`).
 func projectedJoints(_ body: PosedBody, direction: Double, pitch: Double) -> [PoseJoint: CGPoint] {
-  let turn = rotationY(-direction * .pi / 180)
+  let turn = cameraTurn(direction: direction)
+  let up = cameraUp(pitch: pitch)
+  return figurePoints(body).mapValues { screenPoint($0, turn: turn, up: up) }
+}
+
+private func cameraTurn(direction: Double) -> Rotation { rotationY(-direction * .pi / 180) }
+
+private func cameraUp(pitch: Double) -> Vec3 {
   let p = pitch * .pi / 180
-  let up = Vec3(0, cos(p), sin(p))
-  func screen(_ v: Vec3) -> CGPoint {
-    let w = turn * v
-    return CGPoint(x: w.x, y: -simd_dot(w, up))
+  return Vec3(0, cos(p), sin(p))
+}
+
+private func screenPoint(_ v: Vec3, turn: Rotation, up: Vec3) -> CGPoint {
+  let w = turn * v
+  return CGPoint(x: w.x, y: -simd_dot(w, up))
+}
+
+/// 모션마다 자세를 잡은 마네킹의 관절(`Motion.allCases` 순서). 방향과 상관없어 한 번만 구해 두고 방향마다 돌리기만 한다 —
+/// 그림 수백 장의 사람을 맞출 때 사람마다 모션 40개 × 방향 36개를 돌기 때문이다. 대부분 같은 기본 비율로 맞추므로
+/// 마지막 비율 하나의 것을 쥐고 있다(여러 스레드에서 맞출 수 있어 잠근다).
+private func posedFigures(_ proportions: ProportionSet) -> [[PoseJoint: Vec3]] {
+  if let cached = PosedFigureCache.shared.lookup(proportions) { return cached }
+  let skeleton = Skeleton(proportions: proportions)
+  let bodies = Motion.allCases.map { figurePoints(skeleton.pose($0)) }
+  PosedFigureCache.shared.store(bodies, for: proportions)
+  return bodies
+}
+
+private final class PosedFigureCache: @unchecked Sendable {
+  static let shared = PosedFigureCache()
+  private let lock = NSLock()
+  private var last: (proportions: ProportionSet, bodies: [[PoseJoint: Vec3]])?
+
+  func lookup(_ proportions: ProportionSet) -> [[PoseJoint: Vec3]]? {
+    lock.withLock { last?.proportions == proportions ? last?.bodies : nil }
   }
+
+  func store(_ bodies: [[PoseJoint: Vec3]], for proportions: ProportionSet) {
+    lock.withLock { last = (proportions, bodies) }
+  }
+}
+
+/// 마네킹에서 Vision 관절과 같은 자리(장면 3D 좌표).
+private func figurePoints(_ body: PosedBody) -> [PoseJoint: Vec3] {
   let s = body.skeleton
   // Vision의 「코」는 얼굴 앞면, 머리 가운데보다 조금 아래다.
   let nose = body.attached(
@@ -357,7 +422,7 @@ func projectedJoints(_ body: PosedBody, direction: Double, pitch: Double) -> [Po
     .leftKnee: body.joint(.leftLowerLeg), .rightKnee: body.joint(.rightLowerLeg),
     .leftAnkle: body.joint(.leftFoot), .rightAnkle: body.joint(.rightFoot),
   ]
-  return points.mapValues(screen)
+  return points
 }
 
 /// 시험·기본 자세용: 마네킹을 그 방향으로 본 관절을 그림 비율 좌표에 놓는다. 몸(코~발목)이 그림 높이의 `height`만큼,
