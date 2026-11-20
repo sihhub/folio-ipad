@@ -79,6 +79,23 @@ struct FigureReadingTests {
     #expect(p.violations.isEmpty)
   }
 
+  @Test func 고른_체형의_폭을_쓰고_선은_잰_값_그대로다() {
+    let m = HeightMeasurement(heads: 6.5, shoulder: 5.2, crotch: 3.2, knee: 1.6)
+    for build in ProportionSet.Build.allCases {
+      let (p, _) = ProportionSet.measured(m, build: build)
+      let base = ProportionSet.defaults(heads: 6.5, build: build)
+      #expect(p.build == build)
+      #expect(
+        abs(p.shoulder - 5.2) < 1e-9 && abs(p.crotch - 3.2) < 1e-9 && abs(p.knee - 1.6) < 1e-9)
+      #expect(p.shoulderWidth == base.shoulderWidth && p.hipWidth == base.hipWidth)
+      #expect(p.armReach == base.armReach && p.hand == base.hand && p.foot == base.foot)
+      #expect(p.violations.isEmpty)
+    }
+    #expect(
+      ProportionSet.measured(m, build: .slim).proportions.shoulderWidth
+        < ProportionSet.measured(m).proportions.shoulderWidth)
+  }
+
   @Test func 범위를_넘는_값은_끝으로_끌어당긴다() {
     // 2등신(아래 끝 3), 어깨가 턱 위, 무릎이 발바닥 아래.
     let (p, pulled) = ProportionSet.measured(

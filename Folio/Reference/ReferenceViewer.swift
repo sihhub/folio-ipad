@@ -21,7 +21,8 @@ struct ReferenceViewer: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      topBar
+      // 아래 무대의 무엇이 위로 넘쳐도 막대가 늘 앞에 있게.
+      topBar.zIndex(1)
       ZStack(alignment: .top) {
         stage
         summary.padding(.top, 10)
@@ -58,8 +59,11 @@ struct ReferenceViewer: View {
           ) { action = .sketch($0) }
         }
       case .character:
-        if let measurement = model.pose?.measurement {
-          CharacterFromReferenceSheet(app: app, measurement: measurement) { name, proportions in
+        if let pose = model.pose, let measurement = pose.measurement {
+          CharacterFromReferenceSheet(
+            app: app, measurement: measurement, image: model.display, pose: pose,
+            direction: model.motionMatch?.direction
+          ) { name, proportions in
             action = .character(name: name, proportions: proportions)
           }
         }
@@ -177,15 +181,20 @@ struct ReferenceViewer: View {
       let rect =
         model.focus.map { zoomed($0, in: area) } ?? fitted(aspect: model.image.aspect, in: area)
       ZStack {
-        if let display = model.display {
-          Image(uiImage: display)
-            .resizable()
-            .frame(width: rect.width, height: rect.height)
-            .position(x: rect.midX, y: rect.midY)
-        } else {
-          Theme.surface.frame(width: rect.width, height: rect.height)
-            .position(x: rect.midX, y: rect.midY)
+        // 그림은 보이기만 한다. 사람 둘레로 키우면 무대 위로 넘치는데, `clipped()`는 그리기만 자르고 터치는 받아
+        // 위 막대의 버튼을 가린다.
+        Group {
+          if let display = model.display {
+            Image(uiImage: display)
+              .resizable()
+              .frame(width: rect.width, height: rect.height)
+              .position(x: rect.midX, y: rect.midY)
+          } else {
+            Theme.surface.frame(width: rect.width, height: rect.height)
+              .position(x: rect.midX, y: rect.midY)
+          }
         }
+        .allowsHitTesting(false)
         switch model.kind {
         case .character:
           if let pose = model.pose {

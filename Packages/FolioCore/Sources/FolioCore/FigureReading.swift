@@ -210,13 +210,15 @@ extension ProportionSet {
   ///
   /// 등신은 메뉴 값(3~9, 0.5 단위)으로 맞추고, 선은 잰 값에 (맞춘 등신 ÷ 잰 등신)을 곱한다 — 설정화는 키를 늘 같은 높이로
   /// 그리므로, 키에 견준 선의 자리를 지켜야 잰 그림과 같은 몸으로 보인다. 그다음 선 순서·0.1 간격을 지키게 위에서부터
-  /// 끌어당긴다. 폭·팔·손·발은 잴 수 없어 그 등신의 기본값이다.
-  public static func measured(_ m: HeightMeasurement) -> (
+  /// 끌어당긴다. 폭·팔·손·발은 잴 수 없어 `build`(체형)의 그 등신 기본값이다 — 그림 한 장으로는 마른 몸이 정면을 본 것과
+  /// 넓은 몸이 돌아선 것을 가를 수 없어서, 사람이 겹쳐 보고 체형을 고른다(명세 6단계).
+  /// 선은 체형이 다리를 늘리는 몫을 얹지 않고 잰 값 그대로다.
+  public static func measured(_ m: HeightMeasurement, build: Build = .standard) -> (
     proportions: ProportionSet, pulled: [String]
   ) {
     let heads = nearestHeads(m.heads)
     let scale = m.heads > 0 ? heads / m.heads : 1
-    var raw = defaults(heads: heads)
+    var raw = defaults(heads: heads, build: build)
     raw.shoulder = m.shoulder * scale
     raw.crotch = m.crotch * scale
     raw.knee = m.knee * scale
