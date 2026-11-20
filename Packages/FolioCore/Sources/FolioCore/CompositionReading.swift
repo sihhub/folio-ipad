@@ -100,17 +100,19 @@ extension ReadComposition {
   /// 건물 선을 그 소실점 쪽으로 늘인 것(그림 비율): 소실점에서 먼 끝에서 시작해 소실점까지. 소실점이 그림 크기의 3배보다
   /// 멀면 거기까지 가지 않고 선 길이의 4배만큼만 늘인다 — 그림 밖 멀리까지 뻗는 선은 겹쳐 볼 때 쓸모가 없다.
   public var extendedBuildingLines: [(CGPoint, CGPoint)] {
-    (buildingLines ?? []).map { line in
-      guard let i = line.vanishingPoint, vanishingPoints.indices.contains(i) else {
-        return (line.a, line.b)
-      }
-      let v = vanishingPoints[i].position
-      func d(_ p: CGPoint) -> Double { hypot((p.x - v.x) * aspect, p.y - v.y) }
-      let (far, near) = d(line.a) >= d(line.b) ? (line.a, line.b) : (line.b, line.a)
-      if hypot((v.x - 0.5) * aspect, v.y - 0.5) <= 3 * max(aspect, 1) { return (far, v) }
-      let (dx, dy) = (near.x - far.x, near.y - far.y)
-      return (far, CGPoint(x: near.x + dx * 3, y: near.y + dy * 3))
+    (buildingLines ?? []).map(extended)
+  }
+
+  public func extended(_ line: BuildingLine) -> (CGPoint, CGPoint) {
+    guard let i = line.vanishingPoint, vanishingPoints.indices.contains(i) else {
+      return (line.a, line.b)
     }
+    let v = vanishingPoints[i].position
+    func d(_ p: CGPoint) -> Double { hypot((p.x - v.x) * aspect, p.y - v.y) }
+    let (far, near) = d(line.a) >= d(line.b) ? (line.a, line.b) : (line.b, line.a)
+    if hypot((v.x - 0.5) * aspect, v.y - 0.5) <= 3 * max(aspect, 1) { return (far, v) }
+    let (dx, dy) = (near.x - far.x, near.y - far.y)
+    return (far, CGPoint(x: near.x + dx * 3, y: near.y + dy * 3))
   }
 }
 

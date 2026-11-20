@@ -209,10 +209,10 @@ struct ReferenceSketchesView: View {
 
   /// 카드 아래 한 줄: 세계관 「1점 투시 · 하이 앵글」, 스토리 「3분할 · 로우 앵글 · 인물 2」.
   private func summary(_ image: ReferenceImage) -> String? {
-    guard let c = library.readings[image.id]?.current else { return nil }
+    guard let reading = library.readings[image.id] else { return nil }
     return kind == .world
-      ? c.perspectiveSummary
-      : c.sceneSummary(people: library.figures[image.id]?.people.count ?? 0)
+      ? reading.perspectiveSummary
+      : reading.current.sceneSummary(people: library.figures[image.id]?.people.count ?? 0)
   }
 
   @ViewBuilder private func menu(_ image: ReferenceImage) -> some View {

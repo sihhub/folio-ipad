@@ -200,6 +200,9 @@ actor ReferenceStore {
       throw CocoaError(.fileNoSuchFile)
     }
     try data.write(to: base.appending(path: name), options: .atomic)
+    for stale in ReferenceImage.staleCardFileNames where stale != name {
+      try? fm.removeItem(at: base.appending(path: stale))
+    }
   }
 
   private func decoded<T: Decodable>(_ name: String, bookID: String, id: String) -> T? {
