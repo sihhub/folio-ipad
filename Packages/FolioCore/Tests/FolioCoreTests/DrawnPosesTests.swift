@@ -89,7 +89,10 @@ struct DrawnPosesTests {
         joints, aspect: aspect, pitch: pitch, roll: roll, proportions: proportions)
       let slow = referenceMatches(
         joints, aspect: aspect, pitch: pitch, roll: roll, proportions: proportions)
-      #expect(fast == slow)
+      // 다리가 굽었다는 표시(`legsBent`)는 고른 뒤에 다는 것이라 옛 맞추기와는 포즈·방향·차이만 견준다.
+      #expect(
+        fast.map { MotionMatch(motion: $0.motion, direction: $0.direction, distance: $0.distance) }
+          == slow)
     }
   }
 

@@ -65,7 +65,7 @@ nonisolated enum ReferenceReader {
     (.leftAnkle, .leftAnkle), (.rightAnkle, .rightAnkle),
   ]
 
-  /// 관절과 얼굴 점(눈·귀). 얼굴 점은 코를 못 찾은 뒷모습에서 머리 자리를 잡는 데 쓴다.
+  /// 관절과 얼굴 점(눈·귀). 얼굴 점은 코를 못 찾은 뒷모습에서 머리 자리를 잡고, 두 눈의 믿음은 얼굴이 이쪽을 보는지 가르는 데 쓴다.
   /// Vision 좌표(아래가 0, 비율)를 그림 비율(위가 0)로 바꾼다.
   private static func person(of observation: VNHumanBodyPoseObservation) -> DetectedPerson {
     guard let points = try? observation.recognizedPoints(.all) else {
@@ -75,11 +75,15 @@ nonisolated enum ReferenceReader {
       guard let p = points[name], p.confidence >= minimumConfidence else { return nil }
       return CGPoint(x: p.location.x, y: 1 - p.location.y)
     }
+    func confidence(_ name: VNHumanBodyPoseObservation.JointName) -> Double {
+      Double(points[name]?.confidence ?? 0)
+    }
     var joints: [PoseJoint: CGPoint] = [:]
     for (name, joint) in names { joints[joint] = point(name) }
     let face = FacePoints(
       leftEye: point(.leftEye), rightEye: point(.rightEye), leftEar: point(.leftEar),
-      rightEar: point(.rightEar))
+      rightEar: point(.rightEar), leftEyeConfidence: confidence(.leftEye),
+      rightEyeConfidence: confidence(.rightEye))
     return DetectedPerson(joints: joints, face: face)
   }
 }

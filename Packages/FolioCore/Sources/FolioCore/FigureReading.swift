@@ -80,7 +80,8 @@ public struct PoseReading: Codable, Equatable, Sendable {
   /// 읽는 규칙을 바꾸면 올린다 — 낮은 것은 다시 읽는다.
   /// 2: 빈 관절을 가장 가까운 포즈·방향으로 채우고, 코를 못 찾으면 귀·눈으로 머리 자리를 잡는다.
   /// 3: 통째로 못 찾은 팔다리는 맞춘 포즈가 아니라 같은 방향에서 본 차렷처럼 내려 둔다.
-  public static let currentVersion = 3
+  /// 4: 두 눈이 보이는 사람은 뒤쪽 방향으로 맞추지 않고, 다리가 훨씬 굽은 사람은 곧은 다리의 포즈로 맞추지 않는다.
+  public static let currentVersion = 4
 
   public var version: Int
   /// 그림 가로 ÷ 세로.
@@ -95,15 +96,22 @@ public struct PoseReading: Codable, Equatable, Sendable {
   public var joints: [PoseJoint: CGPoint]
   public var marks: [HeightMark: CGPoint]
   public var hiddenOverlays: Set<FigureOverlay>
+  /// 두 눈이 보이는 사람인지(`DetectedPerson.showsFace`) — 뒤쪽 방향으로 맞추지 않는다. 버전 4 전에 읽은 것에는 없다.
+  public var showsFace: Bool?
 
   /// 찾은 관절로 시작한다. 못 찾은 관절은 가장 가까운 포즈를 그렇게 보이는 방향에서 본 자리로 채우고(`completedJoints`),
   /// 등신 표시 점은 관절에서 짐작해 몸 왼쪽에 세로로 놓는다 — 손으로 고칠 출발점이다. `facingAway`는 얼굴은 못 찾고 귀만
-  /// 찾은 사람(뒷모습)이다.
-  public init(detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool = false) {
+  /// 찾은 사람(뒷모습)이고, `showsFace`는 두 눈을 찾은 사람이다.
+  public init(
+    detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool = false,
+    showsFace: Bool = false
+  ) {
     version = Self.currentVersion
     self.aspect = aspect
     self.detected = detected
-    let joints = completedJoints(detected, aspect: aspect, facingAway: facingAway)
+    self.showsFace = showsFace
+    let joints = completedJoints(
+      detected, aspect: aspect, facingAway: facingAway, showsFace: showsFace)
     let marks = estimatedMarks(
       joints, aspect: aspect, heads: estimatedHeads(detected, aspect: aspect))
     initialJoints = joints
@@ -126,13 +134,28 @@ public struct PoseReading: Codable, Equatable, Sendable {
 
   public var measurement: HeightMeasurement? { measureHeights(marks, aspect: aspect) }
 
-  /// 카드 아래 「약 N등신」에 쓰는 등신: 눈금을 손으로 고쳤으면 잰 값, 아니면 찾은 관절에서 짐작한 값.
+  /// 읽은 줄에 쓰는 등신: 눈금을 손으로 고쳤으면 잰 값, 아니면 찾은 관절에서 짐작한 값.
   /// 다리나 목을 못 찾아 짐작할 수 없었으면 nil(처음 깐 7등신 눈금은 손으로 맞출 출발점일 뿐이다).
   public var heads: Double? {
     guard marks != initialMarks || estimatedHeads(detected, aspect: aspect) != nil else {
       return nil
     }
     return measurement?.heads
+  }
+
+  /// 카드 아래 「약 N등신」에 쓰는 등신: 눈금을 손으로 고쳐 잰 값만. 관절에서 짐작한 등신은 믿을 만한 경우를 가를 수 없다.
+  ///
+  /// 손으로 머리 끝·턱·발바닥을 찍은 정답 44명(사용자 참고 그림 423장에서 몸 전체가 보이고 선 사람 — 애니 36·만화 8,
+  /// 정면·옆 29·뒤 15)과 견줬다. 짐작한 등신은 |오차| 중앙값 1.0, ±0.5 안 35%, ±1 안 49%로, 작은 아이를 7~8등신으로,
+  /// 어른을 5등신으로 읽는다. 머리 하나로 쓰는 코~목이 정답 머리 단위로 0.4~1.0(중앙 0.70)만큼 흔들려서다.
+  /// - 귀·눈으로 잡은 머리 자리로 다시 재고 셋의 가운데를 써도 |오차| 중앙 0.8, ±1 안 53%다. 셋이 서로 맞아도 함께 틀린다
+  ///   (목과 다리를 같이 쓰므로).
+  /// - 사람 윤곽(Vision 사람 분할, 사람 둘레를 잘라 읽음)은 44명 중 22명만 머리 끝을 찾고 머리카락만큼 위로 잡는다. 머리 끝을
+  ///   정답으로 줘도 머리 끝~목으로 잰 등신은 ±0.5 안 57%다. 얼굴 상자는 44명 중 8명만 찾는다.
+  /// - 방향·맞춘 포즈·관절 믿음·세 값이 맞는 정도로 갈라 봐도 열 명 넘게 남는 묶음은 ±1 안이 67%를 넘지 않았다(다리 관절
+  ///   믿음 0.7 이상 15명). 코·목까지 0.7 이상으로 좁히면 6명만 남아(±1 안 83%, ±0.5 안 50%) 기준으로 삼을 수 없다.
+  public var measuredHeads: Double? {
+    marks != initialMarks ? measurement?.heads : nil
   }
 
   public var actionLine: [CGPoint] { FolioCore.actionLine(joints, aspect: aspect) }
@@ -288,6 +311,11 @@ public struct MotionMatch: Equatable, Sendable {
   public var direction: Double
   /// 맞춘 뒤 남은 차이(몸 크기를 1로 둔 관절 거리 제곱의 평균). 0이면 똑같다.
   public var distance: Double
+  /// 찾은 다리가 이 포즈·방향의 마네킹보다 훨씬 굽었는지(`legsBentAgainst`) — 앉은 사람을 서기 포즈로 맞춘 것이다.
+  public var legsBent = false
+
+  /// 맞춘 포즈가 이 사람을 설명하지 못하는지(「그 밖의 자세」).
+  public var isOther: Bool { distance > otherPoseDistance || legsBent }
 }
 
 /// 사람을 보는 방향의 이름(명세 「가장 가까운 포즈」). 정면(0°)에서 떨어진 각으로 나눈다 — 360°에 가까운 쪽도 같은 거리로.
@@ -330,13 +358,33 @@ let matchDirectionStep = 10.0
 /// 이보다 적은 관절로는 자세를 견주지 않는다.
 let minimumMatchedJoints = 8
 
+/// 찾은 다리가 이보다 굽었으면(무릎 각, 도) 곧은 다리로 선 포즈가 아니다 — 맞춘 마네킹의 그 다리가 그 방향에서
+/// `kneeBendMargin`보다 더 곧게 보일 때.
+///
+/// 실제 애니·만화 그림으로 맞췄다(macOS Vision, 사용자 참고 그림 423장). 서기 포즈로 맞춰진 사람(차이 0.07 이하) 중
+/// 고관절·무릎·발목을 다 찾은 112명은 곧은 쪽 무릎이 거의 다 150° 넘고, 145° 아래는 사다리 오르기·웅크림처럼 서기 포즈가
+/// 아닌 사람뿐이었다. 옆·3/4에서 본 앉은 사람(버섯에 앉은 사람, 책상·탁자 앞 의자)은 119~137°였다.
+/// 정면에서 본 앉은 사람(허벅지가 짧게 보임)과 다리가 가려진 사람은 무릎 각으로 가를 수 없어 그대로 맞춘다.
+/// 맞춘 차이(`otherPoseDistance`)로는 가를 수 없었다: 서기 포즈로 맞춰진 앉은 사람 20명의 차이 중앙값 0.028은 선 사람
+/// 166명의 0.019와 겹쳐, 경계를 0.04로 낮추면 앉은 사람 6명을 가르는 동안 선 사람 36명을 잃는다.
+///
+/// 이 규칙으로 후보를 빼고 다시 고르면, 그 다리가 굽어 보이는 다른 방향의 서기 포즈를 찾아 「허리에 손」처럼 부른다.
+/// 그래서 가장 가까운 포즈는 그대로 고르고, 그 포즈와 다리가 어긋나면 「그 밖의 자세」로 가른다(`MotionMatch.isOther`).
+let bentKneeAngle = 145.0
+/// 콘트라포스토의 노는 다리처럼 맞춘 포즈도 무릎을 굽혔으면 그만큼은 봐준다.
+let kneeBendMargin = 20.0
+
 /// 모션마다(`Motion.allCases` — 모션이 늘어도 그대로 돈다) 마네킹을 세우고 카메라 방향을 10°씩 돌려 본 관절 자리를
 /// 그림 속 관절과 견준다. 위치와 크기는 맞춘 뒤(가운데를 겹치고 몸 크기를 같게) 남은 차이로 고른다 — 등신이나 그림 속
 /// 크기가 달라도 자세만 견주려고. 카메라 높이각과 기울기는 구도 읽기가 짐작한 값을 받아, 기울기는 그림 쪽에서 되돌린다.
 /// 모션마다 가장 잘 맞는 방향 하나씩, 가까운 것부터 돌려준다. 관절이 8개보다 적으면 빈 배열.
+///
+/// 관절 자리만 견주면 놓치는 두 가지(명세 「가장 가까운 포즈」):
+/// - `showsFace`(두 눈이 보이는 사람)이면 뒤쪽 방향(뒤 3/4·뒤)은 견주지 않는다.
+/// - 찾은 다리가 고른 방향의 마네킹보다 훨씬 굽었으면 `legsBent`를 단다 — 앉은 사람을 서기 포즈로 부르지 않으려고.
 public func motionMatches(
   _ joints: [PoseJoint: CGPoint], aspect: Double, pitch: Double = 0, roll: Double = 0,
-  proportions: ProportionSet = .defaults(heads: Format.headsDefault)
+  proportions: ProportionSet = .defaults(heads: Format.headsDefault), showsFace: Bool = false
 ) -> [MotionMatch] {
   let keys = PoseJoint.allCases.filter { joints[$0] != nil }
   guard keys.count >= minimumMatchedJoints else { return [] }
@@ -346,6 +394,7 @@ public func motionMatches(
     CGPoint(x: $0.x * cos(r) - $0.y * sin(r), y: $0.x * sin(r) + $0.y * cos(r))
   }
   guard let target = normalizedShape(level) else { return [] }
+  let knees = kneeAngles { joints[$0].map { CGPoint(x: $0.x * aspect, y: $0.y) } }
   let steps = Int((360 / matchDirectionStep).rounded())
   let up = cameraUp(pitch: pitch)
   var matches: [MotionMatch] = []
@@ -354,6 +403,7 @@ public func motionMatches(
     var best: MotionMatch?
     for i in 0..<steps {
       let direction = Double(i) * matchDirectionStep
+      if showsFace && ViewDirection(degrees: direction).isAway { continue }
       let turn = cameraTurn(direction: direction)
       guard let shape = normalizedShape(points.map { screenPoint($0, turn: turn, up: up) }) else {
         continue
@@ -367,9 +417,38 @@ public func motionMatches(
         best = MotionMatch(motion: motion, direction: direction, distance: d)
       }
     }
-    if let best { matches.append(best) }
+    if var best {
+      let turn = cameraTurn(direction: best.direction)
+      best.legsBent = legsBentAgainst(
+        knees, kneeAngles { body[$0].map { screenPoint($0, turn: turn, up: up) } })
+      matches.append(best)
+    }
   }
   return matches.sorted { $0.distance < $1.distance }
+}
+
+/// 고관절·무릎·발목이 다 있는 다리마다 무릎 각(도, 곧으면 180), 곧은 것부터. 자리는 픽셀 비율이 맞는 좌표로 받는다.
+private func kneeAngles(_ p: (PoseJoint) -> CGPoint?) -> [Double] {
+  [
+    (PoseJoint.leftHip, PoseJoint.leftKnee, PoseJoint.leftAnkle),
+    (.rightHip, .rightKnee, .rightAnkle),
+  ]
+  .compactMap { hip, knee, ankle -> Double? in
+    guard let h = p(hip), let k = p(knee), let a = p(ankle) else { return nil }
+    let (ux, uy, vx, vy) = (h.x - k.x, h.y - k.y, a.x - k.x, a.y - k.y)
+    let lengths = hypot(ux, uy) * hypot(vx, vy)
+    guard lengths > 1e-12 else { return nil }
+    return Double(acos(max(-1, min(1, (ux * vx + uy * vy) / lengths)))) * 180 / .pi
+  }
+  .sorted(by: >)
+}
+
+/// 그림 속 다리가 맞춘 마네킹의 다리보다 훨씬 굽었는지. 곧은 쪽끼리 견준다 — 서기 포즈는 디딤발 하나는 곧고, 앉은 사람은
+/// 두 다리가 다 굽는다. 다리를 하나만 찾았으면 마네킹의 더 굽은 다리와 견준다(어느 쪽인지 모르므로 너그럽게).
+private func legsBentAgainst(_ found: [Double], _ model: [Double]) -> Bool {
+  guard let straighter = found.first, model.count == 2 else { return false }
+  let partner = model[found.count >= 2 ? 0 : 1]
+  return straighter < bentKneeAngle && straighter < partner - kneeBendMargin
 }
 
 extension PoseReading {
@@ -393,7 +472,8 @@ extension PoseReading {
   /// 카메라 높이각·기울기는 구도 읽기가 짐작한 값(없으면 0).
   public func motionMatch(pitch: Double = 0, roll: Double = 0) -> MotionMatch? {
     motionMatches(
-      matchingJoints, aspect: aspect, pitch: pitch, roll: roll, proportions: matchingProportions
+      matchingJoints, aspect: aspect, pitch: pitch, roll: roll, proportions: matchingProportions,
+      showsFace: showsFace == true
     ).first
   }
 }
@@ -500,6 +580,7 @@ public func figureJoints(
 /// - 찾은 관절이 8개 이상이면 가장 가까운 모션과 방향(`motionMatches`의 첫 결과).
 /// - 그보다 적으면 차렷을 36방향으로 돌려 찾은 관절에 가장 잘 맞는 방향. 얼굴은 못 찾고 귀만 찾았으면(`facingAway`)
 ///   옆보다 뒤인 방향 안에서 고른다.
+/// - 두 눈을 찾았으면(`showsFace`) 어느 쪽이든 뒤쪽 방향은 고르지 않는다.
 /// - 2개보다 적으면 맞출 수 없어 그림 가운데에 선 차렷(뒷모습이면 뒤에서 본 차렷)으로 둔다.
 ///
 /// 팔이나 다리 하나를 통째로 못 찾았으면(팔꿈치·손목, 또는 무릎·발목 모두) 그 팔다리(못 찾은 어깨·고관절까지)는 같은 방향에서
@@ -508,16 +589,17 @@ public func figureJoints(
 ///
 /// 빈 관절은 뼈로 가장 가까이 이어진 찾은 관절에 매단다(그 관절에서 마네킹의 뼈 모양만큼 떨어뜨린다) — 몸 전체로 맞춘 자리에
 /// 두면 찾은 어깨와 채운 팔꿈치 사이가 끊겨 보인다. 찾은 관절은 그대로 둔다.
-func completedJoints(_ detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool = false)
-  -> [PoseJoint: CGPoint]
-{
+func completedJoints(
+  _ detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool = false,
+  showsFace: Bool = false
+) -> [PoseJoint: CGPoint] {
   let found = PoseJoint.allCases.filter { detected[$0] != nil }
   guard found.count >= 2 else {
     let standing = figureJoints(.attention, direction: facingAway ? 180 : 0, aspect: aspect)
     return detected.merging(standing) { a, _ in a }
   }
   let iso = { (p: CGPoint) in CGPoint(x: p.x * aspect, y: p.y) }
-  let pose = fillingPose(detected, aspect: aspect, facingAway: facingAway)
+  let pose = fillingPose(detected, aspect: aspect, facingAway: facingAway, showsFace: showsFace)
   let skeleton = Skeleton(proportions: .defaults(heads: Format.headsDefault))
   let model = projectedJoints(skeleton.pose(pose.motion), direction: pose.direction, pitch: 0)
   let hanging = projectedJoints(skeleton.pose(.attention), direction: pose.direction, pitch: 0)
@@ -552,10 +634,10 @@ private let limbChains: [[PoseJoint]] = [
 ]
 
 /// 빈 관절을 채울 포즈와 방향: 가장 가까운 모션, 견줄 수 없으면 가장 잘 맞는 방향의 차렷.
-private func fillingPose(_ detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool)
-  -> (motion: Motion, direction: Double)
-{
-  if let match = motionMatches(detected, aspect: aspect).first {
+private func fillingPose(
+  _ detected: [PoseJoint: CGPoint], aspect: Double, facingAway: Bool, showsFace: Bool
+) -> (motion: Motion, direction: Double) {
+  if let match = motionMatches(detected, aspect: aspect, showsFace: showsFace).first {
     return (match.motion, match.direction)
   }
   let body = Skeleton(proportions: .defaults(heads: Format.headsDefault)).pose(.attention)
@@ -567,7 +649,10 @@ private func fillingPose(_ detected: [PoseJoint: CGPoint], aspect: Double, facin
   func away(_ d: Double) -> Double { abs(normalizedDegrees(d - preferred + 180) - 180) }
   let steps = Int((360 / matchDirectionStep).rounded())
   let directions: [Double] = (0..<steps).map { Double($0) * matchDirectionStep }
-    .filter { !facingAway || ViewDirection(degrees: $0).isAway }
+    .filter {
+      let away = ViewDirection(degrees: $0).isAway
+      return (!facingAway || away) && (!showsFace || !away)
+    }
     .sorted { away($0) < away($1) }
   var best: (direction: Double, distance: Double)?
   for direction in directions {
@@ -624,17 +709,33 @@ public struct FacePoints: Equatable, Sendable {
   public var rightEye: CGPoint?
   public var leftEar: CGPoint?
   public var rightEar: CGPoint?
+  /// 두 눈의 믿음(Vision, 0~1). 얼굴이 이쪽을 보는지 가를 때만 쓴다(`DetectedPerson.showsFace`). 점만 주면 1로 본다.
+  public var leftEyeConfidence: Double
+  public var rightEyeConfidence: Double
 
   public init(
     leftEye: CGPoint? = nil, rightEye: CGPoint? = nil, leftEar: CGPoint? = nil,
-    rightEar: CGPoint? = nil
+    rightEar: CGPoint? = nil, leftEyeConfidence: Double = 1, rightEyeConfidence: Double = 1
   ) {
     self.leftEye = leftEye
     self.rightEye = rightEye
     self.leftEar = leftEar
     self.rightEar = rightEar
+    self.leftEyeConfidence = leftEyeConfidence
+    self.rightEyeConfidence = rightEyeConfidence
   }
 }
+
+/// 두 눈을 다 이만큼 믿고 찾았으면 얼굴이 이쪽을 본다 — 뒤쪽 방향(112.5°~247.5°)으로 맞추지 않는다.
+///
+/// 실제 그림으로 정했다(macOS Vision, 사용자 참고 그림 423장 + 지브리 장면 1,228장). 뒤쪽 방향으로 맞춰진 카드 사람 중
+/// 얼굴 점(코·눈 믿음 0.3 이상)이 있는 사람(423장 14명, 지브리 24명 — 같은 장면이 겹친다)을 눈으로 보았다.
+/// - 대부분은 정말 등을 보이며 뺨·옆얼굴이 보이는 사람이었다(라퓨타 4의 소녀, 하울 38의 소피 등). 이들은 코와 한쪽 눈만 찾아,
+///   코나 한쪽 눈을 기준으로 삼으면 바르게 읽은 뒷모습을 망친다.
+/// - 두 눈을 다 0.5 이상으로 찾은 사람은 423장 2명·지브리 2명이고(한 장면이 겹친다) 얼굴이 이쪽을 보았다(추억은 방울방울
+///   30의 밀짚모자 남자 등). 나머지 둘은 칸·군중을 이은 뼈대라 어차피 「그 밖의 자세」다.
+/// - 0.3으로 낮추면 어깨 너머로 돌아보는 뒷모습(귀를 기울이면 29, 오른 눈 0.38)이 들어와 망가진다.
+let faceEyeConfidence = 0.5
 
 /// Vision이 찾은 사람 하나: 관절과 얼굴 점.
 public struct DetectedPerson: Equatable, Sendable {
@@ -644,6 +745,12 @@ public struct DetectedPerson: Equatable, Sendable {
   public init(joints: [PoseJoint: CGPoint], face: FacePoints = FacePoints()) {
     self.joints = joints
     self.face = face
+  }
+
+  /// 두 눈을 다 또렷이 찾았는지(`faceEyeConfidence`) — 얼굴이 이쪽을 본다. 귀만 찾은 사람은 정면일 수도 있어 따지지 않는다.
+  public var showsFace: Bool {
+    face.leftEye != nil && face.rightEye != nil
+      && min(face.leftEyeConfidence, face.rightEyeConfidence) >= faceEyeConfidence
   }
 
   /// 얼굴(코·눈)은 못 찾고 귀만 찾았는지 — 뒷모습이다(Vision은 뒤통수에서 귀를 잘 찾는다).

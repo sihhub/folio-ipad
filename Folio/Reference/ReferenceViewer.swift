@@ -146,7 +146,7 @@ struct ReferenceViewer: View {
       }
       if let match = model.motionMatch {
         let name =
-          match.distance > otherPoseDistance
+          match.isOther
           ? "그 밖의 자세(가까운 포즈 \(match.motion.label))" : "가까운 포즈 \(match.motion.label)"
         parts.append("\(name) · \(directionLabel(match.direction))")
       }

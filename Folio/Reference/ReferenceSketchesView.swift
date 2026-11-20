@@ -185,7 +185,8 @@ struct ReferenceSketchesView: View {
     .accessibilityAction { open(card.image, person: card.index) }
   }
 
-  /// 「뒤 160° · 약 7등신」. 등신을 짐작하지 못했으면 쓰지 않는다 — 처음 깐 7등신 눈금은 잰 값이 아니다.
+  /// 「뒤 160° · 약 7등신」. 등신은 큰 그림에서 눈금을 끌어 잰 사람만 쓴다 — 관절로 짐작한 등신은 아이를 8등신으로 읽을 만큼
+  /// 틀려서 카드에 두지 않는다(`PoseReading.measuredHeads`).
   private func figureDetail(_ card: ReferenceLibraryModel.FigureCard) -> String {
     var parts = [directionLabel(card.figure.direction)]
     if let heads = card.heads { parts.append("약 \(formatHeight((heads * 2).rounded() / 2))등신") }
