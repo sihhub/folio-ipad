@@ -6,6 +6,7 @@ import Foundation
 ///     <root>/Characters/<캐릭터 id>/document.json · layers/ · thumbnail.png
 ///     <root>/Worlds/<세계관 id>/document.json · layers/ · thumbnail.png
 ///     <root>/Stories/<장면 id>/document.json · layers/ · thumbnail.png
+///     <root>/Designs/<메카·소품 설정 id>/document.json · layers/ · thumbnail.png
 ///
 /// 책이 생기기 전의 배치(`Characters/…`)를 그대로 두고 `library.json`만 더한다 — 옛 그림 파일을 옮기거나 다시 쓰지 않으려고.
 /// 옛 빌드는 장면(장면 스케치)을 `Characters/<캐릭터 id>/scenes/<장면 id>/`에 두었다. 서재를 읽을 때 폴더째
@@ -21,6 +22,7 @@ public struct LibraryFolder: Sendable {
   public var charactersDir: URL { root.appending(path: "Characters", directoryHint: .isDirectory) }
   public var worldsDir: URL { root.appending(path: "Worlds", directoryHint: .isDirectory) }
   public var storiesDir: URL { root.appending(path: "Stories", directoryHint: .isDirectory) }
+  public var designsDir: URL { root.appending(path: "Designs", directoryHint: .isDirectory) }
 
   public func characterDir(_ id: String) -> URL {
     charactersDir.appending(path: id, directoryHint: .isDirectory)
@@ -42,6 +44,11 @@ public struct LibraryFolder: Sendable {
     return worldsDir.appending(path: id, directoryHint: .isDirectory)
   }
 
+  public func designDir(_ id: String) -> URL? {
+    guard DesignDocument.isValidID(id) else { return nil }
+    return designsDir.appending(path: id, directoryHint: .isDirectory)
+  }
+
   /// `URL.path()`는 기본으로 퍼센트 인코딩해서, 그대로 넘기면 FileManager가 한글 이름 폴더를 찾지 못한다.
   public static func fsPath(_ url: URL) -> String { url.path(percentEncoded: false) }
 
@@ -58,6 +65,11 @@ public struct LibraryFolder: Sendable {
   /// 문서가 있는 장면 스케치 id, 이름 순.
   public func storyIDs() -> [String] {
     documentFolders(in: storiesDir).filter(SceneDocument.isValidID)
+  }
+
+  /// 문서가 있는 메카·소품 설정 id, 이름 순.
+  public func designIDs() -> [String] {
+    documentFolders(in: designsDir).filter(DesignDocument.isValidID)
   }
 
   private func documentFolders(in dir: URL) -> [String] {
@@ -107,12 +119,14 @@ public struct LibraryFolder: Sendable {
         path: "library-unreadable-\(Int(now.timeIntervalSince1970)).json")
       try fm.moveItem(at: file, to: aside)
       let library = Library.firstLaunch(
-        characterIDs: characterIDs(), worldIDs: worldIDs(), storyIDs: storyIDs(), now: now)
+        characterIDs: characterIDs(), worldIDs: worldIDs(), storyIDs: storyIDs(),
+        designIDs: designIDs(), now: now)
       try saveLibrary(library)
       return (library, .recovered(movedAside: aside))
     }
     let library = Library.firstLaunch(
-      characterIDs: characterIDs(), worldIDs: worldIDs(), storyIDs: storyIDs(), now: now)
+      characterIDs: characterIDs(), worldIDs: worldIDs(), storyIDs: storyIDs(),
+      designIDs: designIDs(), now: now)
     try saveLibrary(library)
     return (library, .migrated)
   }

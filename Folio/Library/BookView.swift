@@ -1,7 +1,7 @@
 import FolioCore
 import SwiftUI
 
-/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 스케치 · 세계관 스케치 · 스토리」, 스케치 탭마다 그 아래 작은 전환
+/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 설정 · 미술 설정 · 메카 설정 · 소품 설정 · 스토리」, 스케치 탭마다 그 아래 작은 전환
 /// 「내 스케치 | 참고 스케치」(명세 6단계), 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다. 스토리 탭은 스토리를 짜고,
 /// 포인트를 누르면 화면 전체로 상세가 덮인다(명세 7단계).
 struct BookView: View {
@@ -79,7 +79,7 @@ struct BookView: View {
     }
   }
 
-  /// 캐릭터·세계관·장면 스케치 탭.
+  /// 설정 탭과 장면 스케치 탭.
   private var gallery: some View {
     GeometryReader { geo in
       ScrollView {
@@ -236,7 +236,8 @@ struct BookView: View {
     switch card.ref {
     case .character: "캐릭터 이름"
     case .scene: "장면 스케치 이름"
-    case .world: "세계관 스케치 이름"
+    case .world: "미술 설정 이름"
+    case .design: "\(app.tab.title) 이름"
     }
   }
 
@@ -253,7 +254,7 @@ struct BookView: View {
   private var empty: some View {
     let tab = app.tab
     return VStack(spacing: 12) {
-      Text("아직 \(tab.title)가 없습니다").font(.headline).foregroundStyle(Theme.text)
+      Text("아직 \(withSubject(tab.title)) 없습니다").font(.headline).foregroundStyle(Theme.text)
       Text(emptyLine(tab))
         .font(.subheadline).foregroundStyle(Theme.secondaryText)
         .multilineTextAlignment(.center)
@@ -267,7 +268,9 @@ struct BookView: View {
   private func emptyLine(_ tab: BookTab) -> String {
     switch tab {
     case .characters: "정면·옆·뒤 설정화 틀(기초선)을 깔고 그 위에 그립니다."
-    case .worlds: "기본 세계를 걷거나 돌며 구도를 찾고, 그 시점의 선을 깔아 배경·장소를 그립니다."
+    case .worlds: "기본 세계를 걷거나 돌며 구도를 찾고, 그 시점의 선을 깔아 건물·거리·방·자연 같은 장소를 그립니다."
+    case .mecha: "열차·증기선·드론 같은 탈것과 기계를 정면·옆·위 3면도에 그립니다. 모눈과 크기 비교 사람을 깔아 줍니다."
+    case .props: "손에 들거나 건물 옆·옥상에 놓이는 물건을 정면·옆·위 3면도에 그립니다. 모눈과 크기 비교 사람(작은 것은 손)을 깔아 줍니다."
     case .story: ""
     }
   }
@@ -312,7 +315,7 @@ struct MasonryLayout: Layout {
   }
 }
 
-/// 「새로 만들기」 창. 캐릭터는 이름, 세계관은 이름·화면 비율·기본 세계.
+/// 「새로 만들기」 창. 캐릭터는 이름, 미술 설정은 이름·화면 비율·기본 세계, 메카·소품 설정은 이름·크기.
 /// 장면은 스토리의 포인트 상세에서 화면 비율만 골라 만든다(명세 7단계 「포인트 상세」).
 struct NewSketchSheet: View {
   @Bindable var app: AppModel
@@ -320,12 +323,14 @@ struct NewSketchSheet: View {
   @State private var name = ""
   @State private var aspect: FrameAspect = .wide
   @State private var worldID = World.builtIn[0].id
+  /// 메카·소품 설정의 크기(가장 긴 변, m).
+  @State private var size: Double?
   @State private var error: String?
   @State private var working = false
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    // 세계관은 기본 세계 그림까지 있어 11인치 세로에서 창보다 길 수 있다 — 넘치면 스크롤한다.
+    // 미술 설정은 기본 세계 그림까지 있어 11인치 세로에서 창보다 길 수 있다 — 넘치면 스크롤한다.
     ScrollView { content }
       .scrollBounceBehavior(.basedOnSize)
       .frame(width: 580)
@@ -337,7 +342,11 @@ struct NewSketchSheet: View {
     VStack(alignment: .leading, spacing: 22) {
       Text("새 \(tab.title)").font(.title2.weight(.bold)).foregroundStyle(Theme.text)
       field
-      if tab != .characters { aspectPicker }
+      if let kind = tab.designKind {
+        sizePicker(kind)
+      } else if tab != .characters {
+        aspectPicker
+      }
       if tab == .worlds { WorldPicker(selection: $worldID) }
       if let error {
         Text(error).font(.callout).foregroundStyle(Theme.danger)
@@ -420,16 +429,51 @@ struct NewSketchSheet: View {
     }
   }
 
+  /// 가장 긴 변. 처음 값은 메카 10 m, 소품 1 m(명세 8단계).
+  private func sizePicker(_ kind: DesignKind) -> some View {
+    let current = size ?? kind.defaultSize
+    return VStack(alignment: .leading, spacing: 10) {
+      Text("크기 (가장 긴 변)").font(.subheadline).foregroundStyle(Theme.secondaryText)
+      HStack(spacing: 8) {
+        ForEach(DesignSize.options, id: \.self) { option in
+          let selected = current == option
+          Button {
+            size = option
+          } label: {
+            Text(DesignSize.label(option))
+              .font(.callout.monospacedDigit().weight(selected ? .semibold : .regular))
+              .foregroundStyle(selected ? Color.black : Theme.secondaryText)
+              .lineLimit(1)
+              .fixedSize()
+              .frame(maxWidth: .infinity)
+              .frame(height: 40)
+              .background(Capsule().fill(selected ? Color.white : Theme.raised))
+              .contentShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("크기 \(DesignSize.label(option))")
+          .accessibilityAddTraits(selected ? .isSelected : [])
+        }
+      }
+      Text("고른 크기가 칸 폭의 약 80%를 채우게 모눈과 크기 비교 사람을 깝니다. 만든 뒤 「⋯ › 크기 바꾸기」로 바꿔도 그린 그림은 그대로입니다.")
+        .font(.caption).foregroundStyle(Theme.tertiaryText)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
   private func create() {
     guard canCreate, !working else { return }
     working = true
     let (name, aspect, worldID) = (name, aspect, worldID)
+    let size = size ?? tab.designKind?.defaultSize ?? 1
     Task {
       let failure: String? =
         switch tab {
         case .characters: await app.createCharacter(named: name)
         case .worlds:
           await app.createWorld(named: name, aspect: aspect, world: World.named(worldID))
+        case .mecha: await app.createDesign(named: name, kind: .mecha, size: size)
+        case .props: await app.createDesign(named: name, kind: .prop, size: size)
         case .story: nil
         }
       working = false
@@ -440,4 +484,12 @@ struct NewSketchSheet: View {
       }
     }
   }
+}
+
+/// 「설정이」 · 「스케치가」 — 끝 글자에 받침이 있으면 「이」, 없으면 「가」.
+func withSubject(_ word: String) -> String {
+  guard let last = word.unicodeScalars.last, (0xAC00...0xD7A3).contains(last.value) else {
+    return word + "이"
+  }
+  return word + ((last.value - 0xAC00) % 28 == 0 ? "가" : "이")
 }

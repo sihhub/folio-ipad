@@ -402,7 +402,7 @@ struct TitlePage: View {
             .font(.system(size: w * 0.085, weight: .medium, design: .serif))
             .multilineTextAlignment(.center)
           Rectangle().frame(width: w * 0.18, height: max(0.5, w * 0.004))
-          Text("캐릭터 · 세계관 · 장면 · 스토리")
+          Text("캐릭터 · 미술 · 메카 · 소품 · 스토리")
             .font(.system(size: w * 0.04, design: .serif))
             .opacity(0.7)
         }

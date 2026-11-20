@@ -114,7 +114,9 @@ import Vision
     private static func tab(_ text: String) -> BookTab? {
       switch text {
       case "character", "characters", "캐릭터": .characters
-      case "world", "worlds", "세계관": .worlds
+      case "world", "worlds", "art", "세계관", "미술": .worlds
+      case "mecha", "메카": .mecha
+      case "prop", "props", "소품": .props
       case "story", "스토리", "scene", "scenes", "stories", "장면": .story
       default: nil
       }
@@ -245,6 +247,8 @@ import Vision
       switch kind {
       case .character: .characters
       case .world: .worlds
+      case .mecha: .mecha
+      case .prop: .props
       case .story: .story
       }
     }
