@@ -1,10 +1,13 @@
 import FolioCore
 import SwiftUI
 
-/// 장면의 구도 상태에서만 아래에 떠 있는 막대(명세 「화면 구성」): 모션 · 렌즈 · 빠른 구도 · 가이드 · 「이 구도로 그리기」.
+/// 장면의 구도 상태에서만 아래에 떠 있는 막대(명세 「화면 구성」): 모션 · 몸 · 렌즈 · 빠른 구도 · 가이드 · 「이 구도로 그리기」.
 /// 카메라는 캔버스 위 손동작으로 움직이므로 여기에는 출발점(빠른 구도)과 렌즈·가이드만 둔다.
 struct FramingBar: View {
   @Bindable var model: EditorModel
+  /// 등신 바꾸기 — 고친 비율을 버리게 되면 편집기 화면이 먼저 묻는다.
+  let requestHeads: (Double) -> Void
+  @State private var showingExaggeration = false
 
   static let directionPresets: [(label: String, degrees: Double)] = [
     ("정면", 0), ("3/4", 45), ("옆", 90), ("뒤", 180),
@@ -27,6 +30,7 @@ struct FramingBar: View {
   private func bar(_ density: Density) -> some View {
     HStack(spacing: density == .full ? 10 : 6) {
       motionMenu(density)
+      bodyMenu(density)
       lensMenu(density)
       quickMenu(density)
       guideMenu(density)
@@ -77,6 +81,69 @@ struct FramingBar: View {
       chip("모션", settings.motion.label, "figure.walk", density)
     }
   }
+
+  /// 몸(명세 4단계 「장면」): 마네킹 비율은 이 장면이 지닌다 — 캐릭터를 고르지 않고 여기서 정한다.
+  /// 프리셋은 입히기만 한다(값이 복사된다). 저장·이름 바꾸기·삭제는 설정화의 비율 상태에서 한다.
+  private func bodyMenu(_ density: Density) -> some View {
+    let figure = model.scene?.proportions ?? .defaults(heads: Format.headsDefault)
+    let presets = model.presets.presets
+    return Menu {
+      Menu {
+        ForEach(Format.headsOptions, id: \.self) { heads in
+          Button {
+            requestHeads(heads)
+          } label: {
+            checkLabel("\(formatHeight(heads))등신", heads == figure.heads)
+          }
+        }
+      } label: {
+        Text("등신 · \(formatHeight(figure.heads))")
+      }
+      Menu {
+        ForEach(ProportionSet.Build.allCases, id: \.self) { build in
+          Button {
+            model.setSceneBuild(build)
+          } label: {
+            checkLabel(build.label, build == figure.build)
+          }
+        }
+      } label: {
+        Text("체형 · \(figure.build.label)")
+      }
+      Button("과장 · \(percent(figure.exaggeration))…", systemImage: "wand.and.rays") {
+        showingExaggeration = true
+      }
+      Menu {
+        if presets.isEmpty {
+          Text("저장한 프리셋이 없습니다. 설정화의 비율 상태에서 저장합니다.")
+        } else {
+          ForEach(presets) { preset in
+            Button {
+              model.applyPreset(preset.id)
+            } label: {
+              checkLabel(
+                "\(preset.name) · \(formatHeight(preset.proportions.heads))등신",
+                preset.proportions == figure)
+            }
+          }
+        }
+      } label: {
+        Text("비율 프리셋")
+      }
+    } label: {
+      chip("몸", "\(formatHeight(figure.heads))등신 · \(figure.build.label)", "figure.stand", density)
+    }
+    .popover(isPresented: $showingExaggeration) {
+      ExaggerationSlider(
+        value: figure.exaggeration, onChange: model.dragSceneExaggeration,
+        onEnd: model.endProportionDrag
+      )
+      .frame(width: 320)
+      .padding()
+    }
+  }
+
+  private func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
 
   private func lensMenu(_ density: Density) -> some View {
     let lens = model.sceneCamera?.lens ?? .standard

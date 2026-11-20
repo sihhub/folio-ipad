@@ -71,7 +71,8 @@ struct EditorScreen: View {
       isPresented: Binding(get: { pendingHeads != nil }, set: { if !$0 { pendingHeads = nil } })
     ) {
       Button("\(formatHeight(pendingHeads ?? 0))등신으로 바꾸기", role: .destructive) {
-        if let heads = pendingHeads { model.setHeads(heads) }
+        guard let heads = pendingHeads else { return }
+        if model.isScene { model.setSceneHeads(heads) } else { model.setHeads(heads) }
       }
       Button("취소", role: .cancel) {}
     } message: {
@@ -149,7 +150,11 @@ struct EditorScreen: View {
         Group {
           switch mode {
           case .framing:
-            if model.isWorld { WorldFramingBar(model: model) } else { FramingBar(model: model) }
+            if model.isWorld {
+              WorldFramingBar(model: model)
+            } else {
+              FramingBar(model: model, requestHeads: requestHeads)
+            }
           case .proportions:
             ProportionBar(model: model, requestHeads: requestHeads) { pick(.proportions) }
           case .perspective:
@@ -177,7 +182,17 @@ struct EditorScreen: View {
     picking = true
   }
 
+  /// 설정화의 등신 ▾와 장면의 몸 ▾가 함께 쓴다 — 고친 비율을 버리게 되면 먼저 묻는다.
   private func requestHeads(_ heads: Double) {
+    if let scene = model.scene {
+      guard heads != scene.proportions.heads else { return }
+      if model.sceneHeadsChangeDiscardsEdits {
+        pendingHeads = heads
+      } else {
+        model.setSceneHeads(heads)
+      }
+      return
+    }
     guard heads != model.character.heads else { return }
     if model.headsChangeDiscardsEdits {
       pendingHeads = heads

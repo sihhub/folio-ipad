@@ -484,7 +484,8 @@ struct LegacySceneTests {
 
     let proportions = ProportionSet.defaults(heads: 7)
     let before = sceneGuide(scene.settings, proportions: proportions)
-    let filled = scene.fillCamera(proportions: proportions)
+    #expect(scene.proportions == proportions)
+    let filled = scene.fillCamera()
     #expect(filled)
     let camera = try #require(scene.settings.camera)
     #expect(

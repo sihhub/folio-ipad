@@ -225,7 +225,7 @@ struct ReferenceBoardTests {
       WorldDocument.self, from: JSONEncoder().encode(world))
     #expect(readWorld == world)
 
-    var scene = SceneDocument.new(name: "장면", characterID: "leader")
+    var scene = SceneDocument.new(name: "장면")
     scene.settings.start(
       from: ReferenceGuide(name: "골목", composition: reading), proportions: .defaults(heads: 7))
     scene.underlay = ReferenceUnderlay(fileName: "underlay.png")

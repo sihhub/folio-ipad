@@ -158,7 +158,6 @@ struct ChipLabel: View {
   /// 시뮬레이터에서는 누를 수가 없어, 팝오버를 실행 인자(`-demoPopover 이름`)로 바로 띄워 확인한다.
   func demoPopover(_ name: String) -> Bool {
     let args = CommandLine.arguments
-    if name == "scenes", args.contains("-demoSceneList") { return true }
     guard let i = args.firstIndex(of: "-demoPopover"), i + 1 < args.count else { return false }
     return args[i + 1] == name
   }

@@ -3,10 +3,13 @@ import Foundation
 /// 앱 안 저장 폴더의 배치(앱 내부용, 약속 아님). 문서를 쓰는 쪽(앱)과 서재를 옮기는 쪽(여기)이 같은 경로를 보게 한 곳에 둔다.
 ///
 ///     <root>/library.json
-///     <root>/Characters/<캐릭터 id>/document.json · layers/ · thumbnail.png · scenes/<장면 id>/…
+///     <root>/Characters/<캐릭터 id>/document.json · layers/ · thumbnail.png
 ///     <root>/Worlds/<세계관 id>/document.json · layers/ · thumbnail.png
+///     <root>/Stories/<스토리 id>/document.json · layers/ · thumbnail.png
 ///
 /// 책이 생기기 전의 배치(`Characters/…`)를 그대로 두고 `library.json`만 더한다 — 옛 그림 파일을 옮기거나 다시 쓰지 않으려고.
+/// 옛 빌드는 장면(스토리 스케치)을 `Characters/<캐릭터 id>/scenes/<장면 id>/`에 두었다. 서재를 읽을 때 폴더째
+/// `Stories/`로 옮긴다(`moveCharacterScenes`). 앱 안 폴더라 교환 폴더(약속)와는 상관없다.
 public struct LibraryFolder: Sendable {
   public let root: URL
 
@@ -17,19 +20,21 @@ public struct LibraryFolder: Sendable {
   public var libraryFile: URL { root.appending(path: Library.fileName) }
   public var charactersDir: URL { root.appending(path: "Characters", directoryHint: .isDirectory) }
   public var worldsDir: URL { root.appending(path: "Worlds", directoryHint: .isDirectory) }
+  public var storiesDir: URL { root.appending(path: "Stories", directoryHint: .isDirectory) }
 
   public func characterDir(_ id: String) -> URL {
     charactersDir.appending(path: id, directoryHint: .isDirectory)
   }
 
-  public func scenesDir(_ characterID: String) -> URL {
+  /// 옛 빌드가 캐릭터 밑에 장면을 두던 곳. 옮기기만 읽는다.
+  func legacyScenesDir(_ characterID: String) -> URL {
     characterDir(characterID).appending(path: "scenes", directoryHint: .isDirectory)
   }
 
-  /// 둘 다 사용자 입력에서 온 이름이라, 캐릭터 폴더 밖으로 나가는 경로가 되지 않게 먼저 확인한다.
-  public func sceneDir(characterID: String, id: String) -> URL? {
-    guard CharacterDocument.isValidID(characterID), SceneDocument.isValidID(id) else { return nil }
-    return scenesDir(characterID).appending(path: id, directoryHint: .isDirectory)
+  /// 사용자 입력에서 온 이름일 수 있어, 폴더 밖으로 나가는 경로가 되지 않게 먼저 확인한다.
+  public func storyDir(_ id: String) -> URL? {
+    guard SceneDocument.isValidID(id) else { return nil }
+    return storiesDir.appending(path: id, directoryHint: .isDirectory)
   }
 
   public func worldDir(_ id: String) -> URL? {
@@ -50,6 +55,11 @@ public struct LibraryFolder: Sendable {
     documentFolders(in: worldsDir).filter(WorldDocument.isValidID)
   }
 
+  /// 문서가 있는 스토리 스케치 id, 이름 순.
+  public func storyIDs() -> [String] {
+    documentFolders(in: storiesDir).filter(SceneDocument.isValidID)
+  }
+
   private func documentFolders(in dir: URL) -> [String] {
     let fm = FileManager.default
     let items = (try? fm.contentsOfDirectory(atPath: Self.fsPath(dir))) ?? []
@@ -67,9 +77,23 @@ public struct LibraryFolder: Sendable {
     case recovered(movedAside: URL)
   }
 
-  /// 서재를 읽는다. 없으면 이미 있는 캐릭터·세계관을 「첫 번째 책」에 담아 만들고 저장한다.
-  /// 문서 폴더는 읽기만 한다 — 책은 id로 가리키기만 하므로 그림·레이어 파일을 건드릴 까닭이 없다.
+  /// 서재를 읽는다. 없으면 이미 있는 캐릭터·세계관·스토리를 「첫 번째 책」에 담아 만들고 저장한다.
+  /// 그다음 캐릭터에 딸린 옛 장면이 남아 있으면 스토리 스케치로 옮긴다(`moveCharacterScenes`).
+  /// 그 밖의 문서 폴더는 읽기만 한다 — 책은 id로 가리키기만 하므로 그림·레이어 파일을 건드릴 까닭이 없다.
   public func loadLibrary(now: Date = Date()) throws -> (Library, LoadOutcome) {
+    try loadLibrary(now: now) { _, _ in true }
+  }
+
+  /// `continueAfter`는 시험용 — `moveCharacterScenes`를 보라.
+  func loadLibrary(now: Date, continueAfter: (SceneMoveStep, String) -> Bool) throws -> (
+    Library, LoadOutcome
+  ) {
+    var (library, outcome) = try readLibrary(now: now)
+    moveCharacterScenes(&library, continueAfter: continueAfter)
+    return (library, outcome)
+  }
+
+  private func readLibrary(now: Date) throws -> (Library, LoadOutcome) {
     let fm = FileManager.default
     let file = libraryFile
     if fm.fileExists(atPath: Self.fsPath(file)) {
@@ -83,13 +107,119 @@ public struct LibraryFolder: Sendable {
         path: "library-unreadable-\(Int(now.timeIntervalSince1970)).json")
       try fm.moveItem(at: file, to: aside)
       let library = Library.firstLaunch(
-        characterIDs: characterIDs(), worldIDs: worldIDs(), now: now)
+        characterIDs: characterIDs(), worldIDs: worldIDs(), storyIDs: storyIDs(), now: now)
       try saveLibrary(library)
       return (library, .recovered(movedAside: aside))
     }
-    let library = Library.firstLaunch(characterIDs: characterIDs(), worldIDs: worldIDs(), now: now)
+    let library = Library.firstLaunch(
+      characterIDs: characterIDs(), worldIDs: worldIDs(), storyIDs: storyIDs(), now: now)
     try saveLibrary(library)
     return (library, .migrated)
+  }
+
+  /// 옛 장면 하나를 옮기는 단계. 각 단계 뒤에 앱이 꺼져도 다음 실행이 이어서 옮긴다:
+  /// - `prepared`: 장면 문서에 그 캐릭터의 비율(과 겹치면 새 id)을 써 넣었다. 다음 실행은 써 넣은 값을 그대로 쓴다.
+  /// - `listed`: 그 캐릭터가 든 책의 스토리 목록에 넣고 서재를 저장했다 — 옮긴 것의 기록. 다시 넣지 않는다.
+  /// - `moved`: 폴더째 `Stories/<id>/`로 옮겼다(이름만 바뀌어 레이어 PNG는 다시 쓰지 않는다). 옛 자리에 남지 않으므로
+  ///   같은 장면을 두 번 옮기지 않는다.
+  enum SceneMoveStep: Sendable { case prepared, listed, moved }
+
+  /// 캐릭터에 딸린 옛 장면(`Characters/<캐릭터 id>/scenes/<장면 id>/`)을 한 장면씩 스토리 스케치로 옮긴다.
+  /// `library`는 늘 디스크에 저장된 서재와 같게 남는다. 옮긴 장면 수를 돌려준다.
+  /// 읽지 못한 장면 문서는 그 자리에 그대로 둔다(옛 빌드에서도 보이지 않던 것). 옮기다 실패한 장면은 건너뛰고 다음 실행에 다시 한다.
+  /// `continueAfter`는 시험용 — 무언가를 써 넣은 단계 뒤마다 부르고, false를 돌려주면 그 바로 뒤에 앱이 꺼진 것처럼 멈춘다.
+  @discardableResult
+  func moveCharacterScenes(
+    _ library: inout Library, continueAfter: (SceneMoveStep, String) -> Bool = { _, _ in true }
+  ) -> Int {
+    let fm = FileManager.default
+    let characters = ((try? fm.contentsOfDirectory(atPath: Self.fsPath(charactersDir))) ?? [])
+      .filter(CharacterDocument.isValidID).sorted()
+    var moved = 0
+    for characterID in characters {
+      let scenesDir = legacyScenesDir(characterID)
+      guard let names = try? fm.contentsOfDirectory(atPath: Self.fsPath(scenesDir)) else {
+        continue
+      }
+      let proportions = characterProportions(characterID)
+      for name in names.sorted() where SceneDocument.isValidID(name) {
+        let source = scenesDir.appending(path: name, directoryHint: .isDirectory)
+        let result = try? moveScene(
+          at: source, folderName: name, characterID: characterID, proportions: proportions,
+          library: &library, continueAfter: continueAfter)
+        switch result {
+        case .moved: moved += 1
+        case .stopped: return moved
+        case .unreadable, nil: continue
+        }
+      }
+      // 다 옮겼으면 빈 폴더도 치운다. 읽지 못해 남긴 장면이 있으면 그대로 둔다.
+      if ((try? fm.contentsOfDirectory(atPath: Self.fsPath(scenesDir))) ?? ["?"]).isEmpty {
+        try? fm.removeItem(at: scenesDir)
+      }
+    }
+    return moved
+  }
+
+  private enum SceneMoveResult { case moved, unreadable, stopped }
+
+  private func moveScene(
+    at source: URL, folderName: String, characterID: String, proportions: ProportionSet,
+    library: inout Library, continueAfter: (SceneMoveStep, String) -> Bool
+  ) throws -> SceneMoveResult {
+    let fm = FileManager.default
+    let file = source.appending(path: "document.json")
+    guard let data = try? Data(contentsOf: file),
+      var scene = try? JSONDecoder().decode(SceneDocument.self, from: data)
+    else { return .unreadable }
+    // 1. 비율과 id를 문서에 써 넣는다. 이미 써 넣은 문서(앞 실행이 여기까지 했다)는 그 값을 쓴다 — 그래야 id가 한 번만 정해진다.
+    let prepared = (try? JSONDecoder().decode(PreparedProbe.self, from: data))?.proportions != nil
+    var id = prepared && SceneDocument.isValidID(scene.id) ? scene.id : folderName
+    if let target = storyDir(id), fm.fileExists(atPath: Self.fsPath(target)) {
+      // 다른 캐릭터의 장면과 id가 겹친다(옛 시연 장면처럼 정해진 id). 옮긴 쪽을 덮지 않게 새 id를 준다.
+      id = SceneDocument.makeID()
+    }
+    if !prepared { scene.proportions = proportions }
+    if !prepared || scene.id != id {
+      scene.id = id
+      let modified = (try? fm.attributesOfItem(atPath: Self.fsPath(file)))?[.modificationDate]
+      try JSONEncoder().encode(scene).write(to: file, options: .atomic)
+      // 갤러리는 문서를 고친 시각으로 줄을 세운다 — 옮기느라 모든 장면이 방금 고친 것처럼 보이지 않게 되돌린다.
+      if let modified {
+        try? fm.setAttributes([.modificationDate: modified], ofItemAtPath: Self.fsPath(file))
+      }
+      guard continueAfter(.prepared, id) else { return .stopped }
+    }
+    // 2. 책에 넣는다. 캐릭터가 어느 책에도 없으면(옛 빌드에서도 보이지 않던 것) 목록에는 넣지 않고 폴더만 옮긴다 —
+    //    서재를 읽지 못해 다시 만들 때 `Stories/`의 것은 모두 「첫 번째 책」에 들어간다.
+    if library.book(containingStory: id) == nil,
+      let book = library.book(containingCharacter: characterID)
+    {
+      var next = library
+      next.addStory(id, to: book.id)
+      try saveLibrary(next)
+      library = next
+      guard continueAfter(.listed, id) else { return .stopped }
+    }
+    // 3. 폴더째 옮긴다.
+    guard let target = storyDir(id) else { return .unreadable }
+    try fm.createDirectory(at: storiesDir, withIntermediateDirectories: true)
+    try fm.moveItem(at: source, to: target)
+    return continueAfter(.moved, id) ? .moved : .stopped
+  }
+
+  /// 캐릭터 문서를 읽지 못하면 0단계 기본값 — 옛 빌드도 그때 마네킹을 기본값으로 세웠다.
+  private func characterProportions(_ id: String) -> ProportionSet {
+    let file = characterDir(id).appending(path: "document.json")
+    guard let data = try? Data(contentsOf: file),
+      let document = try? JSONDecoder().decode(CharacterDocument.self, from: data)
+    else { return .defaults(heads: Format.headsDefault) }
+    return document.proportions
+  }
+
+  /// 옛 장면 문서에 비율을 이미 써 넣었는지만 본다(`SceneDocument`는 없으면 기본값으로 채워 읽어 구별되지 않는다).
+  private struct PreparedProbe: Decodable {
+    var proportions: ProportionSet?
   }
 
   public func saveLibrary(_ library: Library) throws {
