@@ -7,6 +7,9 @@
   /// 화면 시연(`ScreenDemo`: 책·탭·참고 스케치·큰 그림)도 여기서 고른다. 가로로 세우기와 준비 신호는 둘 다에 쓴다.
   func runDemo(_ app: AppModel) async {
     let args = CommandLine.arguments
+    if let i = args.firstIndex(of: "-demoClearReferences"), i + 1 < args.count {
+      await clearReferences(app, args[i + 1])
+    }
     let screen = ScreenDemo.current
     await screen?.rotateToLandscape()
     guard let editor = app.editor else { return }
@@ -27,6 +30,32 @@
       await screen.settle()
       screen.signalReady(["화면: 편집 화면 시연"])
     }
+  }
+
+  /// `-demoClearReferences character,world,story`(쉼표로 탭 이름, 또는 `all`): 모든 책에서 그 탭들의 참고 그림을
+  /// 「이 탭의 참고 그림 모두 지우기」와 같은 길로 지운다. 기기를 개발용 Mac에서 실행 인자로 띄워 정리할 때 쓴다 —
+  /// 손으로 탭마다 누르지 않고. 지운 수는 `Documents/DemoExport/cleared.txt`에 적는다.
+  private func clearReferences(_ app: AppModel, _ list: String) async {
+    let kinds =
+      list == "all"
+      ? ReferenceKind.allCases
+      : list.split(separator: ",").compactMap { ReferenceKind(rawValue: String($0)) }
+    var lines: [String] = []
+    for book in app.library.books {
+      for kind in kinds {
+        do {
+          let count = try await app.references.store.deleteAll(bookID: book.id, kind: kind)
+          lines.append("\(book.title) · \(kind.label) \(count)장")
+        } catch {
+          lines.append("\(book.title) · \(kind.label) 실패: \(error.localizedDescription)")
+        }
+      }
+    }
+    await app.references.refresh()
+    let folder = URL.documentsDirectory.appending(path: "DemoExport")
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try? (lines.joined(separator: "\n") + "\n").write(
+      to: folder.appending(path: "cleared.txt"), atomically: true, encoding: .utf8)
   }
 
   private func runEditorDemo(_ m: EditorModel, _ args: [String]) async {

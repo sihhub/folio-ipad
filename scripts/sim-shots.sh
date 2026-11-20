@@ -37,6 +37,8 @@
 #   -demoStoryView mindmap|flow|scenes     스토리 보기를 고른다.
 #   -demoStorySelect <포인트 제목>            그 포인트의 상세를 화면 전체로 연다. -demoSketch와 함께 주면 그 상세에서 장면을 연 것처럼
 #                                          편집 화면의 「‹」가 그 포인트로 돌아간다.
+#   -demoClearReferences <탭,…|all>        모든 책에서 그 탭들(character,world,mecha,prop,story)의 참고 그림을 「모두 지우기」처럼
+#                                          지운다. 지운 수는 Documents/DemoExport/cleared.txt. 실제 기기 정리에도 쓴다(devicectl process launch).
 #   -demoVisionCheck                       준비 신호에 Vision 검사 결과를 적는다: 앱이 쓰는 요청마다 시뮬레이터에서 되는지,
 #                                          CPU로는 되는지, Mac에서 읽어 둔 결과가 있는지(-demoReference 그림, 없으면 첫 그림).
 #   편집 화면 시연(-demo, -demoScene, -demoSceneSetup …, -demoPopover <이름>)도 그대로 받는다.
