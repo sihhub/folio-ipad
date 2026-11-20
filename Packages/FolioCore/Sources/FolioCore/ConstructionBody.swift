@@ -341,7 +341,28 @@ private struct FormBuilder {
     return DetailCurve(points: catmullRom(posed, samples: 8), closed: false, kind: .construction)
   }
 
-  /// 어깨선(목 옆 → 어깨 위, 승모근)과 빗장뼈. 어깨선은 앞·뒤 어디서 봐도 윤곽이라 겉면 방향을 두지 않는다.
+  /// 어깨 끝: 위팔 윗끝의 둥근 덩어리(어깨세모근)에서 가슴 위쪽으로 가장 높은 점(쉬는 자세 가슴 좌표). 승모근이 여기서
+  /// 어깨세모근과 만나 한 선으로 이어진다. 든 팔은 덩어리가 몸통 안으로 들어가므로 관절 바로 바깥(어깨세모근이 뭉치는 곳)까지
+  /// 본다 — 팔을 들면 어깨 끝도 따라 올라간다.
+  func shoulderTop(_ chain: LimbChain) -> Vec3 {
+    let arm = limbSweeps(chain)[0]
+    let cap = shoulderCap(chain)
+    let end = max(cap.start + cap.length, 0.05)
+    let toChest = body.rotation[.chest].transpose
+    let (origin, rest) = (body.origin[.chest], s.rest[.chest])
+    var top = Vec3(0, -Double.infinity, 0)
+    for i in 0...16 {
+      let t = cap.start + (end - cap.start) * Double(i) / 16
+      for k in 0..<48 {
+        let q = toChest * (arm.point(t, 2 * .pi * Double(k) / 48) - origin) + rest
+        if q.y > top.y { top = q }
+      }
+    }
+    return top
+  }
+
+  /// 어깨선(목 옆 → 어깨 끝, 승모근)과 빗장뼈. 어깨선은 앞·뒤 어디서 봐도 윤곽이라 겉면 방향을 두지 않는다.
+  /// 승모근은 목 옆 가운데쯤에서 내려와 어깨 끝에서 거의 수평이 된다 — 목이 어깨에 묻히지 않고 드러나게(명세 「어깨」).
   func shoulderGirdle() -> [DetailCurve] {
     let l = s.lines
     let w = s.width
@@ -349,14 +370,18 @@ private struct FormBuilder {
     var curves: [DetailCurve] = []
     for side in Side.allCases {
       let sx = side.sign
-      let shoulderX = s.rest[LimbChain(kind: .arm, side: side).bones[0]].x
-      let neckBase = Vec3(sx * neckHalf * 0.95, l.shoulder + 0.6 * (l.chin - l.shoulder), -0.03 * w)
-      let top = Vec3(shoulderX - sx * 0.04 * w, l.shoulder + 0.09 * w * v.girth, -0.02 * w)
+      let chain = LimbChain(kind: .arm, side: side)
+      let shoulderX = s.rest[chain.bones[0]].x
+      let top = shoulderTop(chain)
+      let neckBase = Vec3(sx * neckHalf * 0.95, l.shoulder + 0.5 * (l.chin - l.shoulder), -0.03 * w)
       let middle = Vec3(
         sx * (abs(neckBase.x) + (abs(top.x) - abs(neckBase.x)) * 0.4),
-        neckBase.y - (neckBase.y - top.y) * 0.62, -0.04 * w)
-      let trapezius = catmullRom([neckBase, middle, top], samples: 8).map {
-        body.attached($0, to: $0.y > l.shoulder + 0.06 ? .neck : .chest)
+        neckBase.y - (neckBase.y - top.y) * 0.7, -0.04 * w)
+      let keys = catmullRom([neckBase, middle, top], samples: 8)
+      // 목 쪽은 목을, 어깨 쪽은 가슴을 따른다. 사이를 섞어 고개를 돌려도 선이 끊기지 않게.
+      let trapezius = keys.indices.map { i -> Vec3 in
+        let k = 1 - smoothstep(0, 0.5, Double(i) / Double(keys.count - 1))
+        return body.attached(keys[i], to: .neck) * k + body.attached(keys[i], to: .chest) * (1 - k)
       }
       curves.append(DetailCurve(points: trapezius, closed: false, kind: .torso))
       let notch = Vec3(sx * 0.035 * w, l.shoulder + 0.01, 0.3 * w)
@@ -419,6 +444,25 @@ private struct FormBuilder {
 
   // MARK: 팔다리
 
+  /// 위팔 윗끝(어깨세모근 덩어리)을 둥글게 닫는 곳과 닫는 길이(위팔 축 t). 관절 뒤쪽 끝은 팔을 내리면 위로, 들면 몸통 안으로
+  /// 돈다. 내린 팔에서 길게 뻗으면 어깨를 으쓱한 것처럼 어깨선 위로 솟으므로(명세 「어깨」) 관절 바로 뒤에서 닫고, 수평보다 든
+  /// 팔은 길게 뻗어 어깨가 몸통으로 이어지게 한다 — 든 팔을 짧게 닫으면 관절에 꽂은 인형 팔처럼 보인다. 내린 팔의 길이는
+  /// 팔 굵기에 묶어 등신·체형과 상관없이 같은 둥근 모양이 되게 한다.
+  func shoulderCap(_ chain: LimbChain) -> (start: Double, length: Double, raised: Double) {
+    let b = chain.bones
+    let upperArm = length(s.rest[b[1]] - s.rest[b[0]])
+    let wg = s.width * v.girth
+    let lowered = (start: -0.04 * wg / upperArm, length: 0.2 * wg / upperArm)
+    let raised = (start: -0.3, length: 0.26)
+    let d = body.rotation[.chest].transpose * (body.joint(b[1]) - body.joint(b[0]))
+    let elevation = acos(min(max(-d.y / length(d), -1), 1)) * 180 / .pi
+    let k = smoothstep(75, 115, elevation)
+    return (
+      lowered.start + (raised.start - lowered.start) * k,
+      lowered.length + (raised.length - lowered.length) * k, k
+    )
+  }
+
   /// 위·아래 마디의 면. 단면 각: 0 = 바깥(팔은 쉬는 자세의 위), π/2 = 앞, π = 안쪽, −π/2 = 뒤.
   func limbSweeps(_ chain: LimbChain) -> [Sweep] {
     let w = s.width
@@ -433,20 +477,27 @@ private struct FormBuilder {
     switch chain.kind {
     case .arm:
       let (up, forward) = (Vec3(0, 1, 0), Vec3(0, 0, 1))
-      // 위팔은 어깨 쪽 끝을 둥글게 막아 어깨세모근 덩어리가 어깨 관절을 덮게 한다.
+      let (start, cap, raised) = shoulderCap(chain)
       var arm = Sweep(
-        axis: straightAxis(a0, a1, lateral: up, front: forward), range: -0.3...1.06,
+        axis: straightAxis(a0, a1, lateral: up, front: forward), range: start...1.06,
         profile: capped(
           keyedSections(
             [
-              (-0.3, 0.16, 0.15), (0.02, 0.17, 0.15), (0.3, 0.15, 0.14), (0.6, 0.13, 0.135),
+              (start, 0.16, 0.15), (0.02, 0.17, 0.15), (0.3, 0.15, 0.14), (0.6, 0.13, 0.135),
               (0.88, 0.108, 0.11), (1.06, 0.095, 0.1),
-            ], scale: w * g), start: -0.3, length: 0.26),
+            ], scale: w * g), start: start, length: cap),
         placement: upper)
       arm.lobes = [
-        Lobe(t: 0.12, width: 0.22, angle: lateral, sharpness: 1, amount: 0.24 + 0.08 * m),
+        // 데포르메는 어깨세모근도 둥글게 줄인다 — 머리 폭 안에 든 어깨(`Skeleton.deltoidReach`)를 넘지 않게.
+        Lobe(
+          t: 0.12, width: 0.22, angle: lateral, sharpness: 1,
+          amount: (0.24 + 0.08 * m) * (1 - 0.6 * v.deform)),
         Lobe(t: 0.56, width: 0.2, angle: front, sharpness: 2.5, amount: 0.18 * m),
         Lobe(t: 0.42, width: 0.24, angle: back + 0.3, sharpness: 2, amount: 0.14 * m),
+        // 내린 팔은 겨드랑이 쪽 윗끝을 얇게 깎아, 둥근 끝이 몸통 쪽으로 말려 들어가 관절 공처럼 보이지 않게 한다.
+        Lobe(
+          t: start + 0.5 * cap, width: 0.5 * cap, angle: medial, sharpness: 1.5,
+          amount: -0.3 * (1 - raised)),
       ]
       var forearm = Sweep(
         axis: straightAxis(a1, a2, lateral: up, front: forward), range: -0.05...1,
@@ -504,7 +555,10 @@ private struct FormBuilder {
 
   func limb(_ chain: LimbChain) -> DetailShapes {
     var shapes = DetailShapes()
-    shapes.surfaces = limbSweeps(chain).map { $0.grid(around: 32, along: 16, kind: .limb) }
+    // 위팔은 윗끝의 짧은 둥근 덩어리(어깨)가 모나지 않게 줄을 더 둔다.
+    shapes.surfaces = limbSweeps(chain).enumerated().map { i, sweep in
+      sweep.grid(around: 32, along: chain.kind == .arm && i == 0 ? 28 : 16, kind: .limb)
+    }
     // 관절 표시: 어깨·팔꿈치·손목·고관절·무릎·발목.
     shapes.spheres = chain.bones.map {
       DetailSphere(
