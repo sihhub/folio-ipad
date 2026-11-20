@@ -122,26 +122,22 @@ nonisolated enum ReferenceCards {
     return render(image, scale: 1) { ctx, size in
       let unit = max(size.width, size.height) / 360
       func map(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
-      let violet = ReferenceInk.cg(ReferenceInk.violet)
       switch kind {
       case .world:
-        let strokes = referenceGuideStrokes(
-          ReferenceGuide(name: "", composition: c, shows: [.perspective]), canvasSize: size)
+        // 근거가 퍼진 소실점만 부채를 긋는다. 원근선은 옅고 가늘게, 건물 선은 진하게, 지평선은 또렷하게 — 초보가 한눈에
+        // 「어디로 모이는지」를 읽게.
+        let perspective = referencePerspective(reading, canvasSize: size)
         stroke(
-          ctx, strokes.filter { $0.kind == .perspective }.map(\.points),
-          ReferenceInk.cg(ReferenceInk.violet, 0.45), width: 0.8 * unit)
+          ctx, perspective.rays, ReferenceInk.cg(ReferenceInk.violet, 0.35), width: 0.6 * unit,
+          outline: false)
         stroke(
-          ctx, strokes.filter { $0.kind == .vanishingPoint }.map(\.points), violet,
-          width: 2 * unit)
-        if let lines = c.buildingLines {
-          stroke(
-            ctx, c.extendedBuildingLines.map { [map($0.0), map($0.1)] },
-            ReferenceInk.cg(ReferenceInk.building, 0.3), width: 0.8 * unit)
-          stroke(
-            ctx, lines.map { [map($0.a), map($0.b)] }, ReferenceInk.cg(ReferenceInk.building),
-            width: 1.5 * unit)
-        }
+          ctx, perspective.buildings.map { [map($0.extended.0), map($0.extended.1)] },
+          ReferenceInk.cg(ReferenceInk.building, 0.3), width: 0.7 * unit, outline: false)
+        stroke(
+          ctx, perspective.buildings.map { [map($0.found.0), map($0.found.1)] },
+          ReferenceInk.cg(ReferenceInk.building), width: 1.6 * unit)
         drawHorizon(ctx, c, size: size, unit: unit)
+        drawPoints(ctx, perspective.points, size: size, unit: unit)
       case .story:
         let grid = compositionLines(c.grid, size: size).map { [$0.0, $0.1] }
         stroke(ctx, grid, CGColor(gray: 1, alpha: 0.8), width: 1.1 * unit)
@@ -173,7 +169,22 @@ nonisolated enum ReferenceCards {
       ReferenceGuide(name: "", composition: c, shows: [.horizon]), canvasSize: size)
     stroke(
       ctx, strokes.filter { $0.kind == .horizon }.map(\.points),
-      ReferenceInk.cg(ReferenceInk.violet), width: 1.8 * unit, dash: [6 * unit, 4 * unit])
+      ReferenceInk.cg(ReferenceInk.violet), width: 2.4 * unit, dash: [8 * unit, 4 * unit])
+  }
+
+  /// 소실점은 작은 동그라미(그림 안에 있을 때만).
+  private static func drawPoints(
+    _ ctx: CGContext, _ points: [CGPoint], size: CGSize, unit: Double
+  ) {
+    let r = 3.6 * unit
+    for p in points where CGRect(origin: .zero, size: size).contains(p) {
+      let dot = CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)
+      ctx.setFillColor(ReferenceInk.cg(ReferenceInk.violet))
+      ctx.fillEllipse(in: dot)
+      ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
+      ctx.setLineWidth(1.4 * unit)
+      ctx.strokeEllipse(in: dot)
+    }
   }
 
   // MARK: 그리기
@@ -187,17 +198,19 @@ nonisolated enum ReferenceCards {
     }
   }
 
-  /// 사진 위에서도 보이게 어두운 테두리를 먼저 긋는다.
+  /// 사진 위에서도 보이게 어두운 테두리를 먼저 긋는다. 옅게 깔리는 선은 테두리 없이 — 테두리가 더 눈에 띄어 엉켜 보인다.
   private static func stroke(
     _ ctx: CGContext, _ lines: [[CGPoint]], _ color: CGColor, width: Double,
-    dash: [CGFloat] = []
+    dash: [CGFloat] = [], outline: Bool = true
   ) {
     let paths = lines.filter { $0.count >= 2 }
     guard !paths.isEmpty else { return }
     ctx.setLineCap(.round)
     ctx.setLineJoin(.round)
     ctx.setLineDash(phase: 0, lengths: dash)
-    for (c, w) in [(CGColor(gray: 0, alpha: 0.45), width + 2), (color, width)] {
+    let passes =
+      outline ? [(CGColor(gray: 0, alpha: 0.45), width + 2), (color, width)] : [(color, width)]
+    for (c, w) in passes {
       ctx.setStrokeColor(c)
       ctx.setLineWidth(w)
       for line in paths {

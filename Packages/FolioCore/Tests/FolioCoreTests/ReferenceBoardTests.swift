@@ -233,4 +233,64 @@ struct ReferenceBoardTests {
       SceneDocument.self, from: JSONEncoder().encode(scene))
     #expect(readScene == scene)
   }
+
+  // MARK: 참고 스케치의 원근선
+
+  /// 소실점 하나와 그 점으로 모이는 건물 선 `lines`개(길이가 다르게).
+  func reading(_ points: [VanishingPoint], lines: Int = 12) -> CompositionReading {
+    var c = ReadComposition(aspect: 1.5, horizon: HorizonLine(height: 0.4))
+    c.vanishingPoints = points
+    c.buildingLines = points.indices.flatMap { i in
+      (0..<lines).map { k -> BuildingLine in
+        let v = points[i].position
+        let a = CGPoint(x: 0.1 + Double(k) * 0.06, y: 0.9)
+        let t = 0.2 + Double(k) * 0.03
+        return BuildingLine(
+          a: a, b: CGPoint(x: a.x + (v.x - a.x) * t, y: a.y + (v.y - a.y) * t), vanishingPoint: i)
+      }
+    }
+    return CompositionReading(detected: c)
+  }
+
+  @Test func 근거가_있는_소실점마다_성긴_부채와_긴_건물_선_8개를_긋는다() throws {
+    let inside = VanishingPoint(position: CGPoint(x: 0.6, y: 0.4), spread: 150)
+    let outside = VanishingPoint(position: CGPoint(x: 1.8, y: 0.4), spread: 50)
+    let r = reading([inside, outside])
+    #expect(r.fanPoints == [0, 1])
+    let size = CGSize(width: 1500, height: 1000)
+    let p = referencePerspective(r, canvasSize: size)
+    // 그림 안 소실점은 둘레에 12개, 밖이면 그림을 가로질러 11개.
+    #expect(p.rays.count == 12 + referenceFanDensity)
+    let canvas = CGRect(origin: .zero, size: size).insetBy(dx: -1e-6, dy: -1e-6)
+    #expect(p.rays.allSatisfy { $0.allSatisfy(canvas.contains) })
+    #expect(p.points.count == 2)
+    // 소실점마다 길이 순으로 8개.
+    #expect(p.buildings.count == 2 * referenceBuildingLines)
+    let lengths = r.current.strongestBuildingLines(0).map {
+      hypot(($0.b.x - $0.a.x) * 1.5, $0.b.y - $0.a.y)
+    }
+    #expect(lengths == lengths.sorted(by: >))
+  }
+
+  @Test func 근거가_약한_소실점은_부채를_긋지_않고_고치면_긋는다() throws {
+    // 모인 각이 좁은 점.
+    var narrow = reading([VanishingPoint(position: CGPoint(x: 2.2, y: 0.4), spread: 20)])
+    #expect(narrow.fanPoints.isEmpty)
+    #expect(
+      referencePerspective(narrow, canvasSize: CGSize(width: 1500, height: 1000)).rays.isEmpty)
+    #expect(narrow.perspectiveSummary.hasPrefix("원근이 약함"))
+    narrow.current.vanishingPoints[0].position = CGPoint(x: 2.0, y: 0.45)
+    #expect(narrow.fanPoints == [0])
+    // 소실점이 넷이면 셋 넘게 모인 결(숲·풀)로 보고 긋지 않는다. 손으로 더한 점은 긋는다.
+    var many = reading(
+      (0..<4).map {
+        VanishingPoint(position: CGPoint(x: 0.2 + Double($0) * 0.2, y: 0.4), spread: 150)
+      })
+    #expect(many.fanPoints.isEmpty)
+    many.current.vanishingPoints.append(VanishingPoint(position: CGPoint(x: 0.5, y: 0.5)))
+    #expect(many.fanPoints == [4])
+    #expect(
+      reading([VanishingPoint(position: CGPoint(x: 0.5, y: 0.4), spread: 150)]).perspectiveSummary
+        .hasPrefix("1점 투시"))
+  }
 }

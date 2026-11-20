@@ -36,8 +36,13 @@ public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
   /// 파일 앱의 「Folio › 가져오기」 폴더.
   public static let importFolderName = "가져오기"
 
-  /// 세계관·스토리 카드 그림(선을 그려 둔 것).
-  public static func cardFileName(_ kind: ReferenceKind) -> String { "card-\(kind.rawValue).jpg" }
+  /// 세계관·스토리 카드 그림(선을 그려 둔 것). 선 그리는 법을 바꾸면 판을 올려 이미 그린 카드를 다시 그리게 한다
+  /// (세계관 2판: 근거가 있는 소실점만 성긴 부채).
+  public static func cardFileName(_ kind: ReferenceKind) -> String {
+    kind == .world ? "card-world-2.jpg" : "card-\(kind.rawValue).jpg"
+  }
+  /// 판이 바뀌어 더 쓰지 않는 카드 그림.
+  public static let staleCardFileNames = ["card-world.jpg"]
   /// 캐릭터 카드 그림 — 그림 속 사람 하나(`figures.json`의 순서).
   public static func figureCardFileName(_ index: Int) -> String { "card-figure-\(index).jpg" }
 
@@ -145,13 +150,6 @@ let placeLabels: Set<String> = [
 // MARK: - 카드 아래 한 줄
 
 extension ReadComposition {
-  /// 세계관 참고 카드 아래 한 줄. 예: 「1점 투시 · 하이 앵글」
-  public var perspectiveSummary: String {
-    let count = min(countedVanishingPoints.count, 3)
-    let points = count == 0 ? "소실점 못 찾음" : "\(count)점 투시"
-    return [points, angle.label].joined(separator: " · ")
-  }
-
   /// 스토리 참고 카드 아래 한 줄. 예: 「3분할 · 로우 앵글 · 인물 2」
   public func sceneSummary(people: Int) -> String {
     var parts = [grid.label, angle.label]
@@ -380,6 +378,97 @@ public func referenceGuideStrokes(_ guide: ReferenceGuide, canvasSize size: CGSi
         kind: .subject, points: [CGPoint(x: p.x, y: p.y - tick), CGPoint(x: p.x, y: p.y + tick)]))
   }
   return strokes
+}
+
+// MARK: - 참고 스케치의 원근선
+
+/// 참고 스케치(세계관 카드·큰 그림)에서 그림 밖 소실점마다 긋는 원근선 수. 그림 안 소실점은 둘레에 12개.
+/// 원근 격자(20개)처럼 바닥 격자를 그리는 것이 아니라 「어디로 모이는지」만 한눈에 읽히면 되어 성기게 둔다 —
+/// 숲·풀밭·군중 그림에서 14~20개씩 겹치면 선이 엉켜 그림이 보이지 않았다.
+public let referenceFanDensity = 11
+/// 소실점마다 겹치는 건물 선 수(길이 순).
+public let referenceBuildingLines = 8
+/// 한 그림에서 부채를 긋는 소실점은 이만큼까지 — 건물·방은 서로 직각인 세 방향으로 지어져 소실점이 셋을 넘지 않는다.
+/// 그보다 많이 찾았으면 숲·풀·군중·파도의 결이 우연히 모인 것으로 보고 그 그림에는 부채를 긋지 않는다.
+public let maximumFanPoints = 3
+/// 부채를 긋는 소실점의 모인 각(도, `VanishingPoint.spread`). 그보다 좁게 모인 점은 근거가 약하다.
+///
+/// 사용자 참고 그림 가운데 세계관으로 나뉜 104장(셀 수 있는 소실점이 있는 그림 75장, 소실점 141개)에서 점마다 그 점의 부채만
+/// 그려 그림의 원근을 따르는지 눈으로 갈랐다(진짜 25 · 가짜 106 · 모름 10):
+/// - 모두 그리면 진짜 25 · 가짜 106. 근거 선이 지나는 칸 수(4×4 중 4칸 이상)로 거르면 진짜 24 · 가짜 91 — 숲·풀·파도의
+///   짧은 결도 그림 곳곳에 흩어져 있어 칸 수로는 가려지지 않는다.
+/// - 소실점 넷 이상인 그림 빼기 + 모인 각 40° 이상: 진짜 21 · 가짜 32. 부채가 남는 그림 44장, 지평선만 남는 그림 31장
+///   (숲·풀밭·군중·구름·파도 그림은 거의 다 지평선만). 잃는 진짜는 그림 밖 아주 먼 2점 투시의 둘째 점(모인 각 8~27°)이다 —
+///   각을 더 낮추면 풀밭·숲의 먼 가짜 점(7~17°)이 함께 돌아온다.
+public let fanMinimumSpread = 40.0
+
+extension CompositionReading {
+  /// 부채를 그을 소실점(`current.vanishingPoints`의 자리): 셀 수 있는 소실점 가운데 근거가 있는 것(그림의 소실점이 셋 이하이고
+  /// 모인 각이 `fanMinimumSpread` 이상)과, 손으로 찍거나 옮긴 것. 근거가 약한 그림은 지평선만 보인다.
+  public var fanPoints: [Int] {
+    let c = current
+    let counted = c.vanishingPoints.indices.filter {
+      c.countedVanishingPoints.contains(c.vanishingPoints[$0])
+    }
+    func isRead(_ i: Int) -> Bool {
+      detected.vanishingPoints.indices.contains(i)
+        && detected.vanishingPoints[i] == c.vanishingPoints[i]
+    }
+    let read = counted.filter(isRead)
+    return counted.filter { i in
+      guard isRead(i) else { return true }
+      return read.count <= maximumFanPoints && c.vanishingPoints[i].spread >= fanMinimumSpread
+    }
+  }
+
+  /// 세계관 참고 카드 아래 한 줄. 예: 「1점 투시 · 하이 앵글」. 소실점을 찾았지만 근거가 약하면 「원근이 약함」.
+  public var perspectiveSummary: String {
+    let count = min(fanPoints.count, 3)
+    let points =
+      count > 0 ? "\(count)점 투시" : current.countedVanishingPoints.isEmpty ? "소실점 못 찾음" : "원근이 약함"
+    return [points, current.angle.label].joined(separator: " · ")
+  }
+}
+
+extension ReadComposition {
+  /// 그 소실점의 건물 선 가운데 긴 것부터 `limit`개.
+  public func strongestBuildingLines(_ index: Int, limit: Int = referenceBuildingLines)
+    -> [BuildingLine]
+  {
+    func length(_ l: BuildingLine) -> Double { hypot((l.b.x - l.a.x) * aspect, l.b.y - l.a.y) }
+    return Array(
+      (buildingLines ?? []).filter { $0.vanishingPoint == index }.sorted { length($0) > length($1) }
+        .prefix(limit))
+  }
+}
+
+/// 참고 스케치의 원근 겹침: 부채를 그을 소실점마다 그림을 고르게 덮는 원근선(원근 격자의 `fan`)과 그 점의 건물 선.
+public struct ReferencePerspective: Sendable {
+  /// 원근선(캔버스 px, 캔버스 안만).
+  public var rays: [[CGPoint]]
+  /// 소실점 자리(캔버스 px, 캔버스 밖일 수 있다).
+  public var points: [CGPoint]
+  /// 찾은 건물 선과 그것을 소실점 쪽으로 늘인 선(그림 비율).
+  public var buildings: [(found: (CGPoint, CGPoint), extended: (CGPoint, CGPoint))]
+}
+
+public func referencePerspective(_ reading: CompositionReading, canvasSize size: CGSize)
+  -> ReferencePerspective
+{
+  let c = reading.current
+  let canvas = CGRect(origin: .zero, size: size)
+  var result = ReferencePerspective(rays: [], points: [], buildings: [])
+  guard size.width > 0, size.height > 0 else { return result }
+  for i in reading.fanPoints {
+    let p = c.vanishingPoints[i].position
+    let v = CGPoint(x: p.x * size.width, y: p.y * size.height)
+    // 그림 안 소실점은 둘레를 나눠 12개, 밖이면 그림을 고르게 가로지르게.
+    result.rays += fan(
+      from: v, count: canvas.contains(v) ? 6 : referenceFanDensity, in: canvas)
+    result.points.append(v)
+    result.buildings += c.strongestBuildingLines(i).map { (($0.a, $0.b), c.extended($0)) }
+  }
+  return result
 }
 
 /// 소실점에서 캔버스 쪽으로 고르게 퍼지는 원근선. 소실점이 아주 멀면 거의 나란한 선이 된다.

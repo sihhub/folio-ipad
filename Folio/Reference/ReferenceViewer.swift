@@ -158,7 +158,7 @@ struct ReferenceViewer: View {
       }
       let head =
         model.kind == .world
-        ? c.perspectiveSummary : c.sceneSummary(people: model.figures?.people.count ?? 0)
+        ? reading.perspectiveSummary : c.sceneSummary(people: model.figures?.people.count ?? 0)
       return ([head, tilt].compactMap { $0 }.joined(separator: " · "), false, reading.isEdited)
     }
   }
@@ -194,7 +194,7 @@ struct ReferenceViewer: View {
             let hidden = Set(ReferenceOverlay.allCases).subtracting(allowed)
               .union(reading.hiddenOverlays)
             ReferenceOverlayCanvas(
-              composition: reading.current, hidden: hidden, imageRect: rect, bounds: bounds)
+              reading: reading, hidden: hidden, imageRect: rect, bounds: bounds)
             if !hidden.contains(.people), let figures = model.figures {
               PeopleOverlayCanvas(figures: figures.figures, imageRect: rect)
             }
@@ -248,7 +248,7 @@ struct ReferenceMapping {
 
 /// 사진 위에서도 보이게 선마다 어두운 테두리를 먼저 긋는다.
 struct ReferenceOverlayCanvas: View {
-  let composition: ReadComposition
+  let reading: CompositionReading
   let hidden: Set<ReferenceOverlay>
   let imageRect: CGRect
   let bounds: CGRect
@@ -258,11 +258,16 @@ struct ReferenceOverlayCanvas: View {
 
   var body: some View {
     Canvas { ctx, _ in
+      let composition = reading.current
       let map = ReferenceMapping(rect: imageRect)
-      func stroke(_ path: Path, _ color: Color, width: CGFloat, dash: [CGFloat] = []) {
-        ctx.stroke(
-          path, with: .color(.black.opacity(0.45)),
-          style: SwiftUI.StrokeStyle(lineWidth: width + 2, lineCap: .round, dash: dash))
+      func stroke(
+        _ path: Path, _ color: Color, width: CGFloat, dash: [CGFloat] = [], outline: Bool = true
+      ) {
+        if outline {
+          ctx.stroke(
+            path, with: .color(.black.opacity(0.45)),
+            style: SwiftUI.StrokeStyle(lineWidth: width + 2, lineCap: .round, dash: dash))
+        }
         ctx.stroke(
           path, with: .color(color),
           style: SwiftUI.StrokeStyle(lineWidth: width, lineCap: .round, dash: dash))
@@ -275,36 +280,29 @@ struct ReferenceOverlayCanvas: View {
         }
         stroke(path, .white.opacity(0.8), width: 1.2)
       }
-      // 원근선·소실점 표시는 스케치에 깔리는 참고 구도와 같은 계산으로 긋는다(그림 크기를 캔버스로 본다).
+      // 원근선과 건물 선은 카드와 같은 계산·같은 밀도로 긋는다(그림 크기를 캔버스로 본다) — 근거가 있는 소실점만, 원근선은
+      // 옅고 가늘게, 건물 선은 진하게.
       let unit = CGSize(width: composition.aspect * 1000, height: 1000)
       let scale = imageRect.height / 1000
-      var shows = Set(ReferenceOverlay.allCases).subtracting(hidden)
-      shows.remove(.horizon)
-      shows.remove(.subject)
-      let strokes = referenceGuideStrokes(
-        ReferenceGuide(name: "", composition: composition, shows: shows), canvasSize: unit)
-      var rays = Path()
-      for s in strokes where s.kind == .perspective && s.points.count >= 2 {
-        rays.move(
-          to: CGPoint(
-            x: imageRect.minX + s.points[0].x * scale, y: imageRect.minY + s.points[0].y * scale))
-        for p in s.points.dropFirst() {
-          rays.addLine(
-            to: CGPoint(x: imageRect.minX + p.x * scale, y: imageRect.minY + p.y * scale))
+      let perspective = referencePerspective(reading, canvasSize: unit)
+      if !hidden.contains(.perspective) {
+        var rays = Path()
+        for ray in perspective.rays where ray.count >= 2 {
+          rays.addLines(
+            ray.map { CGPoint(x: imageRect.minX + $0.x * scale, y: imageRect.minY + $0.y * scale) })
         }
+        stroke(rays, Self.violet.opacity(0.4), width: 0.8, outline: false)
       }
-      stroke(rays, Self.violet.opacity(0.75), width: 1)
-      // 건물 선: 찾은 직선은 진하게, 소실점까지 늘인 부분은 옅게.
-      if !hidden.contains(.buildings), let lines = composition.buildingLines {
+      if !hidden.contains(.buildings) {
         var found = Path()
         var extended = Path()
-        for (line, (from, to)) in zip(lines, composition.extendedBuildingLines) {
-          found.move(to: map.view(line.a))
-          found.addLine(to: map.view(line.b))
-          extended.move(to: map.view(from))
-          extended.addLine(to: map.view(to))
+        for line in perspective.buildings {
+          found.move(to: map.view(line.found.0))
+          found.addLine(to: map.view(line.found.1))
+          extended.move(to: map.view(line.extended.0))
+          extended.addLine(to: map.view(line.extended.1))
         }
-        stroke(extended, Self.building.opacity(0.45), width: 1)
+        stroke(extended, Self.building.opacity(0.35), width: 0.8, outline: false)
         stroke(found, Self.building, width: 2.2)
       }
       // 지평선은 그림 밖까지 긋는다 — 그림 밖으로 벗어난 지평선도 보고 끌어올 수 있게.
@@ -315,7 +313,7 @@ struct ReferenceOverlayCanvas: View {
         var path = Path()
         path.move(to: CGPoint(x: c.x - cos(r) * far, y: c.y - sin(r) * far))
         path.addLine(to: CGPoint(x: c.x + cos(r) * far, y: c.y + sin(r) * far))
-        stroke(path, Self.violet, width: 2, dash: [10, 7])
+        stroke(path, Self.violet, width: 2.4, dash: [12, 6])
       }
       if !hidden.contains(.subject), let subject = composition.subject {
         let target = subjectTarget(subject, grid: composition.grid, aspect: composition.aspect)
@@ -364,6 +362,8 @@ private struct ReferenceHandles: View {
     let atEdge: Bool
     /// 화면 밖 점이 있는 쪽(라디안).
     var direction = 0.0
+    /// 근거가 약해 부채를 긋지 않는 소실점 — 흐리게 두고, 끌어 고치면 부채가 생긴다.
+    var weak = false
   }
 
   private var map: ReferenceMapping { ReferenceMapping(rect: imageRect) }
@@ -396,13 +396,18 @@ private struct ReferenceHandles: View {
     }
     if allowed.contains(.perspective), reading.shows(.perspective) {
       let counted = c.countedVanishingPoints
+      let fans = Set(reading.fanPoints)
       for (i, vp) in c.vanishingPoints.enumerated() where counted.contains(vp) {
         let p = map.view(vp.position)
         if reach.contains(p) {
-          result.append(Spot(handle: .vanishing(i), point: p, atEdge: false))
+          result.append(
+            Spot(handle: .vanishing(i), point: p, atEdge: false, weak: !fans.contains(i)))
         } else {
           let (edge, angle) = clampToReach(p)
-          result.append(Spot(handle: .vanishing(i), point: edge, atEdge: true, direction: angle))
+          result.append(
+            Spot(
+              handle: .vanishing(i), point: edge, atEdge: true, direction: angle,
+              weak: !fans.contains(i)))
         }
       }
     }
@@ -461,7 +466,9 @@ private struct ReferenceHandles: View {
       .frame(width: active ? 28 : 24, height: active ? 28 : 24)
       .overlay(Circle().strokeBorder(Color.white, lineWidth: 2))
       .shadow(color: .black.opacity(0.5), radius: 3)
-      .accessibilityLabel(spot.atEdge ? "화면 밖 소실점" : "소실점")
+      .opacity(spot.weak && !active ? 0.4 : 1)
+      .accessibilityLabel(
+        spot.weak ? "근거가 약한 소실점" : spot.atEdge ? "화면 밖 소실점" : "소실점")
     case .horizonMove:
       Capsule()
         .fill(ReferenceOverlayCanvas.violet)
