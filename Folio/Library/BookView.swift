@@ -1,8 +1,9 @@
 import FolioCore
 import SwiftUI
 
-/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 설정 · 미술 설정 · 메카 설정 · 소품 설정 · … · 스토리」, 스케치 탭마다 그 아래 작은 전환
-/// 「내 스케치 | 참고 스케치」(명세 6단계), 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다. 스토리 탭은 스토리 파일을 본다(명세 7단계).
+/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 설정 · 미술 설정 · 메카 설정 · 소품 설정 · 스토리」, 스케치 탭마다 그 아래 작은 전환
+/// 「내 스케치 | 참고 스케치」(명세 6단계), 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다. 스토리 탭은 스토리를 짜고,
+/// 포인트를 누르면 화면 전체로 상세가 덮인다(명세 7단계).
 struct BookView: View {
   @Bindable var app: AppModel
   @State private var creating: BookTab?
@@ -14,6 +15,8 @@ struct BookView: View {
   @State private var showsReferences: Set<BookTab> = demoShowsReferences()
 
   private var showingReferences: Bool { showsReferences.contains(app.tab) }
+
+  private var showsPointDetail: Bool { app.tab == .story && app.story.detailPointID != nil }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -31,6 +34,16 @@ struct BookView: View {
       }
     }
     .background(Theme.background)
+    // 상세 아래의 보기는 그대로 두어, 돌아가면 보던 자리에서 그 포인트로 옮겨 간다.
+    .accessibilityHidden(showsPointDetail)
+    .overlay {
+      if app.tab == .story, let id = app.story.detailPointID {
+        StoryPointDetail(app: app, story: app.story, pointID: id)
+          .transition(.opacity.combined(with: .scale(scale: 0.985)))
+      }
+    }
+    .animation(.easeOut(duration: 0.22), value: app.story.detailPointID)
+    .modifier(StoryPrompts(app: app, story: app.story))
     .sheet(item: $creating) { tab in
       NewSketchSheet(app: app, tab: tab)
     }
@@ -115,7 +128,7 @@ struct BookView: View {
       }
       tabs
       if app.tab == .story {
-        StoryMenu(app: app, story: app.story)
+        StoryToolbar(app: app, story: app.story)
       } else if showingReferences, let kind = app.tab.referenceKind {
         ReferenceAddMenu(app: app, kind: kind)
       } else {
@@ -258,7 +271,6 @@ struct BookView: View {
     case .worlds: "기본 세계를 걷거나 돌며 구도를 찾고, 그 시점의 선을 깔아 건물·거리·방·자연 같은 장소를 그립니다."
     case .mecha: "열차·증기선·드론 같은 탈것과 기계를 정면·옆·위 3면도에 그립니다. 모눈과 크기 비교 사람을 깔아 줍니다."
     case .props: "손에 들거나 건물 옆·옥상에 놓이는 물건을 정면·옆·위 3면도에 그립니다. 모눈과 크기 비교 사람(작은 것은 손)을 깔아 줍니다."
-    case .scenes: "이야기 속 한 순간(장면·동작·컷신)을 그립니다. 마네킹 둘레로 카메라를 움직여 구도를 잡고, 마네킹의 몸은 장면 안에서 정합니다."
     case .story: ""
     }
   }
@@ -303,8 +315,8 @@ struct MasonryLayout: Layout {
   }
 }
 
-/// 「새로 만들기」 창. 캐릭터는 이름, 미술 설정은 이름·화면 비율·기본 세계, 메카·소품 설정은 이름·크기, 장면은 이름·화면 비율.
-/// 장면은 캐릭터를 고르지 않는다 — 마네킹은 0단계 기본값으로 서고, 몸은 장면 안에서 정한다(명세 4단계 「장면」).
+/// 「새로 만들기」 창. 캐릭터는 이름, 미술 설정은 이름·화면 비율·기본 세계, 메카·소품 설정은 이름·크기.
+/// 장면은 스토리의 포인트 상세에서 화면 비율만 골라 만든다(명세 7단계 「포인트 상세」).
 struct NewSketchSheet: View {
   @Bindable var app: AppModel
   let tab: BookTab
@@ -336,11 +348,6 @@ struct NewSketchSheet: View {
         aspectPicker
       }
       if tab == .worlds { WorldPicker(selection: $worldID) }
-      if tab == .scenes {
-        Text("마네킹은 기본 몸(7등신 · 보통)으로 섭니다. 만든 뒤 구도 상태의 「몸」에서 등신·체형·과장·비율 프리셋을 고릅니다.")
-          .font(.caption).foregroundStyle(Theme.tertiaryText)
-          .fixedSize(horizontal: false, vertical: true)
-      }
       if let error {
         Text(error).font(.callout).foregroundStyle(Theme.danger)
       }
@@ -467,7 +474,6 @@ struct NewSketchSheet: View {
           await app.createWorld(named: name, aspect: aspect, world: World.named(worldID))
         case .mecha: await app.createDesign(named: name, kind: .mecha, size: size)
         case .props: await app.createDesign(named: name, kind: .prop, size: size)
-        case .scenes: await app.createStory(named: name, aspect: aspect)
         case .story: nil
         }
       working = false

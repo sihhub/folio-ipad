@@ -126,6 +126,11 @@ public struct StoryMindMap: Equatable, Sendable {
     bounds = box
   }
 
+  /// 앱 안 스토리를 문서 순서의 개요로 바꿔 놓는다(`Story.outlined`의 자리와 같다).
+  public init(_ story: Story, metrics: Metrics = Metrics()) {
+    self.init(story.outlined().outline, metrics: metrics)
+  }
+
   public func episode(_ id: Int) -> EpisodeNode? { episodes.first { $0.episodeID == id } }
 
   public func chapter(_ id: Int) -> ChapterNode? { chapters.first { $0.chapterID == id } }
@@ -312,5 +317,10 @@ public struct StoryFlowMap: Equatable, Sendable {
       }
     }
     bounds = box.isNull ? .zero : box
+  }
+
+  /// 앱 안 스토리를 문서 순서의 개요로 바꿔 놓는다(`Story.outlined`의 자리와 같다).
+  public init(_ story: Story, metrics: Metrics = Metrics()) {
+    self.init(story.outlined().outline, metrics: metrics)
   }
 }

@@ -17,14 +17,14 @@ struct StoryTransform {
   func size(_ value: CGFloat) -> CGFloat { value * scale }
 }
 
-/// 두 손가락으로 확대·이동하는 판(명세 7단계 「보기」). 처음과 글이 바뀔 때 전체가 보이게 맞춘다.
+/// 두 손가락으로 확대·이동하는 판(명세 7단계 「보기」). 처음과 스토리가 바뀔 때 전체가 보이게 맞춘다.
 struct StoryCanvas<Content: View>: View {
   /// 배치 좌표의 테두리.
   var bounds: CGRect
-  /// 오른쪽을 덮는 상세 판 폭 — 맞추기·가운데로 옮기기는 그 왼쪽에서 한다.
-  var trailingInset: CGFloat
   /// 가운데로 옮길 배치 좌표와, 옮기라는 신호.
   var focus: (point: CGPoint, stamp: Int)?
+  /// 가운데로 옮긴 뒤 — 같은 신호로 다시 옮기지 않게 모델이 지운다.
+  var onFocused: () -> Void = {}
   /// 맞추기의 가장 작은 배율. 이보다 작아야 다 들어가면 글자를 읽을 수 있는 크기로 열고 앞(왼쪽)부터 보인다.
   var minFitScale: CGFloat = 0.5
   @ViewBuilder var content: (StoryTransform) -> Content
@@ -50,18 +50,24 @@ struct StoryCanvas<Content: View>: View {
         .onAppear {
           viewSize = geo.size
           fit(animated: false)
+          // 상세에서 돌아오며 새로 그려졌으면 맞춘 뒤 바로 그 포인트로 간다.
+          if let focus {
+            center(on: focus.point, animated: false)
+            onFocused()
+          }
         }
         .onChange(of: geo.size) { _, size in
           viewSize = size
           fit(animated: false)
         }
         .onChange(of: bounds) { _, _ in
-          // 글이 바뀌어도 보던 자리를 지키되, 처음 맞춘 뒤로 아직 손대지 않았으면 다시 맞춘다.
+          // 스토리가 바뀌어도 보던 자리를 지키되, 처음 맞춘 뒤로 아직 손대지 않았으면 다시 맞춘다.
           if fittedBounds != nil { fit(animated: true) }
         }
         .onChange(of: focus?.stamp) { _, _ in
           guard let focus else { return }
           center(on: focus.point)
+          onFocused()
         }
         .overlay(alignment: .bottomLeading) {
           Button("전체 보기", systemImage: "arrow.up.left.and.arrow.down.right") {
@@ -110,7 +116,7 @@ struct StoryCanvas<Content: View>: View {
       }
   }
 
-  private var visibleWidth: CGFloat { max(viewSize.width - trailingInset, 100) }
+  private var visibleWidth: CGFloat { max(viewSize.width, 100) }
 
   private func fit(animated: Bool) {
     guard viewSize.width > 0, bounds.width > 0 || bounds.height > 0 else { return }
@@ -132,10 +138,10 @@ struct StoryCanvas<Content: View>: View {
     fittedBounds = bounds
   }
 
-  private func center(on point: CGPoint) {
+  private func center(on point: CGPoint, animated: Bool = true) {
     // 글자를 읽을 수 있을 만큼은 키운다.
     let next = max(scale, 0.8)
-    withAnimation(.easeInOut(duration: 0.35)) {
+    withAnimation(animated ? .easeInOut(duration: 0.35) : nil) {
       scale = next
       offset = CGPoint(
         x: visibleWidth / 2 - point.x * next, y: viewSize.height / 2 - point.y * next)

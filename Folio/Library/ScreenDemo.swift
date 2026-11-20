@@ -21,12 +21,13 @@ import Vision
     var figure: Int?
     var sketch: String?
     var visionCheck = false
-    /// 스토리 탭(명세 7단계): `example`이면 예시를 연다.
+    /// 스토리 탭(명세 7단계): `example`이면 예시 파일을, `empty`면 빈 스토리로 바꾼다(확인 없이).
     var storyExample = false
-    /// 앱 Documents 안의 이 파일을 스토리 파일로 잇는다(실제 잇기·다시 읽기 길을 시험한다).
+    var storyEmpty = false
+    /// 앱 Documents 안의 이 글 파일을 가져온다(실제 「글 파일 가져오기」 길을 시험한다).
     var storyLink: String?
     var storyView: StoryViewKind?
-    /// 고를 것: 에피소드 제목, 「작품」, 또는 「장:장 제목」.
+    /// 이 제목의 포인트 상세를 연다.
     var storySelect: String?
     /// 읽지 못한 인자 — 준비 신호에 적어 스크립트가 알린다.
     var problems: [String] = []
@@ -81,19 +82,29 @@ import Vision
       sketch = value("-demoSketch")
       visionCheck = args.contains("-demoVisionCheck")
       if let text = value("-demoStory") {
-        if text == "example" {
-          storyExample = true
-        } else {
-          problems.append("-demoStory 값을 읽지 못함: \(text)")
+        switch text {
+        case "example": storyExample = true
+        case "empty": storyEmpty = true
+        default: problems.append("-demoStory 값을 읽지 못함: \(text)")
         }
       }
       storyLink = value("-demoStoryLink")
       if let text = value("-demoStoryView") {
-        storyView = ["flow", "흐름", "스토리 흐름"].contains(text) ? .flow : .mindMap
+        storyView =
+          ["flow", "흐름", "스토리 흐름"].contains(text)
+          ? .flow : ["scenes", "장면", "장면 모음"].contains(text) ? .scenes : .mindMap
       }
       storySelect = value("-demoStorySelect")
-      if storyExample || storyLink != nil || storyView != nil || storySelect != nil, tab == nil {
+      if storyExample || storyEmpty || storyLink != nil || storyView != nil || storySelect != nil,
+        tab == nil
+      {
         tab = .story
+      }
+      // 장면은 스토리 탭의 「장면 모음」에 있다.
+      if let text = value("-demoTab"), ["scene", "scenes", "stories", "장면"].contains(text),
+        storyView == nil
+      {
+        storyView = .scenes
       }
       references =
         args.contains("-demoReferences") || reference != nil || scrollTo != nil
@@ -106,8 +117,7 @@ import Vision
       case "world", "worlds", "art", "세계관", "미술": .worlds
       case "mecha", "메카": .mecha
       case "prop", "props", "소품": .props
-      case "scene", "scenes", "stories", "장면": .scenes
-      case "story", "스토리": .story
+      case "story", "스토리", "scene", "scenes", "stories", "장면": .story
       default: nil
       }
     }
@@ -167,18 +177,25 @@ import Vision
         app.references.startReading(prioritizing: kind)
       }
       Self.bookOpened = true
-      if app.tab == .story {
-        await showStory(app, notes: notes, book: book, started: started)
-        return
-      }
       if let sketch {
-        guard let card = app.cards(app.tab).first(where: { $0.name == sketch }) else {
+        let cards = app.tab == .story ? app.contents.scenes : app.cards(app.tab)
+        guard let card = cards.first(where: { $0.name == sketch }) else {
           signalReady(notes + ["화면: 책 「\(book.title)」", "스케치 「\(sketch)」이 없음"], since: started)
           return
         }
+        if app.tab == .story, let storySelect,
+          let point = app.story.story.points.first(where: { $0.title == storySelect })
+        {
+          // 그 포인트 상세에서 연 것처럼 — 「‹ 포인트 제목」으로 돌아온다.
+          app.story.openDetail(point.id)
+        }
         await app.open(card.ref)
         await settle(seconds: 1)
-        signalReady(notes + ["화면: 편집 「\(sketch)」"], since: started)
+        signalReady(notes + ["화면: 편집 「\(sketch)」", "돌아가기: \(app.editorBackTitle)"], since: started)
+        return
+      }
+      if app.tab == .story {
+        await showStory(app, notes: notes, book: book, started: started)
         return
       }
       // 참고 스케치는 그 화면이 다 읽고 내린 뒤에 알린다(`ReferenceScreenDemo`).
@@ -189,39 +206,40 @@ import Vision
         since: started)
     }
 
-    /// 스토리 탭 시연: 예시나 Documents 안의 파일을 열고, 보기와 고른 것을 맞춘 뒤 알린다.
+    /// 스토리 탭 시연: 예시나 Documents 안의 글 파일을 가져오고, 보기와 상세를 맞춘 뒤 알린다.
     private func showStory(_ app: AppModel, notes: [String], book: Book, started: Date) async {
       var lines = notes + ["화면: 책 「\(book.title)」 · 스토리"]
       let story = app.story
-      if storyExample { story.showExample() }
+      if storyEmpty { story.replaceForDemo(nil) }
+      if storyExample { story.replaceForDemo(StoryOutline.exampleText) }
       if let storyLink {
         let url = URL.documentsDirectory.appending(path: storyLink)
-        if let problem = await story.link(url) { lines.append("잇기: \(problem)") }
+        if let text = try? String(contentsOf: url, encoding: .utf8) {
+          // 「글 파일 가져오기」와 같은 길 — 포인트가 있으면 바꾸기 전에 확인 창이 뜬다.
+          story.prepareImport(text, fileName: url.lastPathComponent)
+        } else {
+          lines.append("가져오기: 「\(storyLink)」을 읽지 못함")
+        }
       }
       if let storyView { story.view = storyView }
+      await story.flush()
+      // 장면 참고는 그 화면이 다 읽은 뒤에 알린다(`ReferenceScreenDemo`).
+      if references { return }
       await settle()
-      if let storySelect, let outline = story.outline {
-        if storySelect == "작품" {
-          story.select(.work, move: true)
-        } else if storySelect.hasPrefix("장:"),
-          let chapter = outline.chapters.first(where: { "장:\($0.title)" == storySelect })
-        {
-          story.select(.chapter(chapter.id), move: true)
-        } else if let episode = outline.episodes.first(where: { $0.title == storySelect }) {
-          story.select(.episode(episode.id), move: true)
+      if let storySelect {
+        if let point = story.story.points.first(where: { $0.title == storySelect }) {
+          story.openDetail(point.id)
         } else {
-          lines.append("고를 것 「\(storySelect)」이 없음")
+          lines.append("포인트 「\(storySelect)」이 없음")
         }
       }
       await settle(seconds: 1)
-      if let outline = story.outline {
-        lines.append(
-          "장 \(outline.chapters.count) · 에피소드 \(outline.episodes.count) · 화살표 \(outline.links.count) · 형식 점검 \(outline.problems.count)"
-        )
-      } else {
-        lines.append("스토리 없음")
-      }
-      lines.append("출처: \(story.source)")
+      let all = story.story
+      lines.append(
+        "장 \(all.chapters.count) · 포인트 \(all.points.count) · 화살표 \(all.links.count) · 장면 \(all.points.flatMap(\.sceneIDs).count) · 포인트 없는 장면 \(app.looseScenes.count) · 형식 점검 \(story.problems.count)"
+      )
+      lines.append(
+        "보기: \(story.view.title)" + (story.detailPoint.map { " · 상세 「\($0.title)」" } ?? ""))
       signalReady(lines, since: started)
     }
 
@@ -231,7 +249,7 @@ import Vision
       case .world: .worlds
       case .mecha: .mecha
       case .prop: .props
-      case .story: .scenes
+      case .story: .story
       }
     }
 

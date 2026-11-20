@@ -4,12 +4,13 @@ import SwiftUI
 import UIKit
 
 /// 책 안의 탭(명세 「서재와 책」). 설정 탭(캐릭터·미술·메카·소품)은 애니 제작 현장의 설정 분류를 따른다. 참고 그림은 따로 탭을
-/// 두지 않고 스케치 탭마다 「참고 스케치」로 본다(명세 6단계). 스토리 탭은 스케치가 아니라 스토리 파일을 본다(명세 7단계).
+/// 두지 않고 스케치 탭마다 「참고 스케치」로 본다(명세 6단계). 스토리 탭은 스케치가 아니라 앱 안의 스토리를 짜고, 장면은 그 포인트
+/// 안에서 그린다(명세 7단계).
 /// `worlds`는 미술 설정(옛 세계관 스케치)이다 — 이름만 바뀌어 저장 위치는 그대로다.
 enum BookTab: String, CaseIterable, Identifiable {
   case characters, worlds
   case mecha, props
-  case scenes, story
+  case story
   var id: Self { self }
 
   var title: String {
@@ -18,20 +19,18 @@ enum BookTab: String, CaseIterable, Identifiable {
     case .worlds: "미술 설정"
     case .mecha: DesignKind.mecha.label
     case .props: DesignKind.prop.label
-    case .scenes: "장면 스케치"
     case .story: "스토리"
     }
   }
 
-  /// 이 탭의 참고 스케치에 놓이는 그림 종류. 스토리 탭은 참고 스케치가 없다.
+  /// 이 탭의 참고 스케치에 놓이는 그림 종류. 스토리 탭은 「장면 모음」에서 장면 참고를 본다.
   var referenceKind: ReferenceKind? {
     switch self {
     case .characters: .character
     case .worlds: .world
     case .mecha: .mecha
     case .props: .prop
-    case .scenes: .story
-    case .story: nil
+    case .story: .story
     }
   }
 
@@ -73,10 +72,16 @@ final class AppModel {
   let references = ReferenceLibraryModel()
   /// 지금 책의 스토리(명세 7단계).
   let story = StoryModel()
+  /// 여는 중인 장면 — 두 번 눌러 두 번 열지 않게.
+  private(set) var opening: SketchRef?
   /// 「가져오기」 폴더를 비우는 중인지 — 앱이 앞으로 올 때마다 부르므로 겹치지 않게.
   @ObservationIgnored private var isImporting = false
   /// 준비되기 전에 들어온 「Folio로 열기」.
   @ObservationIgnored private var pendingOpens: [URL] = []
+
+  init() {
+    story.notify = { [weak self] text in self?.notify(text) }
+  }
 
   // MARK: 시작
 
@@ -128,10 +133,12 @@ final class AppModel {
     UserDefaults.standard.set(id, forKey: Self.lastBookKey)
     await refreshContents()
     await story.load(bookID: id)
+    if let book = library.book(id) { story.keepScenes(Set(book.storyIDs)) }
     await references.load(bookID: id)
   }
 
   func showLibrary() async {
+    await story.leaveBook()
     route = .library
     await refreshCounts()
   }
@@ -212,9 +219,54 @@ final class AppModel {
     case .worlds: contents.worlds
     case .mecha: contents.mecha
     case .props: contents.props
-    case .scenes: contents.scenes
     case .story: []
     }
+  }
+
+  // MARK: 스토리의 장면 (명세 7단계)
+
+  /// 그 포인트의 장면 카드, 포인트 안 순서. 문서를 찾지 못한 장면은 빼고 보인다.
+  func sceneCards(of point: Story.Point) -> [SketchCard] {
+    let byID = sceneCardsByID
+    return point.sceneIDs.compactMap { byID[$0] }
+  }
+
+  /// 「포인트 없는 장면」 — 책에 담긴 순서대로. 「장면 스케치」 탭 시절의 장면도 여기 있다.
+  var looseScenes: [SketchCard] {
+    guard let book = currentBook else { return [] }
+    let byID = sceneCardsByID
+    return story.story.looseSceneIDs(in: book.storyIDs).compactMap { byID[$0] }
+  }
+
+  /// 마인드맵 점과 흐름 카드의 첫 장면 썸네일.
+  func firstSceneThumbnail(_ pointID: String) -> UIImage? {
+    guard let point = story.story.point(pointID) else { return nil }
+    return sceneCards(of: point).first.flatMap { thumbnail($0.ref) }
+  }
+
+  private var sceneCardsByID: [String: SketchCard] {
+    Dictionary(
+      contents.scenes.compactMap { card in card.sceneID.map { ($0, card) } },
+      uniquingKeysWith: { first, _ in first })
+  }
+
+  /// 포인트 상세의 「＋ 장면 그리기」: 화면 비율만 골라 만들고 바로 연다. 편집 화면의 「‹」는 그 상세로 돌아온다.
+  func createScene(in pointID: String, aspect: FrameAspect) async -> String? {
+    await createStory(
+      named: SceneDocument.defaultName(existing: contents.scenes.map(\.name)), aspect: aspect,
+      point: pointID)
+  }
+
+  func openScene(_ ref: SketchRef) async {
+    guard opening == nil else { return }
+    opening = ref
+    await open(ref)
+    opening = nil
+  }
+
+  /// 편집 화면 왼쪽 위 「‹ 」의 이름: 포인트 상세에서 열었으면 그 포인트 제목, 아니면 책 이름.
+  var editorBackTitle: String {
+    story.detailPoint?.title ?? currentBook?.title ?? "서재"
   }
 
   /// 썸네일 파일만 읽는다. 썸네일이 생기기 전에 저장한 문서는 저장된 그림으로 한 번 만든다.
@@ -317,11 +369,12 @@ final class AppModel {
   /// 처음 값은 `proportions`(주지 않으면 0단계 기본값)다 — 몸은 장면 안의 「몸 ▾」에서 고친다.
   /// `motion`·`direction`은 참고 그림 속 자세로 시작할 때(명세 6단계 「이 자세로 시작하기」).
   /// `startingPose`는 포즈에서 시작할 때 — 그 자세와 시작 카메라로 열고, 카메라는 이 비율에 맞춘다.
+  /// `point`를 주면 스토리의 그 포인트 끝에 붙인다. 주지 않으면 「포인트 없는 장면」이다(명세 6단계 「이 구도로 시작하기」).
   func createStory(
     named name: String, aspect: FrameAspect,
     proportions: ProportionSet = .defaults(heads: Format.headsDefault),
     reference: ReferenceGuide? = nil, underlay: UnderlayFile? = nil, motion: Motion? = nil,
-    direction: Double? = nil, startingPose: Motion? = nil
+    direction: Double? = nil, startingPose: Motion? = nil, point: String? = nil
   ) async -> String? {
     guard let book = currentBook else { return nil }
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
@@ -346,6 +399,10 @@ final class AppModel {
     } catch {
       return "장면 스케치를 만들지 못했습니다: \(error.localizedDescription)"
     }
+    if let point {
+      story.moveScene(scene.id, to: point)
+      await story.flush()
+    }
     await open(.scene(scene.id))
     return nil
   }
@@ -356,7 +413,6 @@ final class AppModel {
     case .worlds: WorldDocument.defaultName(existing: contents.worlds.map(\.name))
     case .mecha: DesignDocument.defaultName(kind: .mecha, existing: contents.mecha.map(\.name))
     case .props: DesignDocument.defaultName(kind: .prop, existing: contents.props.map(\.name))
-    case .scenes: SceneDocument.defaultName(existing: contents.scenes.map(\.name))
     case .story: ""
     }
   }
@@ -415,6 +471,7 @@ final class AppModel {
         var next = library
         next.removeStory(id)
         await saveLibrary(next)
+        story.detachScene(id)
       case .world(let id):
         try await store.deleteWorld(id)
         var next = library
