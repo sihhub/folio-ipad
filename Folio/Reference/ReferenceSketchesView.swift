@@ -365,9 +365,12 @@ struct ReferenceSketchesView: View {
 }
 
 /// 책 위쪽 줄 오른쪽, 참고 스케치의 「담기 ▾」 메뉴와 붙여넣기 단추. 담은 그림은 지금 탭으로 들어간다.
+/// 맨 아래 「이 탭의 참고 그림 모두 지우기」는 그림 수를 보이고 확인을 받은 뒤 지운다(명세 「담기」).
 struct ReferenceAddMenu: View {
   @Bindable var app: AppModel
   let kind: ReferenceKind
+  /// 확인 창에 보일 그림 수 — 메뉴를 고른 때의 수.
+  @State private var clearing: Int?
 
   var body: some View {
     HStack(spacing: 8) {
@@ -386,6 +389,11 @@ struct ReferenceAddMenu: View {
           app.references.pickingPhotos = true
         }
         Button("파일에서 고르기", systemImage: "folder") { app.references.pickingFiles = true }
+        Divider()
+        Button("이 탭의 참고 그림 모두 지우기", systemImage: "trash", role: .destructive) {
+          clearing = app.references.count(kind)
+        }
+        .disabled(app.references.count(kind) == 0)
       } label: {
         Label("담기", systemImage: "plus")
           .font(.subheadline.weight(.semibold))
@@ -397,6 +405,19 @@ struct ReferenceAddMenu: View {
       }
     }
     .fixedSize()
+    .alert(
+      "\(kind.label) 참고 그림 \(clearing ?? 0)장을 모두 지울까요?",
+      isPresented: Binding(get: { clearing != nil }, set: { if !$0 { clearing = nil } })
+    ) {
+      Button("\(clearing ?? 0)장 모두 지우기", role: .destructive) {
+        Task { @MainActor in
+          if let line = await app.references.deleteAll(kind) { app.message = line }
+        }
+      }
+      Button("취소", role: .cancel) {}
+    } message: {
+      Text("그림 파일과 읽기 결과(손으로 고친 값 포함)가 함께 지워지고 되돌릴 수 없습니다. 다른 탭의 그림과, 이 그림들로 시작한 스케치는 그대로 남습니다.")
+    }
   }
 }
 

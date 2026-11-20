@@ -206,6 +206,46 @@ extension LibraryFolder {
   }
 }
 
+extension LibraryFolder {
+  /// 「가져오기」의 한 폴더에서 담을 그림 파일, 경로 이름 순(사람이 보는 순서). `nested`면 하위 폴더 안까지 본다 — 탭 폴더
+  /// (「미술」 등) 안에 묶어 넣은 그림도 그 탭으로 들인다(명세 「담기」). 숨은 파일·숨은 폴더는 보지 않는다.
+  public static func importCandidates(in dir: URL, nested: Bool) -> [URL] {
+    let fm = FileManager.default
+    var found: [URL] = []
+    if nested {
+      let keys: [URLResourceKey] = [.isRegularFileKey]
+      guard
+        let walker = fm.enumerator(
+          at: dir, includingPropertiesForKeys: keys,
+          options: [.skipsHiddenFiles, .skipsPackageDescendants])
+      else { return [] }
+      for case let url as URL in walker
+      where (try? url.resourceValues(forKeys: Set(keys)))?.isRegularFile == true
+        && ReferenceImage.isImportCandidate(fileName: url.lastPathComponent)
+      {
+        found.append(url)
+      }
+    } else {
+      for name in (try? fm.contentsOfDirectory(atPath: fsPath(dir))) ?? []
+      where ReferenceImage.isImportCandidate(fileName: name) {
+        let url = dir.appending(path: name)
+        var isDirectory: ObjCBool = false
+        if fm.fileExists(atPath: fsPath(url), isDirectory: &isDirectory), !isDirectory.boolValue {
+          found.append(url)
+        }
+      }
+    }
+    let base = fsPath(dir.standardizedFileURL)
+    func relative(_ url: URL) -> String {
+      let path = fsPath(url.standardizedFileURL)
+      return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path
+    }
+    return found.sorted {
+      relative($0).localizedStandardCompare(relative($1)) == .orderedAscending
+    }
+  }
+}
+
 extension Library {
   /// 「가져오기」 폴더·「Folio로 열기」로 들어온 그림을 담을 책: 마지막으로 연 책, 없으면 「첫 번째 책」.
   /// 둘 다 없으면 nil — 부른 쪽이 「첫 번째 책」을 만든다.

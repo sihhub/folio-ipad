@@ -252,6 +252,31 @@ struct SettingReferenceKindTests {
     #expect(ReferenceKind.story.renamesLegacyImportFolder)
   }
 
+  @Test func 탭_폴더는_하위_폴더_안의_그림까지_담는다() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appending(
+      path: "import-\(UUID().uuidString)", directoryHint: .isDirectory)
+    defer { try? fm.removeItem(at: root) }
+    let art = root.appending(path: "미술", directoryHint: .isDirectory)
+    for path in [
+      "미술/b/실외기 · 정면.png", "미술/a/깊이/기둥 · 옆.jpg", "미술/맨 위.png", "미술/a/설명.txt",
+      "미술/.숨김/c.png", "미술/a/.d.png", "바깥.png", "다른/e.png",
+    ] {
+      let url = root.appending(path: path)
+      try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data([0]).write(to: url)
+    }
+    // 순서는 기기 언어의 정렬을 따르므로 무엇이 들어오는지만 본다.
+    let nested = LibraryFolder.importCandidates(in: art, nested: true).map(\.lastPathComponent)
+    #expect(nested.count == 3)
+    #expect(Set(nested) == ["기둥 · 옆.jpg", "실외기 · 정면.png", "맨 위.png"])
+    // 맨 위(「가져오기」)는 하위 폴더를 보지 않는다 — 탭 폴더가 그 안에 있다.
+    let top = LibraryFolder.importCandidates(in: root, nested: false).map(\.lastPathComponent)
+    #expect(top == ["바깥.png"])
+    // 이름은 파일 이름에서 확장자만 뗀다(하위 폴더 이름은 붙이지 않는다).
+    #expect(ReferenceImage.name(fromFileName: "실외기 · 정면.png") == "실외기 · 정면")
+  }
+
   @Test func 메카_소품은_겹침이_없다() {
     #expect(ReferenceOverlay.shown(in: .mecha).isEmpty)
     #expect(ReferenceOverlay.shown(in: .prop).isEmpty)

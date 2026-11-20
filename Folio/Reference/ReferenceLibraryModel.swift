@@ -314,6 +314,27 @@ final class ReferenceLibraryModel {
     return nil
   }
 
+  /// 그 탭의 그림 수(카드 수가 아니라 담은 그림 수, 아직 읽는 중인 것도 센다). 「모두 지우기」 확인에 보인다.
+  func count(_ kind: ReferenceKind) -> Int {
+    images.filter { $0.kind == kind }.count
+  }
+
+  /// 「이 탭의 참고 그림 모두 지우기」(명세 「담기」). 다른 탭의 그림은 그대로다. 읽는 중인 그림은 쓰기 전에 폴더가 있는지 보므로
+  /// (`ReferenceStore.write`) 지운 그림의 결과가 다시 생기지 않는다.
+  /// 알림에 띄울 한 줄을 돌려준다.
+  func deleteAll(_ kind: ReferenceKind) async -> String? {
+    guard let bookID else { return nil }
+    let line: String
+    do {
+      let count = try await store.deleteAll(bookID: bookID, kind: kind)
+      line = count > 0 ? "\(kind.label) 참고 그림 \(count)장을 지웠습니다" : "지울 그림이 없습니다"
+    } catch {
+      line = "다 지우지 못했습니다: \(error.localizedDescription)"
+    }
+    await refresh()
+    return line
+  }
+
   /// 그림을 지우면 그 그림의 카드도 사라진다(카드 그림과 읽기 결과는 그림 폴더 안에 있다).
   func delete(_ image: ReferenceImage) async -> String? {
     guard let bookID else { return nil }
