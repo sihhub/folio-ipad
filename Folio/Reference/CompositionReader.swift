@@ -13,12 +13,13 @@ nonisolated enum CompositionReader {
 
   static func read(imageAt url: URL) -> CompositionReading? {
     guard let image = ReferenceImageIO.image(url: url, maxPixel: analysisSide) else { return nil }
-    return read(image)
+    return read(image, source: url)
   }
 
   /// 직선은 FolioCore의 선분 찾기(LSD식)로 찾는다 — Vision 윤곽을 다각형으로 펴는 방식은 명화에서 건물 선을 거의 못 주웠다.
   /// Vision은 지평선 기울기와 돌출 영역(주인공 자리)에만 쓴다.
-  static func read(_ image: CGImage) -> CompositionReading {
+  /// `source`는 시뮬레이터에서 실패한 Vision 결과를 Mac에서 읽어 둔 것으로 채울 때만 쓴다(`simulatorVision`).
+  static func read(_ image: CGImage, source: URL? = nil) -> CompositionReading {
     let horizon = VNDetectHorizonRequest()
     let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
     let handler = VNImageRequestHandler(cgImage: image, options: [:])
@@ -27,10 +28,13 @@ nonisolated enum CompositionReader {
       try? handler.perform([request])
     }
     // Vision 지평선 각도는 오른쪽이 올라가면 음수다(맥에서 돌린 사진으로 확인). 우리 기울기(시계 방향 +)와 부호가 같다.
-    let visionTilt = horizon.results?.first.map { Double($0.angle) * 180 / .pi }
+    let horizons = horizon.results ?? simulatorVision(VNHorizonObservation.self, for: source)
+    let visionTilt = horizons?.first.map { Double($0.angle) * 180 / .pi }
     var subject: CGPoint?
     var box: CGRect?
-    if let observation = saliency.results?.first {
+    if let observation =
+      (saliency.results ?? simulatorVision(VNSaliencyImageObservation.self, for: source))?.first
+    {
       subject = salientPoint(observation.pixelBuffer)
       box = salientBox(observation.salientObjects ?? [])
       if subject == nil, let box { subject = CGPoint(x: box.midX, y: box.midY) }

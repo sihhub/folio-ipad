@@ -17,7 +17,7 @@ struct ReferenceSketchesView: View {
   @State private var viewing: ReferenceViewerModel?
   @State private var pendingAction: ReferenceAction?
   @State private var dropTargeted = false
-  @State private var filter = DrawnPoseFilter.all
+  @State private var filter = demoPoseFilter()
 
   private var library: ReferenceLibraryModel { app.references }
 
@@ -69,6 +69,7 @@ struct ReferenceSketchesView: View {
           }
         }
         .scrollIndicators(.hidden)
+        .referenceScreenDemo(library: library, kind: kind, filter: filter, viewing: $viewing)
       }
     }
     .overlay {
@@ -458,10 +459,18 @@ final class ReferenceCardCache {
     cache.countLimit = 160
     return cache
   }()
+  #if DEBUG
+    /// 불러오는 중인 카드 그림 수 — 시연 화면(`ScreenDemo`)이 다 불러온 뒤에 찍으려고.
+    private(set) var loading = 0
+  #endif
 
   func image(_ url: URL, stamp: Int) async -> UIImage? {
     let key = "\(url.path)#\(stamp)" as NSString
     if let hit = cache.object(forKey: key) { return hit }
+    #if DEBUG
+      loading += 1
+      defer { loading -= 1 }
+    #endif
     let loaded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
       guard let data = try? Data(contentsOf: url) else { return nil }
       return UIImage(data: data)?.preparingForDisplay()
