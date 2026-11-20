@@ -14,16 +14,14 @@ final class EditorModel {
   let renderer: Renderer
   @ObservationIgnored let store: DocumentStore
 
-  /// 지금 캐릭터의 설정화. 장면을 열어 둔 동안에도 장면 메뉴와 마네킹 비율에 쓴다.
+  /// 열린 설정화. 장면·세계관이 열려 있는 동안에는 쓰지 않는다 — 장면의 마네킹은 장면이 지닌 비율을 따른다.
   private(set) var character: CharacterDocument
-  /// 열린 장면. nil이고 `world`도 nil이면 설정화가 열려 있다.
+  /// 열린 장면(스토리 스케치). nil이고 `world`도 nil이면 설정화가 열려 있다.
   private(set) var scene: SceneDocument?
   /// 열린 세계관 스케치.
   private(set) var world: WorldDocument?
   /// 세계관 스케치의 구도 상태(3D 보기와 아래 막대가 쓴다). `WorldEditing.swift`.
   var worldFraming: WorldFramingModel?
-  /// 지금 캐릭터의 장면들(설정화의 장면 메뉴용).
-  private(set) var scenes: [SceneDocument] = []
   private(set) var brushes: [Brush] = Brush.presets
   private(set) var brushID: UUID = Brush.presets[0].id
   var tool: Tool = .brush
@@ -153,12 +151,10 @@ final class EditorModel {
 
   private func showSheet(of id: String) async {
     let loaded = await store.load(id)
-    let found = await store.scenes(characterID: id)
     guard resetCanvas(width: Format.canvasWidth, height: Format.canvasHeight) else { return }
     character = loaded?.0 ?? .new(id: id)
     scene = nil
     world = nil
-    scenes = found
     for layer in character.layers {
       try? renderer.setLayer(layer.id, image: loaded?.1[layer.id].flatMap(PNG.decode))
     }
@@ -168,24 +164,20 @@ final class EditorModel {
 
   @discardableResult
   private func showScene(_ id: String) async -> Bool {
-    guard var loaded = await store.loadScene(characterID: character.id, id: id) else {
+    guard var loaded = await store.loadScene(id) else {
       message = "장면을 열지 못했습니다"
       return false
     }
     // 처음 여는 새 장면과 카메라 값이 들어오기 전 장면은 빠른 구도로 카메라를 잡아 둔다 — 손동작이 그 값에서 시작한다.
-    let filledCamera = loaded.0.fillCamera(proportions: character.proportions)
+    let filledCamera = loaded.0.fillCamera()
     let size = loaded.0.canvasSize
-    guard resetCanvas(width: size.width, height: size.height) else {
-      // 설정화 텍스처는 이미 놓았으므로 설정화를 다시 연다.
-      await showSheet(of: character.id)
-      return false
-    }
+    guard resetCanvas(width: size.width, height: size.height) else { return false }
     scene = loaded.0
     world = nil
     for layer in loaded.0.layers {
       try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
     }
-    await showUnderlay(loaded.0.underlay, for: .scene(characterID: character.id, id: id))
+    await showUnderlay(loaded.0.underlay, for: .scene(id))
     documentDirty = filledCamera
     didOpenPage()
     return true
@@ -211,13 +203,6 @@ final class EditorModel {
     return true
   }
 
-  /// 장면을 열기 전에 그 캐릭터의 비율과 장면 목록만 읽는다(설정화 그림은 열지 않는다).
-  /// 갤러리에서 이름을 바꿨을 수 있으니 늘 저장된 것을 다시 읽는다.
-  private func selectCharacter(_ id: String) async {
-    character = await store.load(id)?.0 ?? .new(id: id)
-    scenes = await store.scenes(characterID: id)
-  }
-
   /// 문서를 바꾸는 동안에는 그리기를 막는다 — 저장한 뒤에 찍힌 획이 텍스처와 함께 사라지지 않게.
   private func switchPage(_ open: () async -> Void) async {
     isSwitching = true
@@ -237,8 +222,7 @@ final class EditorModel {
       case .character(let id):
         await showSheet(of: id)
         opened = true
-      case .scene(let characterID, let id):
-        await selectCharacter(characterID)
+      case .scene(let id):
         opened = await showScene(id)
       case .world(let id):
         opened = await showWorld(id)
@@ -259,75 +243,6 @@ final class EditorModel {
   }
 
   // MARK: 장면
-
-  func openSheet() async {
-    guard !isSheet else { return }
-    await switchPage { await showSheet(of: character.id) }
-  }
-
-  func openScene(_ id: String) async {
-    guard id != scene?.id else { return }
-    await switchPage { await showScene(id) }
-  }
-
-  /// 잘못된 이름이면 그 까닭을 돌려준다.
-  func createScene(name: String, aspect: FrameAspect) async -> String? {
-    guard let name = SceneDocument.cleanedName(name) else { return "장면 이름을 적어 주세요" }
-    let new = SceneDocument.new(name: name, characterID: character.id, aspect: aspect)
-    var failure: String?
-    await switchPage {
-      do {
-        try await store.saveScene(new, layers: [:])
-      } catch {
-        failure = "장면을 만들지 못했습니다: \(error.localizedDescription)"
-        return
-      }
-      await refreshScenes()
-      await showScene(new.id)
-    }
-    return failure
-  }
-
-  func renameScene(_ id: String, to name: String) async -> String? {
-    guard let name = SceneDocument.cleanedName(name) else { return "장면 이름을 적어 주세요" }
-    if scene?.id == id {
-      scene?.name = name
-      documentDirty = true
-      await saveNow()
-    } else {
-      do {
-        try await store.renameScene(characterID: character.id, id: id, to: name)
-      } catch {
-        return "이름을 바꾸지 못했습니다: \(error.localizedDescription)"
-      }
-    }
-    await refreshScenes()
-    return nil
-  }
-
-  func deleteScene(_ id: String) async {
-    if scene?.id == id {
-      // 지울 장면을 저장하느라 시간을 쓰지 않게 바뀐 것을 버리고 설정화로 돌아간다.
-      isSwitching = true
-      saveTask?.cancel()
-      dirtyLayers.removeAll()
-      documentDirty = false
-      await showSheet(of: character.id)
-      isSwitching = false
-    }
-    do {
-      try await store.deleteScene(characterID: character.id, id: id)
-    } catch {
-      message = "장면을 지우지 못했습니다: \(error.localizedDescription)"
-    }
-    await refreshScenes()
-  }
-
-  private func refreshScenes() async {
-    let id = character.id
-    let found = await store.scenes(characterID: id)
-    if id == character.id { scenes = found }
-  }
 
   var sceneSettings: SceneSettings { scene?.settings ?? SceneSettings() }
 
@@ -351,14 +266,14 @@ final class EditorModel {
 
   /// 지금 카메라 — 끄는 중이면 끄는 값.
   var sceneCamera: SceneCameraState? {
-    liveCamera ?? scene.map { $0.settings.resolvedCamera(proportions: character.proportions) }
+    liveCamera ?? scene.map { $0.settings.resolvedCamera(proportions: $0.proportions) }
   }
 
   /// 모션·빠른 구도·렌즈는 구도 잡기에서만 바꾼다 — 그리기에서 바꾸면 이미 그린 그림 아래에서 가이드가 움직인다.
   private func changeCamera(_ change: (inout SceneSettings, ProportionSet) -> Void) {
-    guard isFramingScene else { return }
+    guard isFramingScene, let proportions = scene?.proportions else { return }
     endCameraGesture()
-    updateSceneSettings { change(&$0, character.proportions) }
+    updateSceneSettings { change(&$0, proportions) }
   }
 
   func setSceneMotion(_ motion: Motion) {
@@ -406,7 +321,7 @@ final class EditorModel {
       let camera = scene.settings.camera
     else { return }
     cameraGesture = CameraGesture(
-      control: CameraControl(settings: scene.settings, proportions: character.proportions),
+      control: CameraControl(settings: scene.settings, proportions: scene.proportions),
       start: camera)
   }
 
@@ -414,7 +329,8 @@ final class EditorModel {
   func moveCamera(
     orbit: CGVector = .zero, pan: CGVector = .zero, scale: Double = 1, rotation: Double = 0
   ) {
-    guard var gesture = cameraGesture, var settings = scene?.settings else { return }
+    guard var gesture = cameraGesture, let scene else { return }
+    var settings = scene.settings
     gesture.orbit.dx += orbit.dx
     gesture.orbit.dy += orbit.dy
     gesture.pan.dx += pan.dx
@@ -427,7 +343,7 @@ final class EditorModel {
     liveCamera = camera
     settings.camera = camera
     guideIsPreview = true
-    requestGuide(.scene(settings, character.proportions, preview: true))
+    requestGuide(.scene(settings, scene.proportions, preview: true))
   }
 
   /// 손가락 수가 바뀌면(한 손가락 돌기 → 두 손가락 옮기기) 쌓인 양을 지금 카메라에 굳히고 새로 쌓는다.
@@ -480,6 +396,49 @@ final class EditorModel {
     }
   }
 
+  // MARK: 장면 몸 (명세 4단계 「장면」 — 「몸 ▾」)
+
+  /// 몸은 모션·렌즈처럼 구도 잡기에서만 바꾼다 — 그리기에서 바꾸면 이미 그린 그림 아래에서 마네킹이 움직인다.
+  /// 카메라는 `SceneDocument.setProportions`가 새 몸에 맞춘다. 되돌리기 기록에는 넣지 않는다(장면 설정 바꾸기와 같다).
+  /// `preview`면 슬라이더를 끄는 동안이라 가벼운 미리보기 가이드를 깔고, 손을 떼면 `endProportionDrag`가 정식으로 다시 그린다.
+  private func changeSceneBody(preview: Bool = false, _ change: (inout ProportionSet) -> Void) {
+    guard isFramingScene else { return }
+    endCameraGesture()
+    guard var scene else { return }
+    var proportions = scene.proportions
+    change(&proportions)
+    guard proportions != scene.proportions else { return }
+    scene.setProportions(proportions)
+    self.scene = scene
+    if preview {
+      guideIsPreview = true
+      requestGuide(.scene(scene.settings, scene.proportions, preview: true))
+    } else {
+      guideIsPreview = false
+      refreshGuide()
+    }
+    documentChanged()
+  }
+
+  /// 명세: 등신을 바꾸면 그 등신의 기본값으로 다시 깐다(체형·과장은 그대로). 고친 비율을 버려도 되는지는 화면이 먼저 묻는다
+  /// (`sceneHeadsChangeDiscardsEdits`).
+  func setSceneHeads(_ heads: Double) {
+    guard let current = scene?.proportions.heads, heads != current else { return }
+    changeSceneBody { $0.changeHeads(to: heads) }
+  }
+
+  /// 장면의 등신을 바꾸면 고친 비율(옮겨 올 때 복사한 캐릭터 비율, 입힌 프리셋 등)이 기본값으로 돌아가는지.
+  var sceneHeadsChangeDiscardsEdits: Bool { scene.map { !$0.proportions.isDefault } ?? false }
+
+  func setSceneBuild(_ build: ProportionSet.Build) {
+    changeSceneBody { $0.setBuild(build) }
+  }
+
+  /// 과장 슬라이더를 끄는 동안.
+  func dragSceneExaggeration(_ value: Double) {
+    changeSceneBody(preview: true) { $0.setExaggeration(value) }
+  }
+
   // MARK: 기초선 · 구도 가이드
 
   /// 명세: 등신을 바꾸면 그 등신의 기본값으로 다시 깐다. 고친 비율을 버려도 되는지는 화면이 먼저 묻는다
@@ -508,7 +467,7 @@ final class EditorModel {
     if let scene {
       var settings = scene.settings
       if let liveCamera { settings.camera = liveCamera }
-      requestGuide(.scene(settings, character.proportions, preview: false))
+      requestGuide(.scene(settings, scene.proportions, preview: false))
     } else if var world {
       // 격자를 고치는 동안에는 화면 위 겹침이 격자를 따라 그리므로 가이드 그림에서는 뺀다 — 두 겹으로 보이지 않게.
       if isEditingPerspective {
@@ -666,16 +625,13 @@ final class EditorModel {
   /// 손잡이·슬라이더를 끄는 동안. 값은 `ProportionSet.set`으로만 바꿔 범위·순서를 지키고,
   /// 기초선은 가벼운 미리보기로 따라온다. 되돌리기 기록에는 넣지 않는다(명세 1단계: 획·레이어 단위).
   func dragProportion(_ measure: ProportionSet.Measure, to value: Double) {
+    guard isSheet else { return }
     var proportions = character.proportions
     proportions.set(measure, to: value)
     guard proportions != character.proportions else { return }
     character.proportions = proportions
-    if let scene {
-      requestGuide(.scene(scene.settings, proportions, preview: false))
-    } else {
-      guideIsPreview = true
-      requestGuide(.sheet(proportions, preview: true))
-    }
+    guideIsPreview = true
+    requestGuide(.sheet(proportions, preview: true))
     proportionsChanged()
   }
 
@@ -694,6 +650,7 @@ final class EditorModel {
 
   /// 비율 전체를 바꾼다(프리셋 입히기, 파일 불러오기, 기본값으로, 등신 바꾸기).
   func applyProportions(_ proportions: ProportionSet) {
+    guard isSheet else { return }
     guideIsPreview = false
     guard proportions != character.proportions else {
       refreshGuide()
@@ -745,10 +702,15 @@ final class EditorModel {
     return nil
   }
 
-  /// 값을 복사해 입힌다 — 나중에 프리셋을 고치거나 지워도 이 캐릭터는 그대로다.
+  /// 값을 복사해 입힌다 — 나중에 프리셋을 고치거나 지워도 이 캐릭터(또는 장면)는 그대로다.
   func applyPreset(_ id: UUID) {
     guard let preset = presets.preset(id), let proportions = presets.apply(id) else { return }
-    applyProportions(proportions)
+    if isScene {
+      guard isFramingScene else { return }
+      changeSceneBody { $0 = proportions }
+    } else {
+      applyProportions(proportions)
+    }
     message = "「\(preset.name)」 비율을 입혔습니다"
   }
 
@@ -1138,7 +1100,7 @@ final class EditorModel {
   private func thumbnailInput() -> Thumbnailer.Input {
     let guide: Thumbnailer.Guide
     if let scene {
-      guide = .scene(scene.settings, character.proportions)
+      guide = .scene(scene.settings, scene.proportions)
     } else if let world {
       guide = .world(world)
     } else {
@@ -1244,6 +1206,24 @@ final class EditorModel {
 
     var isRenderingGuideForDemo: Bool { guideWorker != nil }
 
+    /// 시연 장면은 정해진 id(`demo-…`)로 서재 밖에 새로 만들어 연다 — 사용자의 스토리 스케치와 섞이거나 지워지지 않게.
+    /// 실패하면 그 까닭을 돌려준다.
+    func openFreshDemoScene(
+      _ id: String, name: String, aspect: FrameAspect = .wide,
+      proportions: ProportionSet = .defaults(heads: Format.headsDefault)
+    ) async -> String? {
+      await saveNow()
+      try? await store.deleteScene(id)
+      var new = SceneDocument.new(name: name, aspect: aspect, proportions: proportions)
+      new.id = id
+      do {
+        try await store.saveScene(new, layers: [:])
+      } catch {
+        return "장면을 만들지 못했습니다: \(error.localizedDescription)"
+      }
+      return await open(.scene(id)) ? nil : "장면을 열지 못했습니다"
+    }
+
     /// 저장된 것을 지우고 빈 설정화로 연다 — 시연을 늘 같은 상태에서 시작하려고.
     func openFreshDemoCharacter(_ id: String) async {
       await saveNow()
@@ -1314,9 +1294,8 @@ final class EditorModel {
 
     /// 데모 장면을 새로 만들어 열고 획 몇 개를 그린다. `folder`를 주면 장면 추출 PNG를 거기에 쓴다.
     func runSceneDemo(exportTo folder: URL?) async {
-      let name = "데모 장면"
-      for old in scenes where old.name == name { await deleteScene(old.id) }
-      if let error = await createScene(name: name, aspect: .wide) {
+      let sheetID = character.id
+      if let error = await openFreshDemoScene("demo-scene", name: "데모 장면") {
         message = error
         return
       }
@@ -1339,8 +1318,8 @@ final class EditorModel {
       tool = .brush
       // 설정화로 갔다가 다시 열어, 크기가 다른 텍스처를 오가며 저장한 그림이 그대로 돌아오는지 본다.
       if let id = scene?.id {
-        await openSheet()
-        await openScene(id)
+        await open(.character(sheetID))
+        await open(.scene(id))
       }
       if let folder, let png = await scenePNG() {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

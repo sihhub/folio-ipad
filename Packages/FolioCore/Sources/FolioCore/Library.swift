@@ -28,10 +28,12 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
   public var characterIDs: [String]
   /// 세계관 스케치(`Worlds/<id>/`).
   public var worldIDs: [String]
+  /// 스토리 스케치(`Stories/<id>/`). 캐릭터와 떨어져 있어 캐릭터를 지우거나 이름을 바꿔도 그대로다.
+  public var storyIDs: [String]
 
   public init(
     id: String = Book.makeID(), title: String, cover: CoverColor, createdAt: Date,
-    characterIDs: [String] = [], worldIDs: [String] = []
+    characterIDs: [String] = [], worldIDs: [String] = [], storyIDs: [String] = []
   ) {
     self.id = id
     self.title = title
@@ -39,10 +41,11 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     self.createdAt = createdAt
     self.characterIDs = characterIDs
     self.worldIDs = worldIDs
+    self.storyIDs = storyIDs
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, title, cover, createdAt, characterIDs, worldIDs
+    case id, title, cover, createdAt, characterIDs, worldIDs, storyIDs
   }
 
   /// 나중에 들어온 목록이 빠진 파일도 읽는다 — 서재를 못 읽으면 책 구성을 통째로 잃는다.
@@ -55,6 +58,7 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
       try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
     characterIDs = try c.decodeIfPresent([String].self, forKey: .characterIDs) ?? []
     worldIDs = try c.decodeIfPresent([String].self, forKey: .worldIDs) ?? []
+    storyIDs = try c.decodeIfPresent([String].self, forKey: .storyIDs) ?? []
   }
 
   public static func makeID() -> String { UUID().uuidString.lowercased() }
@@ -74,15 +78,17 @@ public struct Library: Codable, Equatable, Sendable {
     self.books = books
   }
 
-  /// 서재가 없을 때(처음 실행, 또는 읽지 못한 서재를 치워 둔 뒤): 이미 있는 캐릭터와 세계관 스케치를 「첫 번째 책」 하나에 담는다.
-  /// 담을 것이 없으면 빈 서재다.
-  public static func firstLaunch(characterIDs: [String], worldIDs: [String] = [], now: Date)
-    -> Library
-  {
-    guard !characterIDs.isEmpty || !worldIDs.isEmpty else { return Library() }
+  /// 서재가 없을 때(처음 실행, 또는 읽지 못한 서재를 치워 둔 뒤): 이미 있는 캐릭터·세계관·스토리 스케치를 「첫 번째 책」
+  /// 하나에 담는다. 담을 것이 없으면 빈 서재다.
+  public static func firstLaunch(
+    characterIDs: [String], worldIDs: [String] = [], storyIDs: [String] = [], now: Date
+  ) -> Library {
+    guard !characterIDs.isEmpty || !worldIDs.isEmpty || !storyIDs.isEmpty else {
+      return Library()
+    }
     let first = Book(
       title: firstBookTitle, cover: .rust, createdAt: now, characterIDs: characterIDs,
-      worldIDs: worldIDs)
+      worldIDs: worldIDs, storyIDs: storyIDs)
     return Library(books: [first])
   }
 
@@ -94,6 +100,10 @@ public struct Library: Codable, Equatable, Sendable {
 
   public func book(containingWorld id: String) -> Book? {
     books.first { $0.worldIDs.contains(id) }
+  }
+
+  public func book(containingStory id: String) -> Book? {
+    books.first { $0.storyIDs.contains(id) }
   }
 
   /// 앞뒤 공백을 뺀 제목. 비면 nil.
@@ -158,6 +168,18 @@ public struct Library: Codable, Equatable, Sendable {
 
   public mutating func removeWorld(_ worldID: String) {
     for i in books.indices { books[i].worldIDs.removeAll { $0 == worldID } }
+  }
+
+  /// 이미 어느 책에 있으면 넣지 않는다 — 옛 장면을 옮기다 멈춘 뒤 다시 옮길 때 목록에 두 번 들어가지 않게.
+  @discardableResult
+  public mutating func addStory(_ storyID: String, to bookID: String) -> Bool {
+    guard book(containingStory: storyID) == nil, let i = index(bookID) else { return false }
+    books[i].storyIDs.append(storyID)
+    return true
+  }
+
+  public mutating func removeStory(_ storyID: String) {
+    for i in books.indices { books[i].storyIDs.removeAll { $0 == storyID } }
   }
 
   private func index(_ id: String) -> Int? { books.firstIndex { $0.id == id } }

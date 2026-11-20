@@ -205,10 +205,8 @@ struct BookView: View {
 
   private var deleteMessage: String {
     guard let card = deleting else { return "" }
-    if case .character(let id) = card.ref {
-      let scenes = app.sceneCount(of: id)
-      let extra = scenes > 0 ? "와 이 캐릭터의 스토리 스케치 \(scenes)개가" : "가"
-      return "설정화\(extra) 함께 지워지고 되돌릴 수 없습니다. 교환 폴더에 추출한 파일은 남습니다."
+    if case .character = card.ref {
+      return "설정화가 지워지고 되돌릴 수 없습니다. 스토리 스케치와 교환 폴더에 추출한 파일은 남습니다."
     }
     return "그린 그림도 함께 지워지고 되돌릴 수 없습니다."
   }
@@ -217,36 +215,23 @@ struct BookView: View {
 
   private var empty: some View {
     let tab = app.tab
-    let noCharacters = tab == .stories && app.contents.characters.isEmpty
     return VStack(spacing: 12) {
       Text("아직 \(tab.title)가 없습니다").font(.headline).foregroundStyle(Theme.text)
-      Text(emptyLine(tab, noCharacters: noCharacters))
+      Text(emptyLine(tab))
         .font(.subheadline).foregroundStyle(Theme.secondaryText)
         .multilineTextAlignment(.center)
-      Group {
-        if noCharacters {
-          Button("캐릭터 스케치 만들기") {
-            app.tab = .characters
-            creating = .characters
-          }
-        } else {
-          Button("새 \(tab.title)") { creating = tab }
-        }
-      }
-      .buttonStyle(PillButtonStyle(prominent: true))
-      .padding(.top, 8)
+      Button("새 \(tab.title)") { creating = tab }
+        .buttonStyle(PillButtonStyle(prominent: true))
+        .padding(.top, 8)
     }
     .padding(.horizontal, 40)
   }
 
-  private func emptyLine(_ tab: BookTab, noCharacters: Bool) -> String {
+  private func emptyLine(_ tab: BookTab) -> String {
     switch tab {
     case .characters: "정면·옆·뒤 설정화 틀(기초선)을 깔고 그 위에 그립니다."
     case .worlds: "기본 세계를 걷거나 돌며 구도를 찾고, 그 시점의 선을 깔아 배경·장소를 그립니다."
-    case .stories:
-      noCharacters
-        ? "스토리 스케치는 책 안의 캐릭터로 장면을 잡습니다. 먼저 캐릭터 스케치를 만드세요."
-        : "책 안의 캐릭터 하나를 골라, 그 캐릭터 비율의 마네킹으로 장면 구도를 잡습니다."
+    case .stories: "마네킹 둘레로 카메라를 움직여 장면 구도를 잡습니다. 마네킹의 몸은 스토리 안에서 정합니다."
     case .references: ""
     }
   }
@@ -291,19 +276,17 @@ struct MasonryLayout: Layout {
   }
 }
 
-/// 「새로 만들기」 창. 캐릭터는 이름, 세계관은 이름·화면 비율·기본 세계, 스토리는 이름·화면 비율·책 안의 캐릭터.
+/// 「새로 만들기」 창. 캐릭터는 이름, 세계관은 이름·화면 비율·기본 세계, 스토리는 이름·화면 비율.
+/// 스토리는 캐릭터를 고르지 않는다 — 마네킹은 0단계 기본값으로 서고, 몸은 스토리 안에서 정한다(명세 4단계 「장면」).
 struct NewSketchSheet: View {
   @Bindable var app: AppModel
   let tab: BookTab
   @State private var name = ""
   @State private var aspect: FrameAspect = .wide
-  @State private var characterID: String?
   @State private var worldID = World.builtIn[0].id
   @State private var error: String?
   @State private var working = false
   @Environment(\.dismiss) private var dismiss
-
-  private var characters: [SketchCard] { app.contents.characters }
 
   var body: some View {
     // 세계관은 기본 세계 그림까지 있어 11인치 세로에서 창보다 길 수 있다 — 넘치면 스크롤한다.
@@ -320,7 +303,11 @@ struct NewSketchSheet: View {
       field
       if tab != .characters { aspectPicker }
       if tab == .worlds { WorldPicker(selection: $worldID) }
-      if tab == .stories { characterPicker }
+      if tab == .stories {
+        Text("마네킹은 기본 몸(7등신 · 보통)으로 섭니다. 만든 뒤 구도 상태의 「몸」에서 등신·체형·과장·비율 프리셋을 고릅니다.")
+          .font(.caption).foregroundStyle(Theme.tertiaryText)
+          .fixedSize(horizontal: false, vertical: true)
+      }
       if let error {
         Text(error).font(.callout).foregroundStyle(Theme.danger)
       }
@@ -336,13 +323,11 @@ struct NewSketchSheet: View {
     .padding(28)
     .onAppear {
       if name.isEmpty { name = app.defaultName(for: tab) }
-      if characterID == nil { characterID = characters.first.flatMap(characterIDOf) }
     }
   }
 
   private var canCreate: Bool {
     !name.trimmingCharacters(in: .whitespaces).isEmpty
-      && (tab != .stories || characterID != nil)
   }
 
   private var field: some View {
@@ -404,71 +389,17 @@ struct NewSketchSheet: View {
     }
   }
 
-  private var characterPicker: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("캐릭터").font(.subheadline).foregroundStyle(Theme.secondaryText)
-      if characters.isEmpty {
-        Text("이 책에 캐릭터가 없습니다. 먼저 캐릭터 스케치를 만드세요.")
-          .font(.callout).foregroundStyle(Theme.secondaryText)
-      } else {
-        ScrollView(.horizontal) {
-          HStack(spacing: 12) {
-            ForEach(characters) { card in
-              let id = characterIDOf(card)
-              let selected = id != nil && id == characterID
-              Button {
-                characterID = id
-              } label: {
-                VStack(spacing: 6) {
-                  Color.clear
-                    .frame(width: 72, height: 90)
-                    .overlay {
-                      if let image = app.thumbnail(card.ref) {
-                        Image(uiImage: image).resizable().scaledToFill()
-                      } else {
-                        Theme.raised
-                      }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    .overlay(
-                      RoundedRectangle(cornerRadius: 4).strokeBorder(
-                        Color.white, lineWidth: selected ? 2 : 0))
-                  Text(card.name).font(.caption).lineLimit(1)
-                    .foregroundStyle(selected ? Theme.text : Theme.secondaryText)
-                    .frame(width: 80)
-                }
-              }
-              .buttonStyle(.plain)
-              .accessibilityLabel("캐릭터 \(card.name)")
-              .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-          }
-          .padding(2)
-        }
-        .scrollIndicators(.hidden)
-        Text("고른 캐릭터의 비율로 마네킹이 깔리고, 그 캐릭터의 장면으로 저장됩니다.")
-          .font(.caption).foregroundStyle(Theme.tertiaryText)
-      }
-    }
-  }
-
-  private func characterIDOf(_ card: SketchCard) -> String? {
-    if case .character(let id) = card.ref { return id }
-    return nil
-  }
-
   private func create() {
     guard canCreate, !working else { return }
     working = true
-    let (name, aspect, characterID, worldID) = (name, aspect, characterID, worldID)
+    let (name, aspect, worldID) = (name, aspect, worldID)
     Task {
       let failure: String? =
         switch tab {
         case .characters: await app.createCharacter(named: name)
         case .worlds:
           await app.createWorld(named: name, aspect: aspect, world: World.named(worldID))
-        case .stories:
-          await app.createStory(named: name, aspect: aspect, characterID: characterID ?? "")
+        case .stories: await app.createStory(named: name, aspect: aspect)
         case .references: nil
         }
       working = false

@@ -125,7 +125,7 @@ final class AppModel {
     return await saveLibrary(next) ? nil : "책을 고치지 못했습니다"
   }
 
-  /// 책과 그 안의 스케치(캐릭터와 그 장면, 세계관)를 모두 지운다. 교환 폴더에 추출한 파일은 건드리지 않는다.
+  /// 책과 그 안의 스케치(캐릭터·세계관·스토리)를 모두 지운다. 교환 폴더에 추출한 파일은 건드리지 않는다.
   func deleteBook(_ id: String) async {
     guard let book = library.book(id) else { return }
     var next = library
@@ -134,6 +134,7 @@ final class AppModel {
     guard await saveLibrary(next) else { return }
     for character in book.characterIDs { try? await store.deleteCharacter(character) }
     for world in book.worldIDs { try? await store.deleteWorld(world) }
+    for story in book.storyIDs { try? await store.deleteScene(story) }
     try? await references.store.deleteBook(id)
     await refreshCounts()
   }
@@ -257,45 +258,40 @@ final class AppModel {
     return nil
   }
 
-  /// 스토리 스케치는 고른 캐릭터의 장면으로 저장한다(장면 구조는 그대로).
+  /// 스토리 스케치는 캐릭터와 떨어져 `Stories/<id>/`에 저장한다(명세 4단계 「장면」). 마네킹 비율은 이 스토리가 지니고,
+  /// 처음 값은 `proportions`(주지 않으면 0단계 기본값)다 — 몸은 스토리 안의 「몸 ▾」에서 고친다.
   /// `motion`·`direction`은 참고 그림 속 자세로 시작할 때(명세 6단계 「이 자세로 시작하기」).
-  /// `startingPose`는 포즈 라이브러리 카드에서 시작할 때 — 그 자세와 시작 카메라로 열고, 카메라는 그 캐릭터의
-  /// 비율·체형·과장에 맞춘다.
+  /// `startingPose`는 포즈에서 시작할 때 — 그 자세와 시작 카메라로 열고, 카메라는 이 비율에 맞춘다.
   func createStory(
-    named name: String, aspect: FrameAspect, characterID: String,
+    named name: String, aspect: FrameAspect,
+    proportions: ProportionSet = .defaults(heads: Format.headsDefault),
     reference: ReferenceGuide? = nil, underlay: UnderlayFile? = nil, motion: Motion? = nil,
     direction: Double? = nil, startingPose: Motion? = nil
   ) async -> String? {
+    guard let book = currentBook else { return nil }
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
-    guard currentBook?.characterIDs.contains(characterID) == true else {
-      return "책 안의 캐릭터를 골라 주세요"
-    }
-    var scene = SceneDocument.new(name: name, characterID: characterID, aspect: aspect)
+    var scene = SceneDocument.new(name: name, aspect: aspect, proportions: proportions)
     if let motion { scene.settings.motion = motion }
     if let direction { scene.settings.direction = normalizedDegrees(direction) }
     if let startingPose {
-      let proportions =
-        await store.load(characterID)?.0.proportions ?? .defaults(heads: Format.headsDefault)
       scene.settings = .starting(startingPose, aspect: aspect, proportions: proportions)
     }
-    if let reference {
-      // 마네킹 크기에 맞춰 카메라를 물리므로 그 캐릭터의 비율이 있어야 한다.
-      let proportions =
-        await store.load(characterID)?.0.proportions ?? .defaults(heads: Format.headsDefault)
-      scene.settings.start(from: reference, proportions: proportions)
-    }
+    // 마네킹 크기에 맞춰 카메라를 물리므로 이 스토리의 비율로 잡는다.
+    if let reference { scene.settings.start(from: reference, proportions: proportions) }
     if let underlay { scene.underlay = ReferenceUnderlay(fileName: underlay.fileName) }
+    var next = library
+    next.addStory(scene.id, to: book.id)
+    guard await saveLibrary(next) else { return "스토리 스케치를 만들지 못했습니다" }
     do {
       if let underlay {
         try await store.writeUnderlay(
-          underlay.data, named: underlay.fileName,
-          for: .scene(characterID: characterID, id: scene.id))
+          underlay.data, named: underlay.fileName, for: .scene(scene.id))
       }
       try await store.saveScene(scene, layers: [:])
     } catch {
-      return "장면을 만들지 못했습니다: \(error.localizedDescription)"
+      return "스토리 스케치를 만들지 못했습니다: \(error.localizedDescription)"
     }
-    await open(.scene(characterID: characterID, id: scene.id))
+    await open(.scene(scene.id))
     return nil
   }
 
@@ -331,9 +327,9 @@ final class AppModel {
           try? await store.renameCharacter(new, to: old)
           return "이름을 바꾸지 못했습니다"
         }
-      case .scene(let characterID, let id):
+      case .scene(let id):
         guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
-        try await store.renameScene(characterID: characterID, id: id, to: name)
+        try await store.renameScene(id, to: name)
       case .world(let id):
         guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
         try await store.renameWorld(id, to: name)
@@ -349,12 +345,16 @@ final class AppModel {
     do {
       switch card.ref {
       case .character(let id):
+        // 설정화만 지운다 — 스토리 스케치는 캐릭터와 떨어져 있어 그대로 남는다.
         try await store.deleteCharacter(id)
         var next = library
         next.removeCharacter(id)
         await saveLibrary(next)
-      case .scene(let characterID, let id):
-        try await store.deleteScene(characterID: characterID, id: id)
+      case .scene(let id):
+        try await store.deleteScene(id)
+        var next = library
+        next.removeStory(id)
+        await saveLibrary(next)
       case .world(let id):
         try await store.deleteWorld(id)
         var next = library
@@ -366,14 +366,6 @@ final class AppModel {
     }
     thumbnails[card.ref] = nil
     await refreshContents()
-  }
-
-  /// 캐릭터를 지우면 함께 지워지는 장면 수.
-  func sceneCount(of characterID: String) -> Int {
-    contents.scenes.filter {
-      if case .scene(let owner, _) = $0.ref { return owner == characterID }
-      return false
-    }.count
   }
 
   // MARK: 편집 화면
@@ -489,9 +481,8 @@ final class AppModel {
         named: request.name, aspect: request.aspect, reference: request.guide, underlay: underlay)
     case .story:
       return await createStory(
-        named: request.name, aspect: request.aspect, characterID: request.characterID ?? "",
-        reference: request.guide, underlay: underlay, motion: request.motion,
-        direction: request.direction)
+        named: request.name, aspect: request.aspect, reference: request.guide, underlay: underlay,
+        motion: request.motion, direction: request.direction)
     }
   }
 
