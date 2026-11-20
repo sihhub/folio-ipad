@@ -3,33 +3,58 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 참고 그림 보기 화면 하나(명세 6단계 「구도 읽기」). 처음 열 때 구도를 읽어 그림 옆에 저장하고, 끌어 고친 값도 저장한다.
+/// 참고 스케치의 큰 그림 하나(명세 6단계 「참고 스케치」 표). 그 탭의 선을 겹치고 손으로 고친다. 고친 값은 그림 폴더에 저장하고,
+/// 닫을 때 카드의 선을 다시 그린다.
+/// - 캐릭터: 그림 속 사람 하나 — 그 사람 둘레를 크게 보이고 관절·등신 눈금을 고친다.
+/// - 세계관: 지평선·소실점을 고친다.
+/// - 스토리: 구도선 종류·지평선·주인공 자리를 고친다. 사람 뼈대는 보기만 한다(사람은 캐릭터 참고에서 고친다).
 @Observable
 final class ReferenceViewerModel: Identifiable {
   let image: ReferenceImage
   let bookID: String
+  let kind: ReferenceKind
+  /// 캐릭터: 고른 사람(`figures.json`의 순서).
+  let person: Int?
   @ObservationIgnored let store: ReferenceStore
-  /// 처음에는 썸네일, 큰 그림을 읽으면 바꾼다.
+  /// 큰 그림을 읽으면 바꾼다.
   private(set) var display: UIImage?
   private(set) var reading: CompositionReading?
   private(set) var isReading = false
   private(set) var failure: String?
   @ObservationIgnored private var saveTask: Task<Void, Never>?
-  /// 인물 읽기(명세 「캐릭터 그림 읽기」). 「인물」로 처음 바꿀 때 읽는다.
+  private(set) var figures: PictureFigures?
+  /// 캐릭터: 고른 사람의 인물 읽기(고치는 값).
   private(set) var pose: PoseReading?
-  private(set) var isReadingPose = false
-  /// 지금 관절에 가장 가까운 모션. 끌기를 마칠 때마다 다시 고른다 — 모션마다 마네킹을 세워 보므로 끄는 동안에는 쉰다.
+  /// 지금 관절에 가장 가까운 포즈. 끌기를 마칠 때마다 다시 고른다 — 모션마다 마네킹을 세워 보므로 끄는 동안에는 쉰다.
   private(set) var motionMatch: MotionMatch?
   @ObservationIgnored private var poseSaveTask: Task<Void, Never>?
+  /// 손으로 고친 적이 있는지 — 닫을 때 카드의 선을 다시 그린다.
+  private(set) var edited = false
+  /// 캐릭터: 크게 보일 자리(그림 비율). 여는 때의 사람 둘레로 정해 두고, 관절을 끌어도 움직이지 않는다.
+  let focus: CGRect?
 
   /// 보기 화면에 띄울 그림의 긴 변(px). 13인치 화면을 채우고도 남는다.
   static let displaySide = 2732
 
-  init(image: ReferenceImage, bookID: String, store: ReferenceStore, placeholder: UIImage?) {
+  init(
+    image: ReferenceImage, bookID: String, store: ReferenceStore, figures: PictureFigures?,
+    person: Int? = nil
+  ) {
     self.image = image
     self.bookID = bookID
     self.store = store
-    display = placeholder
+    kind = image.kind ?? .story
+    self.figures = figures
+    self.person = person
+    if let person, let figures, figures.figures.indices.contains(person) {
+      let box = figureCardBox(figures.figures[person].box, aspect: figures.aspect)
+      // 카드보다 조금 넓게 — 그림 밖으로 잘린 팔다리를 짐작해 찍을 자리를 남긴다.
+      focus = box.insetBy(dx: -box.width * 0.15, dy: -box.height * 0.1)
+        .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+      pose = figures.people[person]
+    } else {
+      focus = nil
+    }
   }
 
   var composition: ReadComposition? { reading?.current }
@@ -39,7 +64,9 @@ final class ReferenceViewerModel: Identifiable {
       failure = "그림 파일을 찾지 못했습니다"
       return
     }
-    let side = Self.displaySide
+    // 사람 둘레를 크게 보일 때는 그만큼 큰 그림이 있어야 흐리지 않다.
+    let fraction = focus.map { max($0.width, $0.height) } ?? 1
+    let side = min(Int(Double(Self.displaySide) / max(fraction, 0.25)), 4096)
     if let big = await Task.detached(
       priority: .userInitiated,
       operation: { () -> UIImage? in
@@ -48,6 +75,9 @@ final class ReferenceViewerModel: Identifiable {
     ).value {
       display = big
     }
+    rematch()
+    guard kind != .character else { return }
+    if figures == nil { figures = await store.figures(bookID: bookID, id: image.id) }
     if let saved = await store.reading(bookID: bookID, id: image.id) {
       reading = saved
       return
@@ -65,7 +95,7 @@ final class ReferenceViewerModel: Identifiable {
     saveSoon(delay: .zero)
   }
 
-  // MARK: 고치기
+  // MARK: 구도 고치기(세계관 · 스토리)
 
   /// 끄는 동안 — 화면만 바꾸고, 손을 떼면 `commit`으로 저장한다.
   func update(_ change: (inout ReadComposition) -> Void) {
@@ -75,14 +105,18 @@ final class ReferenceViewerModel: Identifiable {
     reading?.current = current
   }
 
-  func commit() { saveSoon() }
+  func commit() {
+    edited = true
+    saveSoon()
+  }
 
   func setGrid(_ grid: CompositionGrid) {
     update { $0.grid = grid }
     if reading?.hiddenOverlays.contains(.grid) == true { reading?.hiddenOverlays.remove(.grid) }
-    saveSoon()
+    commit()
   }
 
+  /// 겹침 켜고 끄기는 카드의 선과 상관없다(카드에는 늘 다 그린다).
   func toggle(_ overlay: ReferenceOverlay) {
     guard reading != nil else { return }
     if reading!.hiddenOverlays.contains(overlay) {
@@ -106,7 +140,7 @@ final class ReferenceViewerModel: Identifiable {
     if reading?.hiddenOverlays.contains(.perspective) == true {
       reading?.hiddenOverlays.remove(.perspective)
     }
-    saveSoon()
+    commit()
   }
 
   /// 「지평선 정하기」 — 찾지 못한 지평선을 가운데에 놓고 끌어 옮긴다.
@@ -117,7 +151,7 @@ final class ReferenceViewerModel: Identifiable {
     if reading?.hiddenOverlays.contains(.horizon) == true {
       reading?.hiddenOverlays.remove(.horizon)
     }
-    saveSoon()
+    commit()
   }
 
   /// 잘못 찾은 소실점을 모두 지운다. 건물 선은 남기되 소실점 쪽으로 늘이지 않는다.
@@ -126,14 +160,14 @@ final class ReferenceViewerModel: Identifiable {
       c.vanishingPoints = []
       c.buildingLines = c.buildingLines?.map { BuildingLine(a: $0.a, b: $0.b, vanishingPoint: nil) }
     }
-    saveSoon()
+    commit()
   }
 
   /// 「자동으로 되돌리기」 — 끌어 고친 값과 바꾼 구도선을 처음 읽은 값으로.
   func resetToDetected() {
     guard let detected = reading?.detected else { return }
     reading?.current = detected
-    saveSoon()
+    commit()
   }
 
   private func saveSoon(delay: Duration = .milliseconds(400)) {
@@ -157,28 +191,7 @@ final class ReferenceViewerModel: Identifiable {
     }
   }
 
-  // MARK: 캐릭터 그림 읽기
-
-  func loadPose() async {
-    guard pose == nil, !isReadingPose else { return }
-    if let saved = await store.pose(bookID: bookID, id: image.id) {
-      pose = saved
-      rematch()
-      return
-    }
-    guard let url = await store.originalURL(bookID: bookID, id: image.id) else { return }
-    isReadingPose = true
-    let read = await Task.detached(priority: .userInitiated) { PoseReader.read(imageAt: url) }
-      .value
-    isReadingPose = false
-    guard let read else {
-      failure = "인물을 읽지 못했습니다"
-      return
-    }
-    pose = read
-    rematch()
-    savePoseSoon(delay: .zero)
-  }
+  // MARK: 사람 고치기(캐릭터)
 
   /// 끄는 동안 — 화면만 바꾸고, 손을 떼면 `commitPose`로 저장한다.
   func updatePose(_ change: (inout PoseReading) -> Void) {
@@ -189,6 +202,7 @@ final class ReferenceViewerModel: Identifiable {
   }
 
   func commitPose() {
+    edited = true
     rematch()
     savePoseSoon()
   }
@@ -208,22 +222,9 @@ final class ReferenceViewerModel: Identifiable {
     commitPose()
   }
 
-  /// 구도 읽기가 짐작한 카메라 높이각·기울기로 마네킹을 보고, 잰 등신의 마네킹과 견준다.
+  /// 카드와 같은 계산(`PoseReading.motionMatch`)으로 가장 가까운 포즈를 고른다.
   private func rematch() {
-    guard let pose else {
-      motionMatch = nil
-      return
-    }
-    let c = reading?.current
-    let pitch = c.flatMap { c in c.horizon.map { cameraPitch(horizon: $0, lens: c.lens) } } ?? 0
-    let proportions =
-      pose.measurement.map { ProportionSet.measured($0).proportions }
-      ?? .defaults(heads: Format.headsDefault)
-    motionMatch =
-      motionMatches(
-        pose.joints, aspect: pose.aspect, pitch: pitch, roll: c?.horizon?.tilt ?? 0,
-        proportions: proportions
-      ).first
+    motionMatch = pose?.motionMatch()
   }
 
   private func savePoseSoon(delay: Duration = .milliseconds(400)) {
@@ -237,23 +238,15 @@ final class ReferenceViewerModel: Identifiable {
 
   private func savePoseNow() async {
     poseSaveTask?.cancel()
-    guard let pose else { return }
+    poseSaveTask = nil
+    guard let pose, let person, var figures else { return }
+    figures.update(person, to: pose)
+    self.figures = figures
     do {
-      try await store.savePose(pose, bookID: bookID, id: image.id)
+      try await store.saveFigures(figures, bookID: bookID, id: image.id)
     } catch {
-      failure = "읽은 인물을 저장하지 못했습니다"
+      failure = "고친 관절을 저장하지 못했습니다"
     }
-  }
-
-  /// 「이 자세로 시작하기」의 참고 구도: 읽은 구도에서 주인공 자리만 그림 속 사람 자리(머리 끝과 골반의 가운데 —
-  /// 마네킹을 바라보는 점과 같은 곳)로 바꾼다. 그래야 마네킹이 그림 속 사람이 선 자리에 선다.
-  var poseGuide: ReferenceGuide? {
-    guard var guide, let pose else { return nil }
-    let top = pose.marks[.headTop] ?? pose.joints[.nose]
-    if let top, let root = pose.joints[.root] {
-      guide.composition.subject = CGPoint(x: (top.x + root.x) / 2, y: (top.y + root.y) / 2)
-    }
-    return guide
   }
 
   // MARK: 이 구도로 시작하기
@@ -262,7 +255,10 @@ final class ReferenceViewerModel: Identifiable {
   var guide: ReferenceGuide? {
     guard let reading else { return nil }
     var shows = Set(ReferenceOverlay.allCases).subtracting(reading.hiddenOverlays)
-    shows.remove(.grid)
+    shows.subtract([.grid, .people])
     return ReferenceGuide(name: image.name, composition: reading.current, shows: shows)
   }
+
+  /// 스토리: 그림에 사람이 있으면 가장 큰 사람의 가장 가까운 포즈로 마네킹을 세운다(명세 「이 구도로 시작하기」).
+  var startingPose: DrawnFigure? { kind == .story ? figures?.figures.first : nil }
 }

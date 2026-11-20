@@ -596,8 +596,7 @@ func estimatedMarks(_ joints: [PoseJoint: CGPoint], aspect: Double, heads: Doubl
   }
   guard let nose = joints[.nose]?.y, let ankle = y(.leftAnkle, .rightAnkle) else { return [:] }
   let s = ankle - nose
-  let xs = joints.values.map(\.x)
-  let left = max((xs.min() ?? 0.5) - 0.08 / aspect, 0.03)
+  let left = markColumn(joints, aspect: aspect)
   var marks: [HeightMark: CGPoint] = [
     .headTop: CGPoint(x: left, y: nose + topRatio * s),
     .chin: CGPoint(x: left, y: nose + chinRatio * s),
@@ -607,6 +606,15 @@ func estimatedMarks(_ joints: [PoseJoint: CGPoint], aspect: Double, heads: Doubl
   if let v = y(.leftHip, .rightHip) { marks[.crotch] = CGPoint(x: left, y: v) }
   if let v = y(.leftKnee, .rightKnee) { marks[.knee] = CGPoint(x: left, y: v) }
   return marks
+}
+
+/// 표시 점을 세로로 줄 세울 자리: 몸 왼쪽(화면)에 몸 높이의 12%만큼 띄운다. 작은 사람도 카드(몸 둘레 20% 여백)
+/// 안에 눈금이 들어오게 그림이 아니라 몸 크기에 견준다.
+private func markColumn(_ joints: [PoseJoint: CGPoint], aspect: Double) -> Double {
+  let xs = joints.values.map(\.x)
+  let ys = joints.values.map(\.y)
+  let height = (ys.max() ?? 0) - (ys.min() ?? 0)
+  return max((xs.min() ?? 0.5) - 0.12 * height / aspect, 0.01)
 }
 
 /// 짐작한 등신으로 놓은 표시 점. 머리 단위는 그림의 코~목(몸 축 성분)을 그 등신 마네킹의 코~목으로 나눈 것이다.
@@ -619,8 +627,7 @@ private func scaledMarks(_ joints: [PoseJoint: CGPoint], aspect: Double, heads: 
   let row = HeadsTable.shared.row(ratio: body.length / body.head)
   let unit = body.head / row.head
   let top = nose.y - row.top * unit
-  let xs = joints.values.map(\.x)
-  let left = max((xs.min() ?? 0.5) - 0.08 / aspect, 0.03)
+  let left = markColumn(joints, aspect: aspect)
   func y(_ a: PoseJoint, _ b: PoseJoint) -> Double? {
     switch (joints[a], joints[b]) {
     case (let p?, let q?): (p.y + q.y) / 2

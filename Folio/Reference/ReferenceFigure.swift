@@ -1,19 +1,43 @@
 import FolioCore
 import SwiftUI
 
-// 참고 그림 보기 화면의 「인물」 겹침(명세 6단계 「캐릭터 그림 읽기」): 자세 뼈대 · 행동선 · 등신 재기.
+// 참고 스케치 큰 그림의 사람 겹침(명세 6단계 「캐릭터 그림 읽기」): 자세 뼈대 · 행동선 · 등신 재기.
 
-/// 좌우를 다른 빛으로 갈라 그림 속 사람의 왼쪽·오른쪽을 헷갈리지 않게 한다.
+/// 좌우를 다른 빛으로 갈라 그림 속 사람의 왼쪽·오른쪽을 헷갈리지 않게 한다(카드 그림과 같은 빛).
 enum FigureColors {
-  static let left = Color(red: 0.42, green: 0.74, blue: 1)
-  static let right = Color(red: 1, green: 0.56, blue: 0.62)
-  static let center = Color.white
-  /// 행동선은 장면 가이드의 행동선과 같은 빨간 색연필 빛.
-  static let action = Color(
-    red: GuideInk.pencilRed.0, green: GuideInk.pencilRed.1, blue: GuideInk.pencilRed.2)
+  static let action = ReferenceInk.color(ReferenceInk.action)
 
-  static func of(_ joint: PoseJoint) -> Color {
-    joint.isLeft ? left : joint.isRight ? right : center
+  static func of(_ joint: PoseJoint) -> Color { ReferenceInk.color(ReferenceInk.of(joint)) }
+
+  static func bone(_ a: PoseJoint, _ b: PoseJoint) -> Color {
+    ReferenceInk.color(ReferenceInk.bone(a, b))
+  }
+}
+
+/// 스토리 참고의 사람 뼈대 — 보기만 한다(찾은 관절과 손으로 옮긴 관절만).
+struct PeopleOverlayCanvas: View {
+  let figures: [DrawnFigure]
+  let imageRect: CGRect
+
+  var body: some View {
+    Canvas { ctx, _ in
+      let map = ReferenceMapping(rect: imageRect)
+      for figure in figures {
+        for (a, b) in PoseJoint.bones {
+          guard let p = figure.joints[a], let q = figure.joints[b] else { continue }
+          var path = Path()
+          path.move(to: map.view(p))
+          path.addLine(to: map.view(q))
+          ctx.stroke(
+            path, with: .color(.black.opacity(0.45)),
+            style: SwiftUI.StrokeStyle(lineWidth: 4.5, lineCap: .round))
+          ctx.stroke(
+            path, with: .color(FigureColors.bone(a, b).opacity(0.9)),
+            style: SwiftUI.StrokeStyle(lineWidth: 2.5, lineCap: .round))
+        }
+      }
+    }
+    .allowsHitTesting(false)
   }
 }
 
@@ -43,11 +67,7 @@ struct FigureOverlayCanvas: View {
           var path = Path()
           path.move(to: map.view(p))
           path.addLine(to: map.view(q))
-          // 한쪽 팔다리면 그쪽 빛, 몸통(목·골반을 잇는 뼈)은 흰빛.
-          let side =
-            a.isLeft || b.isLeft
-            ? FigureColors.left : a.isRight || b.isRight ? FigureColors.right : FigureColors.center
-          stroke(path, side.opacity(0.9), width: 2.5)
+          stroke(path, FigureColors.bone(a, b).opacity(0.9), width: 2.5)
         }
       }
       if pose.shows(.actionLine) {

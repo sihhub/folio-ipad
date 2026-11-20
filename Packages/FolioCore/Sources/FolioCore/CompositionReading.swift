@@ -127,7 +127,8 @@ public struct GridScore: Codable, Equatable, Sendable {
 
 /// 참고 그림 겹침 — 각각 켜고 끈다.
 public enum ReferenceOverlay: String, CaseIterable, Codable, Sendable {
-  case grid, horizon, perspective, buildings, subject
+  /// 사람 뼈대는 스토리 참고 스케치에서만 겹친다(새 스케치의 참고 구도에는 긋지 않는다).
+  case grid, horizon, perspective, buildings, subject, people
 
   public var label: String {
     switch self {
@@ -136,6 +137,16 @@ public enum ReferenceOverlay: String, CaseIterable, Codable, Sendable {
     case .perspective: "소실점"
     case .buildings: "건물 선"
     case .subject: "주인공 자리"
+    case .people: "사람 뼈대"
+    }
+  }
+
+  /// 그 탭의 참고 스케치에 겹치는 선(명세 「참고 스케치」 표).
+  public static func shown(in kind: ReferenceKind) -> [ReferenceOverlay] {
+    switch kind {
+    case .character: []
+    case .world: [.horizon, .perspective, .buildings]
+    case .story: [.grid, .horizon, .subject, .people]
     }
   }
 }

@@ -8,13 +8,11 @@ struct ReferenceStartRequest: Sendable {
   var kind: Kind
   var name: String
   var aspect: FrameAspect
-  /// 스토리 스케치의 캐릭터.
-  var characterID: String?
   var includesUnderlay: Bool
   var guide: ReferenceGuide
   var bookID: String
   var referenceID: String
-  /// 「이 자세로 시작하기」의 모션과 카메라 방향.
+  /// 스토리: 가장 큰 사람의 가장 가까운 포즈와 그렇게 보이는 방향.
   var motion: Motion?
   var direction: Double?
 }
@@ -26,33 +24,33 @@ enum ReferenceAction: Sendable {
   case character(name: String, proportions: ProportionSet)
 }
 
-/// 세계관·스토리 스케치 가운데 고르고(스토리는 캐릭터도), 이름·화면 비율·밑깔림을 정한다.
-/// `pose`가 있으면 「이 자세로 시작하기」 — 스토리 스케치만 만든다.
+/// 이름·화면 비율·밑깔림을 정해 그 탭의 새 스케치를 만든다 — 세계관 참고는 세계관 스케치, 스토리 참고는 스토리 스케치.
+/// 다른 탭의 스케치는 만들지 않는다.
 struct StartFromReferenceSheet: View {
-  @Bindable var app: AppModel
   let image: ReferenceImage
   let bookID: String
+  let kind: ReferenceKind
   let guide: ReferenceGuide
-  var pose: MotionMatch?
+  /// 스토리: 그림 속 가장 큰 사람(마네킹을 그 포즈로 세운다).
+  var pose: DrawnFigure?
   let onStart: (ReferenceStartRequest) -> Void
-  @State private var kind = ReferenceStartRequest.Kind.world
   @State private var name = ""
   @State private var aspect = FrameAspect.wide
-  @State private var characterID: String?
   @State private var underlay = false
   @Environment(\.dismiss) private var dismiss
 
-  private var characters: [SketchCard] { app.contents.characters }
+  private var isWorld: Bool { kind == .world }
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
-        Text(pose == nil ? "이 구도로 시작하기" : "이 자세로 시작하기").font(.title2.weight(.bold))
-          .foregroundStyle(Theme.text)
-        if pose == nil { kindPicker }
+        VStack(alignment: .leading, spacing: 6) {
+          Text("이 구도로 시작하기").font(.title2.weight(.bold)).foregroundStyle(Theme.text)
+          Text(isWorld ? "새 세계관 스케치를 만듭니다." : "새 스토리 스케치를 만듭니다.")
+            .font(.subheadline).foregroundStyle(Theme.secondaryText)
+        }
         field
         aspectPicker
-        if kind == .story { characterPicker }
         carried
         Toggle(isOn: $underlay) {
           VStack(alignment: .leading, spacing: 3) {
@@ -67,33 +65,19 @@ struct StartFromReferenceSheet: View {
             .buttonStyle(PillButtonStyle())
           Button("만들기") { start() }
             .buttonStyle(PillButtonStyle(prominent: true))
-            .disabled(!canStart)
+            .disabled(SceneDocument.cleanedName(name) == nil)
         }
       }
       .padding(28)
     }
     .frame(width: 580)
-    .frame(minHeight: 560)
+    .frame(minHeight: 480)
     .background(Theme.surface)
     .presentationBackground(Theme.surface)
     .onAppear {
       if name.isEmpty { name = image.name }
-      if pose != nil { kind = .story }
       aspect = .nearest(to: image.aspect)
-      if characterID == nil { characterID = characters.first.flatMap(characterIDOf) }
     }
-  }
-
-  private var canStart: Bool {
-    SceneDocument.cleanedName(name) != nil && (kind == .world || characterID != nil)
-  }
-
-  private var kindPicker: some View {
-    Picker("만들 스케치", selection: $kind) {
-      Text("세계관 스케치").tag(ReferenceStartRequest.Kind.world)
-      Text("스토리 스케치").tag(ReferenceStartRequest.Kind.story)
-    }
-    .pickerStyle(.segmented)
   }
 
   private var field: some View {
@@ -135,48 +119,14 @@ struct StartFromReferenceSheet: View {
     }
   }
 
-  private var characterPicker: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("캐릭터").font(.subheadline).foregroundStyle(Theme.secondaryText)
-      if characters.isEmpty {
-        Text("이 책에 캐릭터가 없습니다. 먼저 캐릭터 스케치를 만드세요.")
-          .font(.callout).foregroundStyle(Theme.secondaryText)
-      } else {
-        ScrollView(.horizontal) {
-          HStack(spacing: 8) {
-            ForEach(characters) { card in
-              let id = characterIDOf(card)
-              let selected = id != nil && id == characterID
-              Button {
-                characterID = id
-              } label: {
-                Text(card.name).font(.subheadline.weight(.semibold))
-                  .foregroundStyle(selected ? Color.black : Theme.secondaryText)
-                  .padding(.horizontal, 14)
-                  .frame(height: 36)
-                  .background(Capsule().fill(selected ? Color.white : Theme.raised))
-                  .contentShape(Capsule())
-              }
-              .buttonStyle(.plain)
-              .accessibilityLabel("캐릭터 \(card.name)")
-              .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-          }
-        }
-        .scrollIndicators(.hidden)
-      }
-    }
-  }
-
   /// 새 스케치에 깔리는 것을 미리 보인다.
   private var carried: some View {
     let c = guide.composition
     var parts = ["구도선 \(c.grid.label)"]
     // 세계관 스케치는 읽은 소실점으로 원근 격자(명세 5단계)를 깐다. 못 찾았으면 처음 격자라고 알린다.
-    let worldGrid = kind == .world ? PerspectiveGrid(reading: c, canvas: aspect) : nil
-    if kind == .world {
+    if isWorld {
       parts.append(
-        worldGrid.map { "원근 격자(읽은 소실점, \($0.kind.label) 투시)" }
+        PerspectiveGrid(reading: c, canvas: aspect).map { "원근 격자(읽은 소실점, \($0.kind.label) 투시)" }
           ?? "원근 격자(소실점을 찾지 못해 처음 격자)")
     } else {
       if guide.shows.contains(.horizon), c.horizon != nil { parts.append("지평선") }
@@ -188,34 +138,31 @@ struct StartFromReferenceSheet: View {
     if guide.shows.contains(.subject) { parts.append("주인공 자리") }
     let tilt = Int((c.horizon?.tilt ?? 0).rounded())
     return VStack(alignment: .leading, spacing: 4) {
-      if let pose {
-        Text("자세").font(.subheadline).foregroundStyle(Theme.secondaryText)
-        Text("가장 가까운 모션 \(pose.motion.label) · 방향 \(Int(pose.direction.rounded()))°")
-          .font(.callout).foregroundStyle(Theme.text)
-          .padding(.bottom, 6)
-      }
       Text("가이드에 깔리는 것").font(.subheadline).foregroundStyle(Theme.secondaryText)
       Text(parts.joined(separator: " · ")).font(.callout).foregroundStyle(Theme.text)
-      if kind == .story {
-        let place = pose == nil ? "주인공 자리에 마네킹" : "그림 속 사람 자리에 마네킹"
-        Text("카메라 처음 값: \(c.angle.label) · \(c.lens.label) · 기울기 \(tilt)° · \(place)")
+      if !isWorld {
+        Text("카메라 처음 값: \(c.angle.label) · \(c.lens.label) · 기울기 \(tilt)° · 주인공 자리에 마네킹")
           .font(.callout).foregroundStyle(Theme.text)
+        Text(
+          pose.map {
+            "마네킹 자세: 그림 속 가장 큰 사람에 가장 가까운 \($0.motion.label) · 방향 \(Int($0.direction.rounded()))°"
+          }
+            ?? "마네킹 자세: 그림에서 사람을 찾지 못해 기본 자세"
+        )
+        .font(.callout).foregroundStyle(Theme.text)
+        Text("마네킹 비율은 기본값으로 서고, 스토리 안의 「몸 ▾」에서 고칩니다.")
+          .font(.caption).foregroundStyle(Theme.tertiaryText)
       }
     }
   }
 
-  private func characterIDOf(_ card: SketchCard) -> String? {
-    if case .character(let id) = card.ref { return id }
-    return nil
-  }
-
   private func start() {
-    guard canStart else { return }
+    guard SceneDocument.cleanedName(name) != nil else { return }
     onStart(
       ReferenceStartRequest(
-        kind: kind, name: name, aspect: aspect, characterID: kind == .story ? characterID : nil,
-        includesUnderlay: underlay, guide: guide, bookID: bookID, referenceID: image.id,
-        motion: pose?.motion, direction: pose?.direction))
+        kind: isWorld ? .world : .story, name: name, aspect: aspect, includesUnderlay: underlay,
+        guide: guide, bookID: bookID, referenceID: image.id,
+        motion: isWorld ? nil : pose?.motion, direction: isWorld ? nil : pose?.direction))
     dismiss()
   }
 }
