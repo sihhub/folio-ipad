@@ -35,8 +35,11 @@ nonisolated enum ReferenceReader {
       let handler = VNImageRequestHandler(cgImage: image, options: [:])
       // 하나가 실패해도(시뮬레이터에서 분류가 안 될 수 있다) 나머지로 읽는다.
       for request in requests { try? handler.perform([request]) }
-      people = (pose.results ?? []).map(person)
-      for observation in classify.results ?? [] {
+      people = (pose.results ?? simulatorVision(VNHumanBodyPoseObservation.self, for: url) ?? [])
+        .map(person)
+      for observation in classify.results
+        ?? simulatorVision(VNClassificationObservation.self, for: url) ?? []
+      {
         labels[observation.identifier] = Double(observation.confidence)
       }
     }
@@ -47,7 +50,7 @@ nonisolated enum ReferenceReader {
     let figures = needsPeople ? PictureFigures(people: people, aspect: aspect) : nil
     let reading =
       !hasReading && (sorted == .world || sorted == .story)
-      ? CompositionReader.read(image) : nil
+      ? CompositionReader.read(image, source: url) : nil
     return Result(kind: sorted, figures: figures, reading: reading)
   }
 

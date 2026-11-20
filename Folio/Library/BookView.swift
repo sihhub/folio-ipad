@@ -11,7 +11,7 @@ struct BookView: View {
   @State private var deleting: SketchCard?
   @State private var pending: SketchRef?
   /// 탭마다 참고 스케치를 보는지 — 탭을 오가도 탭마다 기억한다.
-  @State private var showsReferences: Set<BookTab> = []
+  @State private var showsReferences: Set<BookTab> = demoShowsReferences()
 
   private var showingReferences: Bool { showsReferences.contains(app.tab) }
 

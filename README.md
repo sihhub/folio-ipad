@@ -28,6 +28,10 @@ open Folio.xcodeproj   # Xcode에서 열기
 - 시뮬레이터에는 펜슬이 없다. DEBUG 빌드를 `-demo` 인자로 실행하면 같은 엔진 경로로 시연 획을 그리고,
   `-demoExport`를 더하면 앱 문서 폴더의 `DemoExport/`에 칸별 PNG를 추출한다.
   `-demoProportions`는 손잡이 끌기·숫자·프리셋·추출·불러오기·옛 문서 열기를 같은 모델 경로로 돌려 `DemoExport/proportions-report.txt`에 남긴다.
+- `./scripts/sim-shots.sh`는 시뮬레이터에서 손대지 않고 화면을 찍는다 — `setup <그림 폴더>`로 그림을 담고 읽힌 뒤,
+  `shot <이름> -demoLandscape -demoReferences -demoTab character …`처럼 화면을 골라 찍는다. 쓰는 법은 스크립트 머리 주석에 있다.
+  시뮬레이터는 Vision 사람 뼈대·그림 분류를 돌리지 못해, `setup`이 같은 그림을 Mac에서 읽어(`scripts/sim-vision.swift`) 넣어 두고
+  Debug 시뮬레이터 앱만 그것을 쓴다.
 
 ## iPad에 설치 (무료 Apple ID)
 

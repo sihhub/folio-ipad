@@ -4,19 +4,29 @@
 
   /// 편집 화면 자체 검사(`-demoUndo`·`-demoPencil`·`-demoProportions`·장면 인자 …)는 시뮬레이터에 펜슬이 없어
   /// 실행 인자로 고른다. 책을 거치지 않고 편집 화면으로 바로 들어간다.
+  /// 화면 시연(`ScreenDemo`: 책·탭·참고 스케치·큰 그림)도 여기서 고른다. 가로로 세우기와 준비 신호는 둘 다에 쓴다.
   func runDemo(_ app: AppModel) async {
     let args = CommandLine.arguments
+    let screen = ScreenDemo.current
+    await screen?.rotateToLandscape()
     guard let editor = app.editor else { return }
     let editorDemos = [
       "-demoProportions", "-demoProportionsHandles", "-demoProportionsDrag",
       "-demoProportionsScene", "-demoSceneFraming", "-demoEmptyScenes", "-demoSceneSetup",
       "-demoScene", "-demoUndo", "-demoPencil", "-demo",
     ]
-    guard args.contains(where: editorDemos.contains) else { return }
+    guard args.contains(where: editorDemos.contains) else {
+      await screen?.run(app)
+      return
+    }
     // 이전처럼 캐릭터 하나를 열어 둔 채로 시작한다(`-demo`·`-demoScene`은 지금 캐릭터에 그린다).
     await editor.open(.character("캐릭터1"))
     app.route = .editor(bookID: nil)
     await runEditorDemo(editor, args)
+    if let screen {
+      await screen.settle()
+      screen.signalReady(["화면: 편집 화면 시연"])
+    }
   }
 
   private func runEditorDemo(_ m: EditorModel, _ args: [String]) async {

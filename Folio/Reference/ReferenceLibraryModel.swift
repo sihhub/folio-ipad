@@ -408,3 +408,12 @@ nonisolated enum ReferencePreparer {
     }
   }
 }
+
+#if DEBUG
+  extension ReferenceLibraryModel {
+    /// 시연 화면(`ScreenDemo`)이 찍어도 되는지: 참고 스케치를 열었고, 저장된 결과를 다 봤고, 읽을 그림이 남지 않았다.
+    var demoSettled: Bool {
+      readingKind != nil && activeReads == 0 && queue.isEmpty && examined.count == images.count
+    }
+  }
+#endif
