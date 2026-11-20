@@ -434,9 +434,7 @@ private struct ReferenceHandles: View {
 
   var body: some View {
     ZStack {
-      Color.clear
-        .contentShape(Rectangle())
-        .gesture(dragGesture)
+      HandleDragArea(grab: grab, move: move, release: release)
       ForEach(Array(spots.enumerated()), id: \.offset) { _, spot in
         handleView(spot)
           .position(spot.point)
@@ -500,33 +498,32 @@ private struct ReferenceHandles: View {
   /// 손잡이를 잡는 거리(pt). 손가락 끝보다 조금 크게 둔다.
   private static let grabRadius: CGFloat = 34
 
-  private var dragGesture: some Gesture {
-    DragGesture(minimumDistance: 0, coordinateSpace: .local)
-      .onChanged { value in
-        if drag == nil {
-          let start = value.startLocation
-          guard
-            let spot = spots.min(by: {
-              hypot($0.point.x - start.x, $0.point.y - start.y)
-                < hypot($1.point.x - start.x, $1.point.y - start.y)
-            }), hypot(spot.point.x - start.x, spot.point.y - start.y) <= Self.grabRadius
-          else { return }
-          // 테두리에 붙인 손잡이는 손가락 자리로 바로 옮긴다 — 화면 밖 먼 점에서 조금씩 끌어올 수 없어서.
-          let offset =
-            spot.atEdge
-            ? .zero : CGSize(width: spot.point.x - start.x, height: spot.point.y - start.y)
-          drag = Drag(handle: spot.handle, offset: offset)
-        }
-        guard let drag else { return }
-        let p = CGPoint(
-          x: value.location.x + drag.offset.width, y: value.location.y + drag.offset.height)
-        apply(drag.handle, at: p)
-      }
-      .onEnded { _ in
-        guard drag != nil else { return }
-        drag = nil
-        model.commit()
-      }
+  private func grab(at start: CGPoint) -> Bool {
+    guard
+      let spot = spots.min(by: {
+        hypot($0.point.x - start.x, $0.point.y - start.y)
+          < hypot($1.point.x - start.x, $1.point.y - start.y)
+      }), hypot(spot.point.x - start.x, spot.point.y - start.y) <= Self.grabRadius
+    else { return false }
+    // 테두리에 붙인 손잡이는 손가락 자리로 바로 옮긴다 — 화면 밖 먼 점에서 조금씩 끌어올 수 없어서.
+    let offset =
+      spot.atEdge
+      ? .zero : CGSize(width: spot.point.x - start.x, height: spot.point.y - start.y)
+    drag = Drag(handle: spot.handle, offset: offset)
+    return true
+  }
+
+  private func move(to location: CGPoint) {
+    guard let drag else { return }
+    apply(
+      drag.handle,
+      at: CGPoint(x: location.x + drag.offset.width, y: location.y + drag.offset.height))
+  }
+
+  private func release() {
+    guard drag != nil else { return }
+    drag = nil
+    model.commit()
   }
 
   private func apply(_ handle: Handle, at p: CGPoint) {
