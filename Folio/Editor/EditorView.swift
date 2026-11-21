@@ -212,12 +212,11 @@ struct EditorScreen: View {
         .padding(.bottom, EditorLayout.edge)
         .transition(.move(edge: .bottom).combined(with: .opacity))
       }
-      // 닫힌 올가미 옆의 작은 막대(명세 9단계 「올가미 지우기」).
+      // 닫힌 올가미 옆의 작은 막대(명세 9·10단계).
       .overlay {
         if mode == .drawing, model.lasso != nil, let frame = model.lassoFrame {
           GeometryReader { geo in
-            LassoBar(model: model)
-              .position(LassoBar.center(beside: frame, in: geo.size))
+            LassoBar(model: model, frame: frame, area: geo.size)
           }
           .transition(.opacity)
         }
@@ -404,7 +403,7 @@ private struct PencilLine: View {
         switch model.tool {
         case .brush: ("그립니다", "pencil.tip")
         case .eraser: ("지웁니다", "eraser")
-        case .lasso: ("지울 곳을 둘러 그립니다", "lasso")
+        case .lasso: ("올가미를 두릅니다", "lasso")
         }
       let text =
         "\(who) \(action)"
@@ -423,13 +422,38 @@ private struct PencilLine: View {
     let mode = model.mode
     let drawing = mode == .drawing
     VStack(spacing: 6) {
-      Label(line.text, systemImage: line.icon)
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(drawing ? Theme.text : Color.black)
-        .padding(.horizontal, 14)
-        .frame(height: 30)
-        .background(Capsule().fill(drawing ? Theme.surface.opacity(0.92) : Theme.signal))
-        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+      HStack(spacing: 8) {
+        Label(line.text, systemImage: line.icon)
+          .font(.footnote.weight(.medium))
+          .foregroundStyle(drawing ? Theme.text : Color.black)
+          .padding(.horizontal, 14)
+          .frame(height: 30)
+          .background(Capsule().fill(drawing ? Theme.surface.opacity(0.92) : Theme.signal))
+          .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+          .allowsHitTesting(false)
+        // 칠할 영역이 있는 동안(명세 10단계): 「영역 안에만 그립니다」와 「풀기」. 이 단추만 눌린다.
+        if drawing, model.paintRegion != nil {
+          HStack(spacing: 8) {
+            Label("영역 안에만 그립니다", systemImage: "square.dashed")
+              .font(.footnote.weight(.medium))
+              .foregroundStyle(Theme.text)
+            Button("풀기") { model.releaseRegion() }
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(Color.black)
+              .padding(.horizontal, 12)
+              .frame(height: 24)
+              .background(Capsule().fill(Color.white))
+              .contentShape(Capsule())
+              .buttonStyle(.plain)
+          }
+          .padding(.leading, 14)
+          .padding(.trailing, 3)
+          .frame(height: 30)
+          .background(Capsule().fill(Theme.surface.opacity(0.92)))
+          .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+          .transition(.opacity)
+        }
+      }
       if mode == .framing || mode == .placing, showsGestureHint {
         Text(gestureHint)
           .font(.caption.weight(.medium))
@@ -438,10 +462,11 @@ private struct PencilLine: View {
           .padding(.vertical, 5)
           .floatingPanel(cornerRadius: 14)
           .transition(.opacity)
+          .allowsHitTesting(false)
       }
     }
-    .allowsHitTesting(false)
     .animation(.easeInOut(duration: 0.25), value: line.text)
+    .animation(.easeInOut(duration: 0.25), value: model.paintRegion != nil)
     .task(id: mode) {
       guard mode == .framing || mode == .placing else {
         showsGestureHint = false
@@ -497,6 +522,10 @@ private struct TopBarTools: View {
         }
         Toggle(isOn: $model.fingerDrawing) {
           Label("손가락으로 그리기", systemImage: "hand.draw")
+        }
+        // 펜슬을 떼지 않고 멈추면 반듯한 모양으로 바꾼다(명세 10단계).
+        Toggle(isOn: $model.shapeSnapping) {
+          Label("모양 그리기", systemImage: "square.on.circle")
         }
         if let design = model.design {
           // 기초선만 다시 깐다 — 그린 그림은 그대로다(명세 8단계).

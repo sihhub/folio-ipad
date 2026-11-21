@@ -27,6 +27,8 @@ public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var underlay: ReferenceUnderlay?
   /// 2D 원근 격자(명세 5단계 「원근 격자」). 3D 세계로 구도를 잡지 않은 문서에만 깐다 — nil이면 처음 격자.
   public var perspective: PerspectiveGrid?
+  /// 좌우 대칭 축의 x(캔버스 px, 명세 10단계 「좌우 대칭」). 축 위쪽 손잡이로 옮긴다. 없던 문서는 nil — 캔버스 가운데다.
+  public var mirrorX: Double?
 
   public init(
     id: String, name: String, aspect: FrameAspect, composition: CompositionGrid = .thirds,

@@ -60,10 +60,22 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
   /// 그림에 닿아 있는 손가락·펜슬(먼저 닿은 둘)과 그 직전 자리(캔버스 px).
   private var placeTouches: [UITouch] = []
   private var placeLast: [ObjectIdentifier: CGPoint] = [:]
-  /// 올가미 지우기: 두르는 중인 점(캔버스 px, 반올림하지 않는다)과 그 펜슬.
+  /// 올가미: 두르는 중인 점(캔버스 px, 반올림하지 않는다)과 그 펜슬.
   private let lassoView = LassoOverlayView(frame: .zero)
   private var lassoTouch: UITouch?
   private var liveLasso = Lasso()
+  /// 그리기 도우미(명세 10단계): 칠할 영역의 움직이는 점선, 좌우 대칭 축과 (미술·장면) 축 손잡이.
+  private let regionView = RegionOverlayView(frame: .zero)
+  private let mirrorView = MirrorAxisView(frame: .zero)
+  /// 대칭 축 손잡이를 잡은 펜슬·손가락.
+  private var axisTouch: UITouch?
+  /// 모양 그리기: 펜슬이 이 자리(뷰 pt)에 머문 채 `holdDelay`가 지나면 획을 모양으로 바꾼다.
+  private var holdAnchor: CGPoint = .zero
+  private var holdDeadline: ContinuousClock.Instant?
+  private var holdTask: Task<Void, Never>?
+  static let holdDelay: Duration = .milliseconds(500)
+  /// 이만큼(화면 pt) 안에서 떨리는 것은 멈춘 것으로 본다 — 펜슬을 대고 있으면 손이 조금씩 떨린다.
+  static let holdSlop: CGFloat = 3
 
   private var displayLink: CADisplayLink?
   private var needsRedraw = false
@@ -108,6 +120,8 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       g.isEnabled = false
       addGestureRecognizer(g)
     }
+    addSubview(mirrorView)
+    addSubview(regionView)
     addSubview(handleView)
     addSubview(placementView)
     addSubview(lassoView)
@@ -127,6 +141,8 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     handleView.frame = bounds
     placementView.frame = bounds
     lassoView.frame = bounds
+    regionView.frame = bounds
+    mirrorView.frame = bounds
     if !fitted, bounds.width > 0, bounds.height > 0 {
       fit()
       fitted = true
@@ -179,13 +195,50 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     updateHandles()
   }
 
-  /// 손잡이·떠 있는 그림·올가미를 지금 비율·확대에 맞춰 다시 놓는다. 비율 상태가 아니거나 장면이면 손잡이를 숨긴다.
+  /// 손잡이·떠 있는 그림·올가미·칠할 영역·대칭 축을 지금 비율·확대에 맞춰 다시 놓는다. 비율 상태가 아니거나 장면이면
+  /// 손잡이를 숨긴다.
   func updateHandles() {
     handleView.update(
       proportions: model.editsProportions ? model.character.proportions : nil,
       active: handleDrag?.handle, transform: viewTransform)
     updatePlacement()
     updateLasso()
+    updateRegion()
+    updateMirror()
+  }
+
+  /// 칠할 영역의 둘레. 그리기 상태에서만 보인다.
+  func updateRegion() {
+    guard let region = model.paintRegion, model.mode == .drawing, region.points.count >= 3 else {
+      regionView.clear()
+      return
+    }
+    regionView.show(region.points.map(viewPoint(fromCanvas:)))
+  }
+
+  /// 대칭 축(그리기 상태에서 켰을 때만). 미술·장면은 축 위쪽에 손잡이.
+  func updateMirror() {
+    guard model.mirrorEnabled, model.mode == .drawing else {
+      mirrorView.clear()
+      return
+    }
+    let height = model.renderer.canvasSize.height
+    mirrorView.show(
+      xs: model.mirrorAxes.map { viewPoint(fromCanvas: CGPoint(x: $0, y: 0)).x },
+      top: viewPoint(fromCanvas: .zero).y,
+      bottom: viewPoint(fromCanvas: CGPoint(x: 0, y: height)).y, knobAt: mirrorKnob)
+  }
+
+  /// 축 손잡이 자리(뷰 pt): 캔버스 위 끝 조금 아래. 확대해 위 끝이 화면 밖이면 보이는 곳 위쪽에 붙는다.
+  private var mirrorKnob: CGPoint? {
+    guard model.mirrorEnabled, model.mirrorAxisIsMovable, model.mode == .drawing else { return nil }
+    let r = MirrorAxisView.knobRadius
+    let top = viewPoint(fromCanvas: .zero).y + r + 8
+    let minY = EditorLayout.canvasInsets.top + r + 8
+    let maxY = max(minY, bounds.height - EditorLayout.canvasInsets.bottom - r)
+    return CGPoint(
+      x: viewPoint(fromCanvas: CGPoint(x: model.freeMirrorX, y: 0)).x,
+      y: min(max(top, minY), maxY))
   }
 
   /// 캔버스 px → 뷰 pt.
@@ -274,6 +327,12 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       lassoTouch = nil
       updateLasso()
     }
+    if (framing || placing), axisTouch != nil {
+      axisTouch = nil
+      model.liveMirrorX = nil
+    }
+    updateRegion()
+    updateMirror()
     guard cameraPan.isEnabled != framing else { return }
     for g in [cameraPan, cameraPinch, cameraRotation] as [UIGestureRecognizer] {
       g.isEnabled = framing
@@ -371,6 +430,16 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       beginHandleDrag(at: touch.preciseLocation(in: self), touch: touch)
       return
     }
+    // 미술·장면의 대칭 축 손잡이는 펜슬·손가락 모두 끈다 — 손잡이 위에서는 그리지 않는다.
+    if let knob = mirrorKnob, axisTouch == nil, strokeTouch == nil, lassoTouch == nil,
+      let touch = touches.first(where: {
+        let p = $0.location(in: self)
+        return hypot(p.x - knob.x, p.y - knob.y) <= Self.grabRadius
+      })
+    {
+      axisTouch = touch
+      return
+    }
     if model.tool == .lasso {
       guard lassoTouch == nil, strokeTouch == nil, !model.isSwitching,
         let touch = touches.first(where: canDraw)
@@ -382,11 +451,13 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       addLassoPoints(touch, event)
       return
     }
-    guard strokeTouch == nil, let touch = touches.first(where: canDraw), model.beginStroke()
+    guard strokeTouch == nil, axisTouch == nil, let touch = touches.first(where: canDraw),
+      model.beginStroke()
     else { return }
     strokeTouch = touch
     displayLink?.isPaused = false
     consume(touch, event, predict: true)
+    watchHold(touch, restart: true)
     drawNow()
   }
 
@@ -400,12 +471,18 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       moveHandleDrag(to: touch.preciseLocation(in: self))
       return
     }
+    if let touch = axisTouch, touches.contains(touch) {
+      model.dragMirrorAxis(to: Double(canvasPoint(touch.preciseLocation(in: self)).x))
+      updateMirror()
+      return
+    }
     if let touch = lassoTouch, touches.contains(touch) {
       addLassoPoints(touch, event)
       return
     }
     guard let touch = strokeTouch, touches.contains(touch) else { return }
     consume(touch, event, predict: true)
+    watchHold(touch, restart: false)
     drawNow()
   }
 
@@ -421,6 +498,13 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       endHandleDrag()
       return
     }
+    if let touch = axisTouch, touches.contains(touch) {
+      model.dragMirrorAxis(to: Double(canvasPoint(touch.preciseLocation(in: self)).x))
+      axisTouch = nil
+      model.endMirrorAxisDrag()
+      updateMirror()
+      return
+    }
     if let touch = lassoTouch, touches.contains(touch) {
       addLassoPoints(touch, event)
       lassoTouch = nil
@@ -431,6 +515,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       return
     }
     guard let touch = strokeTouch, touches.contains(touch) else { return }
+    cancelHold()
     consume(touch, event, predict: false)
     strokeTouch = nil
     model.finishStroke()
@@ -447,6 +532,12 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       cancelHandleDrag()
       return
     }
+    if let touch = axisTouch, touches.contains(touch) {
+      axisTouch = nil
+      model.liveMirrorX = nil
+      updateMirror()
+      return
+    }
     if let touch = lassoTouch, touches.contains(touch) {
       lassoTouch = nil
       liveLasso = Lasso()
@@ -454,9 +545,50 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       return
     }
     guard let touch = strokeTouch, touches.contains(touch) else { return }
+    cancelHold()
     strokeTouch = nil
     model.cancelStroke()
     drawNow()
+  }
+
+  // MARK: 모양 그리기 (명세 10단계)
+
+  /// 펜슬이 `holdSlop` 넘게 움직이면 기다림을 새로 시작한다. 멈춘 채 `holdDelay`가 지나면 모양으로 바꿔 본다.
+  /// 바뀐 뒤에는 더 보지 않는다(그 뒤 움직임은 끝점·크기를 고친다).
+  /// 펜슬 점마다 기다림을 새로 만들지 않고 마감 시각만 미룬다 — 입력 경로에 일을 더하지 않게.
+  private func watchHold(_ touch: UITouch, restart: Bool) {
+    guard model.shapeSnapping, !model.isShapedStroke else {
+      cancelHold()
+      return
+    }
+    let p = touch.location(in: self)
+    if !restart, holdDeadline != nil,
+      hypot(p.x - holdAnchor.x, p.y - holdAnchor.y) <= Self.holdSlop
+    {
+      return
+    }
+    holdAnchor = p
+    holdDeadline = .now + Self.holdDelay
+    guard holdTask == nil else { return }
+    holdTask = Task { [weak self] in
+      while let deadline = self?.holdDeadline {
+        try? await Task.sleep(until: deadline, clock: .continuous)
+        guard !Task.isCancelled, let self else { return }
+        // 기다리는 사이 펜슬이 움직여 마감이 밀렸으면 다시 기다린다.
+        guard let current = self.holdDeadline, current <= .now else { continue }
+        self.holdDeadline = nil
+        self.holdTask = nil
+        if self.strokeTouch != nil, self.model.snapShape() { self.drawNow() }
+        return
+      }
+      self?.holdTask = nil
+    }
+  }
+
+  private func cancelHold() {
+    holdDeadline = nil
+    holdTask?.cancel()
+    holdTask = nil
   }
 
   // MARK: 놓기 (명세 9단계)
@@ -489,7 +621,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     rememberPlaceTouches()
   }
 
-  // MARK: 올가미 지우기 (명세 9단계)
+  // MARK: 올가미 (명세 9·10단계)
 
   /// 화면 주사율보다 촘촘히 들어온 점(coalesced)까지 모두 캔버스 px 그대로 담는다.
   private func addLassoPoints(_ touch: UITouch, _ event: UIEvent?) {

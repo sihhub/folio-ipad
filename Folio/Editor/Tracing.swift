@@ -12,6 +12,15 @@ struct PlacingPicture: Identifiable {
   let name: String
   /// 「처음 자리로」가 돌아갈 자리.
   let start: PicturePlacement
+  /// 올가미로 떼어 낸 그림(명세 10단계 「골라서 옮기기·복제」)이면 그 레이어와, 옮기기일 때 지울 자리.
+  /// 「놓기」하면 새 레이어가 아니라 그 레이어의 새 자리에 붙인다.
+  var lift: Lift?
+
+  struct Lift {
+    let layerID: UUID
+    /// 옮기기면 떼어 낸 자리의 마스크(놓을 때 지운다), 복제면 nil.
+    let erase: LassoMask?
+  }
 }
 
 /// 「그림 넣기 ▾」의 길(명세 9단계).
@@ -130,15 +139,20 @@ extension EditorModel {
     canvasView?.updatePlacement()
   }
 
-  /// 「취소」 — 아무것도 넣지 않는다.
+  /// 「취소」 — 아무것도 넣지 않는다. 떼어 낸 그림이면 떼기 전 그대로다(레이어는 아직 고치지 않았다).
   func cancelPlacing() {
     guard placing != nil, !isBaking else { return }
     endPlacing()
   }
 
   /// 「놓기」: 그림을 캔버스 px로 구워 지금 레이어 바로 위에 「그림 · <이름>」 보통 레이어로 넣고 고른다.
+  /// 떼어 낸 그림이면 그 레이어의 새 자리에 붙인다.
   func commitPlacing() async {
     guard let picture = placing, let placement, !isBaking else { return }
+    if let lift = picture.lift {
+      await commitLift(picture, lift: lift, placement: placement)
+      return
+    }
     isBaking = true
     defer { isBaking = false }
     let (width, height) = (Int(renderer.canvasSize.width), Int(renderer.canvasSize.height))
@@ -156,14 +170,16 @@ extension EditorModel {
     endPlacing()
   }
 
-  private func endPlacing() {
+  func endPlacing() {
     placing = nil
     placement = nil
+    renderer.setHole(nil, layerID: nil)
     canvasView?.updateInputMode()
     canvasView?.updatePlacement()
+    canvasView?.requestRedraw()
   }
 
-  // MARK: 올가미 지우기
+  // MARK: 올가미
 
   /// 손을 뗐을 때 — 닫힌 모양이 되면 두고 작은 막대를 띄운다. 넓이가 없으면(점·선) 버린다.
   func closeLasso(_ shape: Lasso) {
@@ -182,13 +198,13 @@ extension EditorModel {
 
   /// 「안쪽 지우기」 · 「바깥 지우기」 — 지금 레이어에서만, 가장자리는 살짝 부드럽게. 되돌리기 한 칸.
   func eraseLasso(_ side: LassoSide) async {
-    guard let shape = lasso, !isErasing, let layer = activeLayer else { return }
+    guard let shape = lasso, !isLassoBusy, let layer = activeLayer else { return }
     guard layer.isVisible else {
       message = "숨긴 레이어에서는 지울 수 없습니다"
       return
     }
-    isErasing = true
-    defer { isErasing = false }
+    isLassoBusy = true
+    defer { isLassoBusy = false }
     let (width, height) = (Int(renderer.canvasSize.width), Int(renderer.canvasSize.height))
     let mask = await Task.detached(priority: .userInitiated) {
       shape.eraseMask(canvasWidth: width, canvasHeight: height, side: side)
@@ -324,10 +340,11 @@ extension EditorModel {
 
 /// 넣은 그림을 캔버스 px로 굽는다. 메인 스레드에 묶지 않는다.
 nonisolated enum PictureBaker {
-  /// 캔버스 크기 미리 곱한 RGBA(위에서 아래 행 순서). `transform`은 `PicturePlacement.bitmapTransform`.
-  static func rgba(_ image: CGImage, transform: CGAffineTransform, width: Int, height: Int)
-    -> [UInt8]?
-  {
+  /// `width`×`height` 미리 곱한 RGBA(위에서 아래 행 순서). `transform`은 `PicturePlacement.bitmapTransform`.
+  /// `exact`면 보간하지 않는다 — 픽셀에 맞춰 옮기기만 한 그림을 그대로 옮길 때.
+  static func rgba(
+    _ image: CGImage, transform: CGAffineTransform, width: Int, height: Int, exact: Bool = false
+  ) -> [UInt8]? {
     var bytes = [UInt8](repeating: 0, count: width * height * 4)
     let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
       guard
@@ -336,7 +353,7 @@ nonisolated enum PictureBaker {
           bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
       else { return false }
-      ctx.interpolationQuality = .high
+      ctx.interpolationQuality = exact ? .none : .high
       ctx.concatenate(transform)
       ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
       return true

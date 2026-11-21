@@ -16,9 +16,10 @@ private struct StampInstance {
   var diameter: Float
   var alpha: Float
 
+  /// 좌우로 뒤집어 찍는 점은 지름을 음수로 보낸다(셰이더 `stampVertex`).
   init(_ s: Stamp) {
     center = SIMD2(Float(s.center.x), Float(s.center.y))
-    diameter = Float(s.diameter)
+    diameter = Float(s.flipped ? -s.diameter : s.diameter)
     alpha = Float(s.alpha)
   }
 }
@@ -29,6 +30,34 @@ private struct LayerStyle {
   var strokeOpacity: Float = 0
   var strokeMode: Int32 = 0
   var predicted: Int32 = 0
+  /// 칠할 영역 마스크의 캔버스 px 사각형(x, y, 폭, 높이). 폭 0이면 자르지 않는다.
+  var clipRect: SIMD4<Float> = .zero
+  /// 떼어 낸 자리 마스크(옮기기). 폭 0이면 없다.
+  var holeRect: SIMD4<Float> = .zero
+}
+
+/// 캔버스 px 사각형에 놓인 r8 마스크(칠할 영역·떼어 낸 자리). 사각형 밖은 0이다.
+private struct PlacedMask {
+  let texture: MTLTexture
+  let rect: SIMD4<Float>
+
+  init?(_ device: MTLDevice, _ mask: LassoMask) {
+    guard mask.width > 0, mask.height > 0, mask.alpha.count == mask.width * mask.height else {
+      return nil
+    }
+    let d = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .r8Unorm, width: mask.width, height: mask.height, mipmapped: false)
+    d.usage = [.shaderRead]
+    d.storageMode = .shared
+    guard let t = device.makeTexture(descriptor: d) else { return nil }
+    mask.alpha.withUnsafeBytes {
+      t.replace(
+        region: MTLRegionMake2D(0, 0, mask.width, mask.height), mipmapLevel: 0,
+        withBytes: $0.baseAddress!, bytesPerRow: mask.width)
+    }
+    texture = t
+    rect = SIMD4(Float(mask.x), Float(mask.y), Float(mask.width), Float(mask.height))
+  }
 }
 
 struct StrokeStyle {
@@ -57,7 +86,16 @@ final class Renderer {
   private let solidPipeline: MTLRenderPipelineState
   private let commitPaintPipeline: MTLRenderPipelineState
   private let commitErasePipeline: MTLRenderPipelineState
+  private let pastePipeline: MTLRenderPipelineState
   private let linearSampler: MTLSamplerState
+  /// 마스크는 사각형 밖을 0으로 읽는다.
+  private let maskSampler: MTLSamplerState
+  /// 마스크를 쓰지 않을 때 셰이더 자리에 묶어 두는 1×1.
+  private let noMask: MTLTexture
+  /// 칠할 영역(명세 10단계 「영역 안에만 칠하기」). 있으면 붓·지우개 획이 그 안에서만 묻는다.
+  private var region: PlacedMask?
+  /// 옮기는 동안 떼어 낸 자리(명세 10단계 「골라서 옮기기」) — 그 레이어를 화면에서만 비워 보인다.
+  private var hole: (layerID: UUID, mask: PlacedMask)?
 
   /// 열린 문서의 캔버스 px. 설정화는 명세 「캔버스」의 고정값, 장면은 고른 화면 비율의 크기다.
   private(set) var width = Format.canvasWidth
@@ -77,23 +115,37 @@ final class Renderer {
   private struct ActiveStroke {
     let layerID: UUID
     let style: StrokeStyle
+    /// 시작할 때 칠할 영역이 있었는지 — 영역 안에서만 묻는다.
+    let clipped: Bool
+    /// 좌우 대칭 축(캔버스 px). 있으면 받은 점마다 반대쪽 점을 같은 획 버퍼에 함께 찍는다 —
+    /// 한 획으로 합쳐 되돌리기 한 번에 둘 다 돌아간다.
+    var mirrorAxis: Double?
     var pending: [StampInstance] = []
     /// 처음, 그리고 필압 확정값으로 다시 찍을 때 — 점을 찍기 전에 획 버퍼를 비운다.
     var clearFirst = true
+
+    func instances(_ stamps: [Stamp]) -> [StampInstance] {
+      guard let axis = mirrorAxis else { return stamps.map(StampInstance.init) }
+      return stamps.map(StampInstance.init)
+        + stamps.map { StampInstance($0.mirrored(acrossX: axis)) }
+    }
   }
   private var activeStroke: ActiveStroke?
   private var prediction: [StampInstance] = []
   private var predictionEncoded = false
   private var lastCommandBuffer: MTLCommandBuffer?
 
-  /// 획 하나가 바꾼 영역의 전후 픽셀(되돌리기 기록 한 칸).
+  /// 획 하나가 바꾼 영역들의 전후 픽셀(되돌리기 기록 한 칸). 대칭 획이나 옮기기처럼 떨어진 두 곳을 바꾸면 사각형이 둘이다.
   struct StrokeSnapshot {
+    fileprivate struct Region {
+      let origin: MTLOrigin
+      let size: MTLSize
+      let before: MTLBuffer
+      let after: MTLBuffer
+    }
     let layerID: UUID
-    fileprivate let origin: MTLOrigin
-    fileprivate let size: MTLSize
-    fileprivate let before: MTLBuffer
-    fileprivate let after: MTLBuffer
-    var bytes: Int { before.length + after.length }
+    fileprivate let regions: [Region]
+    var bytes: Int { regions.reduce(0) { $0 + $1.before.length + $1.after.length } }
   }
 
   /// 문서에서 빠진 레이어의 텍스처. 되돌리기 기록이 들고 있다가 그대로 다시 넣는다 —
@@ -149,12 +201,20 @@ final class Renderer {
       $0.destinationAlphaBlendFactor = .oneMinusSourceAlpha
     }
     exportPipeline = try pipeline("quadVertex", "layerFragment", format: .rgba8Unorm, blend: over)
+    pastePipeline = try pipeline("quadVertex", "pasteFragment", format: .rgba8Unorm, blend: over)
 
     let s = MTLSamplerDescriptor()
     s.minFilter = .linear
     s.magFilter = .linear
     s.mipFilter = .linear
     linearSampler = device.makeSamplerState(descriptor: s)!
+    let m = MTLSamplerDescriptor()
+    m.minFilter = .linear
+    m.magFilter = .linear
+    m.sAddressMode = .clampToZero
+    m.tAddressMode = .clampToZero
+    maskSampler = device.makeSamplerState(descriptor: m)!
+    noMask = try Self.makeTip(device, alpha: [0], size: 1)
 
     strokeTexture = try Self.makeTexture(
       device, format: .r8Unorm, mipmapped: false, width: Format.canvasWidth,
@@ -204,6 +264,8 @@ final class Renderer {
     guideTexture = nil
     guidePreviewTexture = nil
     underlayTexture = nil
+    region = nil
+    hole = nil
     guard width != self.width || height != self.height else { return }
     let stroke = try Self.makeTexture(
       device, format: .r8Unorm, mipmapped: false, width: width, height: height)
@@ -272,6 +334,19 @@ final class Renderer {
     guard let texture = layers[id] else { return nil }
     lastCommandBuffer?.waitUntilCompleted()
     return readBytes(texture)
+  }
+
+  /// 레이어의 한 사각형만 읽는다(캔버스 밖이면 nil) — 옮길 곳만 읽으면 되는데 캔버스 전체를 읽으면 수십 MB를 옮긴다.
+  func layerBytes(_ id: UUID, x: Int, y: Int, width w: Int, height h: Int) -> [UInt8]? {
+    guard let texture = layers[id], w > 0, h > 0, x >= 0, y >= 0, x + w <= width, y + h <= height
+    else { return nil }
+    lastCommandBuffer?.waitUntilCompleted()
+    var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    bytes.withUnsafeMutableBytes {
+      texture.getBytes(
+        $0.baseAddress!, bytesPerRow: w * 4, from: MTLRegionMake2D(x, y, w, h), mipmapLevel: 0)
+    }
+    return bytes
   }
 
   private func readBytes(_ texture: MTLTexture) -> [UInt8] {
@@ -363,6 +438,25 @@ final class Renderer {
     lastCommandBuffer = cb
   }
 
+  // MARK: 칠할 영역 · 떼어 낸 자리 (명세 10단계)
+
+  /// 칠할 영역을 깔거나(nil이면) 걷는다. 그다음 시작하는 획부터 적용된다 — 마스크는 GPU에서 곱하므로
+  /// 펜슬 입력 쪽 일은 늘지 않는다.
+  func setRegion(_ mask: LassoMask?) {
+    region = mask.flatMap { PlacedMask(device, $0) }
+  }
+
+  var hasRegion: Bool { region != nil }
+
+  /// 옮기는 동안 그 레이어의 떼어 낸 자리를 화면에서만 비운다(nil이면 되돌린다). 추출·썸네일·저장은 그대로의 레이어다.
+  func setHole(_ mask: LassoMask?, layerID: UUID?) {
+    if let mask, let layerID, let placed = PlacedMask(device, mask) {
+      hole = (layerID, placed)
+    } else {
+      hole = nil
+    }
+  }
+
   // MARK: 획
 
   func beginStroke(layerID: UUID, style: StrokeStyle) {
@@ -371,30 +465,37 @@ final class Renderer {
       activeStroke = nil
       return
     }
-    activeStroke = ActiveStroke(layerID: layerID, style: style)
+    activeStroke = ActiveStroke(layerID: layerID, style: style, clipped: region != nil)
+  }
+
+  /// 좌우 대칭 축(nil이면 대칭하지 않는다). 첫 점을 받기 전에 정한다 — 축은 획을 시작한 자리로 고르기 때문이다.
+  func setStrokeMirror(_ axis: Double?) {
+    guard activeStroke != nil else { return }
+    activeStroke!.mirrorAxis = axis
   }
 
   func addStamps(_ stamps: [Stamp]) {
-    guard activeStroke != nil, !stamps.isEmpty else { return }
-    activeStroke!.pending += stamps.map(StampInstance.init)
+    guard let stroke = activeStroke, !stamps.isEmpty else { return }
+    activeStroke!.pending += stroke.instances(stamps)
   }
 
   /// 획 버퍼를 비우고 이 점들로 다시 찍는다. 실제로 찍는 것은 다음에 그릴 때 한 번이라,
   /// 한 프레임 안에 여러 번 불려도 GPU 일은 늘지 않는다.
   func restartStroke(stamps: [Stamp]) {
-    guard activeStroke != nil else { return }
-    activeStroke!.pending = stamps.map(StampInstance.init)
+    guard let stroke = activeStroke else { return }
+    activeStroke!.pending = stroke.instances(stamps)
     activeStroke!.clearFirst = true
   }
 
   /// 예측 터치로 미리 그릴 점. 화면에만 보이고, 다음에 부를 때(빈 배열 포함) 앞의 것을 버린다.
   func setPrediction(_ stamps: [Stamp]) {
     guard activeStroke != nil || !prediction.isEmpty else { return }
-    prediction = activeStroke == nil ? [] : stamps.map(StampInstance.init)
+    prediction = activeStroke?.instances(stamps) ?? []
     predictionEncoded = false
   }
 
-  /// 획을 레이어에 합친다. 합친 레이어 id와 되돌리기용 전후 픽셀을 돌려준다.
+  /// 획을 레이어에 합친다. 합친 레이어 id와 되돌리기용 전후 픽셀을 돌려준다. `bounds`는 받은 점들의 둘레이고,
+  /// 대칭 획이면 반대쪽 둘레도 함께 적는다.
   func endStroke(bounds: CGRect) -> (layerID: UUID, snapshot: StrokeSnapshot?)? {
     prediction = []
     guard let stroke = activeStroke, let layer = layers[stroke.layerID],
@@ -405,17 +506,27 @@ final class Renderer {
     }
     encodePendingStamps(cb)
     activeStroke = nil
-    let rect = bounds.intersection(CGRect(origin: .zero, size: canvasSize)).integral
-    guard !rect.isEmpty else {
+    let canvas = CGRect(origin: .zero, size: canvasSize)
+    let rects = mirroredRegions(bounds, axis: stroke.mirrorAxis)
+      .map { $0.intersection(canvas).integral }
+      .filter { !$0.isNull && !$0.isEmpty }
+    guard !rects.isEmpty else {
       cb.commit()
       lastCommandBuffer = cb
       return (stroke.layerID, nil)
     }
     let snapshot = commit(
-      stroke.style, into: layer, layerID: stroke.layerID,
-      origin: MTLOrigin(x: Int(rect.minX), y: Int(rect.minY), z: 0),
-      size: MTLSize(width: Int(rect.width), height: Int(rect.height), depth: 1), cb: cb)
+      stroke.style, into: layer, layerID: stroke.layerID, rects: rects.map(Self.region),
+      clip: stroke.clipped ? region : nil, cb: cb)
     return (stroke.layerID, snapshot)
+  }
+
+  private static func region(_ rect: CGRect) -> MTLRegion {
+    MTLRegionMake2D(Int(rect.minX), Int(rect.minY), Int(rect.width), Int(rect.height))
+  }
+
+  private static func scissor(_ r: CGRect) -> MTLScissorRect {
+    MTLScissorRect(x: Int(r.minX), y: Int(r.minY), width: Int(r.width), height: Int(r.height))
   }
 
   /// 올가미 지우기(명세 9단계): 지울 양(`mask`)을 획 버퍼에 그대로 올리고 지우개 획처럼 레이어에 합친다 —
@@ -436,46 +547,139 @@ final class Renderer {
     guard let cb = queue.makeCommandBuffer() else { return nil }
     return commit(
       StrokeStyle(color: .zero, opacity: 1, erase: true), into: layer, layerID: layerID,
-      origin: MTLOrigin(x: mask.x, y: mask.y, z: 0),
-      size: MTLSize(width: mask.width, height: mask.height, depth: 1), cb: cb)
+      rects: [MTLRegionMake2D(mask.x, mask.y, mask.width, mask.height)], clip: nil, cb: cb)
   }
 
-  /// 획 버퍼의 그 자리를 레이어에 합치고 전후 픽셀을 떠 둔다. `cb`는 여기서 넘긴다.
+  /// 획 버퍼의 그 자리들을 레이어에 합치고 전후 픽셀을 떠 둔다. `cb`는 여기서 넘긴다.
+  /// `clip`이 있으면 그 마스크만큼만 묻는다(칠할 영역).
   private func commit(
-    _ strokeStyle: StrokeStyle, into layer: MTLTexture, layerID: UUID, origin: MTLOrigin,
-    size: MTLSize, cb: MTLCommandBuffer
+    _ strokeStyle: StrokeStyle, into layer: MTLTexture, layerID: UUID, rects: [MTLRegion],
+    clip: PlacedMask?, cb: MTLCommandBuffer
   ) -> StrokeSnapshot? {
-    let before = copyRegion(layer, origin: origin, size: size, cb: cb)
+    let before = rects.map { copyRegion(layer, origin: $0.origin, size: $0.size, cb: cb) }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = layer
     pass.colorAttachments[0].loadAction = .load
     pass.colorAttachments[0].storeAction = .store
     if let enc = cb.makeRenderCommandEncoder(descriptor: pass) {
       enc.setRenderPipelineState(strokeStyle.erase ? commitErasePipeline : commitPaintPipeline)
-      enc.setScissorRect(
-        MTLScissorRect(x: origin.x, y: origin.y, width: size.width, height: size.height))
       var view = canvasTargetView()
       var quad = SIMD4<Float>(0, 0, Float(canvasSize.width), Float(canvasSize.height))
       var style = LayerStyle(
         strokeColor: strokeStyle.color, strokeOpacity: strokeStyle.opacity,
-        strokeMode: strokeStyle.erase ? 2 : 1)
+        strokeMode: strokeStyle.erase ? 2 : 1, clipRect: clip?.rect ?? .zero)
       enc.setVertexBytes(&view, length: MemoryLayout<ViewUniforms>.stride, index: 0)
       enc.setVertexBytes(&quad, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
       enc.setFragmentTexture(strokeTexture, index: 0)
+      enc.setFragmentTexture(clip?.texture ?? noMask, index: 1)
       enc.setFragmentBytes(&style, length: MemoryLayout<LayerStyle>.stride, index: 0)
-      enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+      for r in rects {
+        enc.setScissorRect(
+          MTLScissorRect(x: r.origin.x, y: r.origin.y, width: r.size.width, height: r.size.height))
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+      }
       enc.endEncoding()
     }
-    let after = copyRegion(layer, origin: origin, size: size, cb: cb)
+    return finishCommit(layer, layerID: layerID, rects: rects, before: before, cb: cb)
+  }
+
+  /// 바꾼 뒤의 픽셀을 떠 두고 밉맵을 다시 만들어 넘긴다.
+  private func finishCommit(
+    _ layer: MTLTexture, layerID: UUID, rects: [MTLRegion], before: [MTLBuffer?],
+    cb: MTLCommandBuffer
+  ) -> StrokeSnapshot? {
+    let after = rects.map { copyRegion(layer, origin: $0.origin, size: $0.size, cb: cb) }
     if let blit = cb.makeBlitCommandEncoder() {
       blit.generateMipmaps(for: layer)
       blit.endEncoding()
     }
     cb.commit()
     lastCommandBuffer = cb
-    guard let before, let after else { return nil }
-    return StrokeSnapshot(
-      layerID: layerID, origin: origin, size: size, before: before, after: after)
+    var regions: [StrokeSnapshot.Region] = []
+    for (i, r) in rects.enumerated() {
+      guard let b = before[i], let a = after[i] else { return nil }
+      regions.append(.init(origin: r.origin, size: r.size, before: b, after: a))
+    }
+    return StrokeSnapshot(layerID: layerID, regions: regions)
+  }
+
+  /// 떼어 낸 그림을 새 자리에 붙인다(명세 10단계 「골라서 옮기기·복제」): `erase`가 있으면 그 마스크만큼 먼저 지우고(옮기기),
+  /// `paste`(구운 그림, 그 사각형 크기의 미리 곱한 RGBA)를 얹는다. 기록 한 칸 — 되돌리면 떼기 전으로 돌아간다.
+  /// 그 레이어가 없거나 바꿀 곳이 캔버스 밖이면 nil.
+  func liftAndPaste(
+    layerID: UUID, erase: LassoMask?, paste: (rgba: [UInt8], rect: CGRect)?
+  ) -> StrokeSnapshot? {
+    cancelStroke()
+    guard let layer = layers[layerID] else { return nil }
+    let canvas = CGRect(origin: .zero, size: canvasSize)
+    let eraseRect = erase.map {
+      CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).intersection(canvas)
+    }.flatMap { $0.isNull || $0.isEmpty ? nil : $0 }
+    // 붙일 그림은 캔버스 안에 든 사각형으로 구워 온다 — 크기가 맞지 않으면 붙이지 않는다.
+    let paste = paste.flatMap { p -> (rgba: [UInt8], rect: CGRect)? in
+      let r = p.rect
+      guard !r.isNull, !r.isEmpty, canvas.contains(r), r == r.integral,
+        p.rgba.count == Int(r.width) * Int(r.height) * 4
+      else { return nil }
+      return p
+    }
+    var rects = [eraseRect, paste?.rect].compactMap { $0 }
+    if rects.count == 2, rects[0].intersects(rects[1]) { rects = [rects[0].union(rects[1])] }
+    guard !rects.isEmpty else { return nil }
+    let regions = rects.map(Self.region)
+    // 획 버퍼는 CPU에서 바로 고쳐 쓰므로, 앞 획을 합치는 GPU 일이 아직 그 버퍼를 읽고 있으면 기다린다.
+    lastCommandBuffer?.waitUntilCompleted()
+    if let erase, eraseRect != nil {
+      erase.alpha.withUnsafeBytes {
+        strokeTexture.replace(
+          region: MTLRegionMake2D(erase.x, erase.y, erase.width, erase.height), mipmapLevel: 0,
+          withBytes: $0.baseAddress!, bytesPerRow: erase.width)
+      }
+    }
+    var picture: MTLTexture?
+    if let paste {
+      let (w, h) = (Int(paste.rect.width), Int(paste.rect.height))
+      picture = try? Self.makeTexture(
+        device, format: .rgba8Unorm, mipmapped: false, width: w, height: h)
+      paste.rgba.withUnsafeBytes {
+        picture?.replace(
+          region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!,
+          bytesPerRow: w * 4)
+      }
+    }
+    guard let cb = queue.makeCommandBuffer() else { return nil }
+    let before = regions.map { copyRegion(layer, origin: $0.origin, size: $0.size, cb: cb) }
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = layer
+    pass.colorAttachments[0].loadAction = .load
+    pass.colorAttachments[0].storeAction = .store
+    if let enc = cb.makeRenderCommandEncoder(descriptor: pass) {
+      var view = canvasTargetView()
+      enc.setVertexBytes(&view, length: MemoryLayout<ViewUniforms>.stride, index: 0)
+      if let r = eraseRect {
+        var quad = SIMD4<Float>(0, 0, Float(canvasSize.width), Float(canvasSize.height))
+        var style = LayerStyle(strokeOpacity: 1, strokeMode: 2)
+        enc.setRenderPipelineState(commitErasePipeline)
+        enc.setVertexBytes(&quad, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+        enc.setFragmentTexture(strokeTexture, index: 0)
+        enc.setFragmentTexture(noMask, index: 1)
+        enc.setFragmentBytes(&style, length: MemoryLayout<LayerStyle>.stride, index: 0)
+        enc.setScissorRect(Self.scissor(r))
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+      }
+      if let picture, let r = paste?.rect {
+        var quad = SIMD4<Float>(Float(r.minX), Float(r.minY), Float(r.maxX), Float(r.maxY))
+        var origin = SIMD2<Float>(Float(r.minX), Float(r.minY))
+        enc.setRenderPipelineState(pastePipeline)
+        enc.setVertexBytes(&quad, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+        enc.setFragmentTexture(picture, index: 0)
+        enc.setFragmentBytes(&origin, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
+        enc.setScissorRect(Self.scissor(r))
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+      }
+      enc.endEncoding()
+    }
+    return finishCommit(layer, layerID: layerID, rects: regions, before: before, cb: cb)
   }
 
   func cancelStroke() {
@@ -507,11 +711,13 @@ final class Renderer {
     guard let layer = layers[snap.layerID], let cb = queue.makeCommandBuffer(),
       let blit = cb.makeBlitCommandEncoder()
     else { return false }
-    let bytesPerRow = snap.size.width * 4
-    blit.copy(
-      from: before ? snap.before : snap.after, sourceOffset: 0, sourceBytesPerRow: bytesPerRow,
-      sourceBytesPerImage: bytesPerRow * snap.size.height, sourceSize: snap.size, to: layer,
-      destinationSlice: 0, destinationLevel: 0, destinationOrigin: snap.origin)
+    for r in snap.regions {
+      let bytesPerRow = r.size.width * 4
+      blit.copy(
+        from: before ? r.before : r.after, sourceOffset: 0, sourceBytesPerRow: bytesPerRow,
+        sourceBytesPerImage: bytesPerRow * r.size.height, sourceSize: r.size, to: layer,
+        destinationSlice: 0, destinationLevel: 0, destinationOrigin: r.origin)
+    }
     blit.generateMipmaps(for: layer)
     blit.endEncoding()
     cb.commit()
@@ -631,10 +837,16 @@ final class Renderer {
     return true
   }
 
-  /// 획 버퍼(1)·예측 버퍼(2)는 셰이더가 늘 받으므로 쓰지 않는 레이어에도 묶어 둔다.
+  /// 획 버퍼(1)·예측 버퍼(2)·마스크(3·4)는 셰이더가 늘 받으므로 쓰지 않는 레이어에도 묶어 둔다.
+  /// `liveStroke`이면 화면처럼 그리는 중인 획과 옮기는 동안 떼어 낸 자리까지 보인다.
   private func drawLayers(_ enc: MTLRenderCommandEncoder, _ infos: [LayerInfo], liveStroke: Bool) {
     enc.setFragmentTexture(strokeTexture, index: 1)
     enc.setFragmentTexture(predictionTexture, index: 2)
+    let clip = activeStroke?.clipped == true ? region : nil
+    enc.setFragmentTexture(clip?.texture ?? noMask, index: 3)
+    let hole = liveStroke ? hole : nil
+    enc.setFragmentTexture(hole?.mask.texture ?? noMask, index: 4)
+    enc.setFragmentSamplerState(maskSampler, index: 1)
     for info in infos where info.isVisible {
       guard let texture = layers[info.id] else { continue }
       var style = LayerStyle(opacity: Float(info.opacity))
@@ -643,7 +855,9 @@ final class Renderer {
         style.strokeOpacity = stroke.style.opacity
         style.strokeMode = stroke.style.erase ? 2 : 1
         style.predicted = prediction.isEmpty ? 0 : 1
+        style.clipRect = clip?.rect ?? .zero
       }
+      if let hole, hole.layerID == info.id { style.holeRect = hole.mask.rect }
       drawLayer(enc, texture, style: style)
     }
   }
