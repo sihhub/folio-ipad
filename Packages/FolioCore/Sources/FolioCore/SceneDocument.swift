@@ -65,6 +65,8 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var guideOpacity: Double
   /// 참고 그림 밑깔림 레이어(명세 6단계). 없던 문서는 nil로 읽힌다.
   public var underlay: ReferenceUnderlay?
+  /// 좌우 대칭 축의 x(캔버스 px, 명세 10단계 「좌우 대칭」). 없던 문서는 nil — 캔버스 가운데다.
+  public var mirrorX: Double?
 
   public init(
     id: String, name: String, proportions: ProportionSet = .defaults(heads: Format.headsDefault),
@@ -84,7 +86,7 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
 
   enum CodingKeys: String, CodingKey {
     case id, name, proportions, settings, mode, layers, activeLayerID, guideVisible, guideOpacity
-    case underlay
+    case underlay, mirrorX
   }
 
   /// 캐릭터에 딸려 있던 옛 장면에는 `proportions`가 없다(대신 `characterID`가 있었다) — 0단계 기본값으로 읽는다.
@@ -105,6 +107,7 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
     guideVisible = try c.decode(Bool.self, forKey: .guideVisible)
     guideOpacity = try c.decode(Double.self, forKey: .guideOpacity)
     underlay = try c.decodeIfPresent(ReferenceUnderlay.self, forKey: .underlay)
+    mirrorX = try c.decodeIfPresent(Double.self, forKey: .mirrorX)
   }
 
   /// 새 장면은 구도 잡기로 열린다. 비율은 주지 않으면 0단계 기본값이다.

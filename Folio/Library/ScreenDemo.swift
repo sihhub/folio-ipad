@@ -41,6 +41,12 @@ import Vision
     var lasso: String?
     /// 되돌리기 한 번에 올가미, 한 번 더에 그림 넣기가 돌아가고 다시 하기로 돌아오는지 확인한다.
     var tracingCheck = false
+    /// 그리기 도우미(명세 10단계) 시연: region · region:live · shapes · shapesRaw · mirror · move · moved · duplicate · duplicated.
+    var helper: String?
+    /// 그리기 도우미가 되돌리기 한 번에 맞게 돌아가는지 확인한다.
+    var helperCheck = false
+    /// 지금 탭에서 이 이름의 스케치를 지운다(시연이 만든 스케치 정리).
+    var removeSketch: String?
     /// 읽지 못한 인자 — 준비 신호에 적어 스크립트가 알린다.
     var problems: [String] = []
 
@@ -49,7 +55,8 @@ import Vision
       "-demoPoseFilter", "-demoScrollTo", "-demoReference", "-demoFigure", "-demoSketch",
       "-demoVisionCheck", "-demoStory", "-demoStoryLink", "-demoStoryView", "-demoStorySelect",
       "-demoDraw", "-demoInsertReference", "-demoPlaceAdjust", "-demoPlace", "-demoLasso",
-      "-demoTracingCheck", "-demoDrawSheet",
+      "-demoTracingCheck", "-demoDrawSheet", "-demoHelper", "-demoHelperCheck",
+      "-demoRemoveSketch",
     ]
 
     static let current = ScreenDemo(CommandLine.arguments)
@@ -115,6 +122,9 @@ import Vision
       place = args.contains("-demoPlace")
       lasso = value("-demoLasso")
       tracingCheck = args.contains("-demoTracingCheck")
+      helper = value("-demoHelper")
+      helperCheck = args.contains("-demoHelperCheck")
+      removeSketch = value("-demoRemoveSketch")
       if storyExample || storyEmpty || storyLink != nil || storyView != nil || storySelect != nil,
         tab == nil
       {
@@ -163,6 +173,7 @@ import Vision
     /// 책·탭·참고 스케치 중 무엇이든 골랐으면 책을 연다. 아니면 서재에 머문다.
     private var opensBook: Bool {
       bookTitle != nil || tab != nil || references || sketch != nil || draw != nil
+        || removeSketch != nil
     }
 
     // MARK: 띄우기
@@ -197,11 +208,26 @@ import Vision
         app.references.startReading(prioritizing: kind)
       }
       Self.bookOpened = true
+      if let removeSketch {
+        let kind = tab?.referenceKind ?? .story
+        let removed = await app.removeSketchesForDemo(named: removeSketch, kind: kind)
+        await settle()
+        signalReady(
+          notes + [
+            "지움: \(kind.label) 「\(removeSketch)」 \(removed)개", "카드 \(app.cards(app.tab).count)장",
+          ],
+          since: started)
+        return
+      }
       if let draw {
         var lines = notes + (await drawFromReference(app, draw, book: book))
         if let editor = app.editor, app.isEditing {
           await settle(seconds: 0.8)
           lines += await tracing(editor)
+          if let helper {
+            lines += await editor.runHelperDemo(helper, check: helperCheck)
+            await settle(seconds: 0.6)
+          }
           lines.append("화면: 편집 「\(editor.pageName)」 · 상태 \(editor.mode)")
         }
         await settle(seconds: 1)

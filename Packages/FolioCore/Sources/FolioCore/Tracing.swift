@@ -127,7 +127,7 @@ public struct PicturePlacement: Equatable, Sendable {
   }
 }
 
-/// 올가미 지우기에서 지우는 쪽(명세 9단계 「올가미 지우기」).
+/// 올가미로 지울 때 지우는 쪽(명세 9단계 「올가미로 지우기」).
 public enum LassoSide: Sendable {
   case inside, outside
 }

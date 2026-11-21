@@ -4,14 +4,14 @@ import SwiftUI
 import UIKit
 
 enum Tool: String, CaseIterable, Identifiable {
-  /// `lasso`: 올가미 지우기(명세 9단계) — 둘러 그린 곳의 안쪽이나 바깥을 한 번에 지운다.
+  /// `lasso`: 올가미(명세 9·10단계) — 둘러 그린 곳을 지우거나, 칠할 영역으로 삼거나, 떼어 옮기고 복제한다.
   case brush, eraser, lasso
   var id: Self { self }
   var label: String {
     switch self {
     case .brush: "브러시"
     case .eraser: "지우개"
-    case .lasso: "올가미 지우기"
+    case .lasso: "올가미"
     }
   }
 }
@@ -34,13 +34,30 @@ final class EditorModel {
   private(set) var brushes: [Brush] = Brush.presets
   private(set) var brushID: UUID = Brush.presets[0].id
   var tool: Tool = .brush {
-    // 다른 도구로 바꾸면 두른 올가미는 사라진다(명세 9단계).
-    didSet { if tool != .lasso, lasso != nil { cancelLasso() } }
+    didSet {
+      // 다른 도구로 바꾸면 두른 올가미는 사라진다(명세 9단계).
+      if tool != .lasso, lasso != nil { cancelLasso() }
+      if tool != .lasso { paintTool = tool }
+    }
   }
+  /// 올가미로 가기 전에 쓰던 붓·지우개 — 「이 안에만 그리기」를 고르면 그 도구로 돌아가 바로 칠한다.
+  @ObservationIgnored var paintTool: Tool = .brush
   var color: Color = .black
   var fingerDrawing: Bool {
     didSet { UserDefaults.standard.set(fingerDrawing, forKey: "fingerDrawing") }
   }
+  /// 모양 그리기(명세 10단계): 펜슬을 떼지 않고 멈추면 반듯한 모양으로 바꾼다. 처음 켬, 기기에 기억한다.
+  var shapeSnapping: Bool {
+    didSet { UserDefaults.standard.set(shapeSnapping, forKey: "shapeSnapping") }
+  }
+  /// 좌우 대칭(명세 10단계). 저장하지 않는다 — 다른 스케치를 열면 꺼진다.
+  var mirrorEnabled = false {
+    didSet { canvasView?.updateHandles() }
+  }
+  /// 미술·장면의 대칭 축을 손잡이로 끄는 동안의 x. 손을 떼면 문서에 넣는다.
+  var liveMirrorX: Double?
+  /// 칠할 영역(명세 10단계 「영역 안에만 칠하기」)으로 삼은 올가미. 저장하지 않는다.
+  var paintRegion: Lasso?
   private(set) var canUndo = false
   private(set) var canRedo = false
   private(set) var isExporting = false
@@ -87,13 +104,14 @@ final class EditorModel {
   var lasso: Lasso?
   /// 닫힌 올가미 둘레의 화면 사각형(캔버스 뷰 좌표) — 작은 막대를 그 옆에 놓는다. 캔버스가 확대·이동할 때마다 고친다.
   var lassoFrame: CGRect?
-  /// 올가미로 지우는 중.
-  var isErasing = false
+  /// 올가미 막대의 일(지우기·영역 만들기·떼어 내기)을 하는 중.
+  var isLassoBusy = false
 
   init(renderer: Renderer, store: DocumentStore) {
     self.renderer = renderer
     self.store = store
     fingerDrawing = UserDefaults.standard.bool(forKey: "fingerDrawing")
+    shapeSnapping = UserDefaults.standard.object(forKey: "shapeSnapping") as? Bool ?? true
     // 문서는 갤러리에서 고를 때 연다(`open`). 그 전까지 자리만 채운다.
     character = .new(id: "캐릭터1")
   }
@@ -172,6 +190,10 @@ final class EditorModel {
     placement = nil
     lasso = nil
     lassoFrame = nil
+    // 칠할 영역·대칭은 그 스케치에서만 쓴다(명세 10단계). 렌더러의 영역 마스크는 캔버스를 비울 때 함께 걷혔다.
+    paintRegion = nil
+    mirrorEnabled = false
+    liveMirrorX = nil
     guideIsPreview = false
     cameraGesture = nil
     liveCamera = nil
@@ -294,11 +316,16 @@ final class EditorModel {
     defer { isSwitching = false }
     await saveNow()
     isEditingProportions = false
-    // 놓던 그림은 아직 문서에 들지 않았으므로 버린다.
+    // 놓던 그림은 아직 문서에 들지 않았으므로 버린다. 옮기던 그림은 레이어를 고치지 않은 채라 떼기 전 그대로 남는다.
     placing = nil
     placement = nil
+    renderer.setHole(nil, layerID: nil)
     lasso = nil
     lassoFrame = nil
+    // 편집 화면을 닫으면 칠할 영역이 풀린다(명세 10단계).
+    paintRegion = nil
+    renderer.setRegion(nil)
+    mirrorEnabled = false
     // 저장에 실패했으면 텍스처를 쥐고 있는다 — 다음에 문서를 열 때 저장을 다시 시도한다.
     guard !documentDirty, dirtyLayers.isEmpty else { return }
     _ = resetCanvas(width: Int(renderer.canvasSize.width), height: Int(renderer.canvasSize.height))
@@ -855,14 +882,46 @@ final class EditorModel {
   }
 
   /// 새 입력이 오면 앞의 예측분은 버리고 `predicted`로 새로 미리 그린다.
+  /// 모양으로 바뀐 획이면 새 입력은 모양의 끝점·크기만 고친다(명세 10단계 「모양 그리기」).
   func addSamples(_ samples: [StrokeSample], predicted: [StrokeInput] = []) {
     guard var stroke = live, !stroke.ended else { return }
+    if stroke.isShaped {
+      if let last = samples.last {
+        renderer.restartStroke(stamps: stroke.adjustShape(to: last.input.location))
+      }
+      live = stroke
+      return
+    }
+    // 대칭 축은 획을 시작한 자리로 고른다(설정화·메카·소품은 그 칸의 축).
+    if stroke.inputs.isEmpty, let first = samples.first {
+      renderer.setStrokeMirror(mirrorAxis(forStrokeAt: first.input.location))
+    }
     var stamps: [Stamp] = []
     for sample in samples { stamps += stroke.add(sample) }
     renderer.addStamps(stamps)
     renderer.setPrediction(stroke.predict(predicted))
     live = stroke
   }
+
+  /// 모양 그리기: 펜슬을 떼지 않고 멈췄을 때 캔버스 뷰가 부른다. 그은 획이 모양으로 알아보이면 바꿔 다시 찍고 true.
+  /// 한 획 안에서 한 번만 바뀐다. 끈 동안·떼고 난 뒤에는 바꾸지 않는다.
+  @discardableResult
+  func snapShape() -> Bool {
+    guard shapeSnapping, var stroke = live, !stroke.ended, !stroke.isShaped,
+      let stamps = stroke.snap()
+    else { return false }
+    renderer.setPrediction([])
+    renderer.restartStroke(stamps: stamps)
+    live = stroke
+    #if DEBUG
+      // 시연(실행 인자)으로 띄웠을 때만 적는다 — iPad에 깐 Debug 앱이 평소에 파일을 쌓지 않게.
+      if ScreenDemo.current != nil { shapeLogForDemo(stroke.shape) }
+    #endif
+    return true
+  }
+
+  /// 그리는 중인 획이 모양으로 바뀌었는지.
+  var isShapedStroke: Bool { live?.isShaped == true }
 
   /// 펜을 뗐을 때. 확정을 기다리는 필압이 없으면 바로 레이어에 합친다.
   func finishStroke() {
@@ -1042,11 +1101,27 @@ final class EditorModel {
     return true
   }
 
-  /// 지금 레이어를 `mask`만큼 지운다(명세 9단계 「올가미 지우기」). 되돌리기 한 칸. 지우지 못하면 false.
+  /// 지금 레이어를 `mask`만큼 지운다(명세 9단계 올가미로 지우기). 되돌리기 한 칸. 지우지 못하면 false.
   @discardableResult
   func erase(_ layerID: UUID, mask: LassoMask) -> Bool {
     settleStroke()
     guard let snapshot = renderer.erase(layerID: layerID, mask: mask) else { return false }
+    dirtyLayers.insert(layerID)
+    history.record(.stroke(snapshot))
+    afterHistoryChange()
+    return true
+  }
+
+  /// 옮기기·복제의 「놓기」(명세 10단계): `erase`만큼 떼어 낸 자리를 지우고(옮기기) 구운 그림을 같은 레이어 새 자리에 붙인다.
+  /// 되돌리기 한 칸 — 떼기 전으로 돌아간다. 하지 못하면 false.
+  @discardableResult
+  func pasteLifted(_ layerID: UUID, erase mask: LassoMask?, paste: (rgba: [UInt8], rect: CGRect)?)
+    -> Bool
+  {
+    settleStroke()
+    guard let snapshot = renderer.liftAndPaste(layerID: layerID, erase: mask, paste: paste) else {
+      return false
+    }
     dirtyLayers.insert(layerID)
     history.record(.stroke(snapshot))
     afterHistoryChange()
@@ -1422,6 +1497,47 @@ final class EditorModel {
       guard beginStroke() else { return }
       addSamples(points.map { StrokeSample(input: $0) })
       finishStroke()
+    }
+
+    /// 그리기 도우미 시연(`DrawingHelpers.swift`)의 획 하나. `snap`이면 펜슬을 멈춘 것처럼 모양 그리기를 부르고,
+    /// `adjust`의 점들로 떼지 않은 채 더 움직인다. `finish`가 false면 펜을 떼지 않은 채(그리는 중으로) 둔다. 바뀌었으면 true.
+    @discardableResult
+    func helperDemoStroke(
+      brush index: Int, color: Color, erase: Bool = false, _ points: [StrokeInput],
+      snap: Bool = false, adjust: [CGPoint] = [], finish: Bool = true
+    ) -> Bool {
+      brushID = brushes[min(index, brushes.count - 1)].id
+      try? renderer.setTip(
+        alpha: roundTipAlpha(size: 128, hardness: currentBrush.hardness), size: 128)
+      tool = erase ? .eraser : .brush
+      self.color = color
+      guard beginStroke() else { return false }
+      addSamples(points.map { StrokeSample(input: $0) })
+      let snapped = snap && snapShape()
+      for p in adjust {
+        addSamples([StrokeSample(input: StrokeInput(location: p, pressure: 1))])
+      }
+      if finish { finishStroke() }
+      redraw()
+      return snapped
+    }
+
+    /// 모양 그리기가 무엇으로 바꿨는지 `DemoExport/shapes.txt`에 한 줄씩 더한다 — 시뮬레이터에서 실제 끌기(XCUITest)로
+    /// 멈춤을 확인할 때 읽는다.
+    func shapeLogForDemo(_ shape: DrawnShape?) {
+      let line: String =
+        switch shape {
+        case .line: "직선"
+        case .polyline(let p): "꺾은선 \(p.count)점"
+        case .quad: "사각형"
+        case .ellipse: "타원"
+        case nil: "없음"
+        }
+      let url = URL.documentsDirectory.appending(path: "DemoExport/shapes.txt")
+      try? FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      let old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+      try? (old + line + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     func runDemo(exportTo folder: URL?) async {

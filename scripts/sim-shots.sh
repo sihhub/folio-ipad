@@ -51,6 +51,15 @@
 #   -demoLasso open|inside|outside         놓은 뒤 정해 둔 모양으로 올가미를 두른다(open은 막대까지, inside·outside는 지운 뒤).
 #   -demoTracingCheck                      -demoLasso inside·outside 뒤에 되돌리기 두 번·다시 하기 두 번으로 올가미와 그림 넣기가
 #                                          한 칸씩 돌아가는지 확인해 준비 신호에 적는다.
+#   -demoHelper <시연>                      -demoDraw로 연 스케치에서 그리기 도우미(명세 10단계)를 정해 둔 값으로 해 보인다.
+#                                          -demoPlace가 없으면 넣은 그림을 취소하고 빈 스케치에서 한다(옮기기·복제는 놓는다).
+#                                          region(올가미 → 「이 안에만 그리기」 → 그림 레이어 지우개 + 새 레이어 붓, 영역은 남김) ·
+#                                          region:live(마지막 획을 떼지 않고 그리는 중으로 남김) ·
+#                                          shapes(흔들린 직선·사각형·타원·꺾은선·낙서를 멈춘 것처럼 모양으로 바꿈) · shapesRaw(바꾸지 않은 같은 획) ·
+#                                          mirror(좌우 대칭을 켜고 획을 긋는다. 미술·장면은 축을 손잡이로 옮긴 것처럼 옮겨 저장) ·
+#                                          move · duplicate(그림 가운데를 둘러 떼어 옆으로 옮긴 놓기 상태) · moved · duplicated(그리고 「놓기」).
+#   -demoHelperCheck                       -demoHelper 뒤에 되돌리기 한 번·다시 하기 한 번으로 맞게 돌아가는지 확인해 준비 신호에 적는다.
+#   -demoRemoveSketch <스케치 이름>          -demoTab 탭에서 그 이름의 스케치를 지운다(시연이 만든 스케치 정리, 캐릭터면 서재 밖 폴더도).
 #   편집 화면 시연(-demo, -demoScene, -demoSceneSetup …, -demoPopover <이름>)도 그대로 받는다.
 #
 # 예:

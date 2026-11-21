@@ -1,7 +1,7 @@
 import FolioCore
 import SwiftUI
 
-/// 그리기 상태에서 왼쪽 가장자리에 붙는 막대: 브러시·지우개·올가미 지우기, 크기·불투명도 세로 슬라이더, 지금 브러시 이름.
+/// 그리기 상태에서 왼쪽 가장자리에 붙는 막대: 브러시·지우개·올가미, 좌우 대칭 켜기, 크기·불투명도 세로 슬라이더, 지금 브러시 이름.
 struct DrawingRail: View {
   @Bindable var model: EditorModel
 
@@ -10,6 +10,15 @@ struct DrawingRail: View {
       toolButton(.brush, systemImage: "paintbrush.pointed.fill")
       toolButton(.eraser, systemImage: "eraser.fill")
       toolButton(.lasso, systemImage: "lasso")
+      Capsule().fill(Theme.hairline).frame(width: 28, height: 1)
+      // 도구가 아니라 켜고 끄는 것이라 도구 셋과 선으로 나눈다(명세 10단계 「좌우 대칭」).
+      Button {
+        model.mirrorEnabled.toggle()
+      } label: {
+        Label("좌우 대칭", systemImage: "arrow.left.and.line.vertical.and.arrow.right")
+      }
+      .buttonStyle(IconButtonStyle(selected: model.mirrorEnabled, size: 44))
+      .accessibilityValue(model.mirrorEnabled ? "켬" : "끔")
       Capsule().fill(Theme.hairline).frame(width: 28, height: 1)
       // 작은 크기를 자주 쓰므로 아래쪽을 촘촘하게(제곱) 둔다 — 1~500 px를 고르게 펴면 몇 px짜리를 고르기 어렵다.
       VerticalSlider(

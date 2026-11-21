@@ -12,10 +12,10 @@ struct LayerSlot {
   var pixels: Renderer.DetachedLayer?
 }
 
-/// 되돌리기·다시 하기 한 칸(명세 1단계: 획, 올가미 지우기 한 번, 그림 넣기 한 번, 레이어 추가·삭제·순서 바꾸기).
+/// 되돌리기·다시 하기 한 칸(명세 1단계: 획, 올가미로 지우기·옮기기·복제 한 번, 그림 넣기 한 번, 레이어 추가·삭제·순서 바꾸기).
 /// 그림 넣기는 그림을 구운 레이어 하나를 넣은 것이라 `addLayer`로 적는다 — 되돌리면 텍스처째 빼 두었다가 다시 하기에 그대로 넣는다.
 enum Edit {
-  /// 획과 올가미 지우기: 바꾼 영역의 전후 픽셀.
+  /// 획(대칭 획은 두 쪽 함께)과 올가미로 지우기·옮기기·복제: 바꾼 영역들의 전후 픽셀.
   case stroke(Renderer.StrokeSnapshot)
   case addLayer(LayerSlot)
   case deleteLayer(LayerSlot)

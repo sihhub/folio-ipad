@@ -15,6 +15,15 @@ public struct Stamp: Sendable, Equatable {
   public var center: CGPoint
   public var diameter: Double
   public var alpha: Double
+  /// 끝 모양을 좌우로 뒤집어 찍는다 — 좌우 대칭(명세 10단계)으로 반대쪽에 그린 점. 가져온 끝 모양은 좌우가 다를 수 있다.
+  public var flipped = false
+
+  public init(center: CGPoint, diameter: Double, alpha: Double, flipped: Bool = false) {
+    self.center = center
+    self.diameter = diameter
+    self.alpha = alpha
+    self.flipped = flipped
+  }
 }
 
 /// 펜슬 입력 점 사이를 브러시 간격대로 채운다. 좌표는 캔버스 px 실수 그대로 쓴다(명세: 반올림하지 않는다).
