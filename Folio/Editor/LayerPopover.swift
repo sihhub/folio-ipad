@@ -1,9 +1,12 @@
 import FolioCore
 import SwiftUI
 
-/// 레이어 팝오버. 위가 맨 위 레이어다. 맨 아래 가이드 줄에서 기초선·구도 가이드를 보이고 숨기고 불투명도를 바꾼다.
+/// 레이어 팝오버. 맨 위 「그림 넣기 ▾」(명세 9단계), 그 아래 레이어 목록(위가 맨 위 레이어). 맨 아래 가이드 줄에서
+/// 기초선·구도 가이드를 보이고 숨기고 불투명도를 바꾼다.
 struct LayerPopover: View {
   @Bindable var model: EditorModel
+  /// 「그림 넣기 ▾」에서 고른 길. 팝오버를 닫고 편집 화면이 고르기를 띄운다.
+  let insertPicture: (PictureSource) -> Void
   @State private var renaming: LayerInfo?
   @State private var renameText = ""
   @State private var deleting: LayerInfo?
@@ -12,6 +15,7 @@ struct LayerPopover: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
+      insertMenu
       HStack {
         Text("레이어").font(.headline).foregroundStyle(Theme.text)
         Spacer()
@@ -61,6 +65,19 @@ struct LayerPopover: View {
     } message: {
       Text("되돌리기로 다시 살릴 수 있습니다.")
     }
+  }
+
+  /// 따라 그릴 그림을 넣는다 — 지금 레이어 바로 위에 보통 레이어로 들어간다(「놓기」에서 자리를 잡은 뒤).
+  private var insertMenu: some View {
+    Menu {
+      Button("참고 스케치에서", systemImage: "photo.stack") { insertPicture(.reference) }
+      Button("사진 앱에서", systemImage: "photo.on.rectangle") { insertPicture(.photos) }
+      Button("파일 앱에서", systemImage: "folder") { insertPicture(.files) }
+      Button("붙여넣기", systemImage: "doc.on.clipboard") { insertPicture(.paste) }
+    } label: {
+      ChipLabel(title: "그림 넣기", value: nil, systemImage: "photo.badge.plus")
+    }
+    .disabled(model.isPlacing)
   }
 
   private func layerRow(_ layer: LayerInfo) -> some View {

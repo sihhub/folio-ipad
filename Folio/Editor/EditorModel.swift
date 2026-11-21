@@ -4,9 +4,16 @@ import SwiftUI
 import UIKit
 
 enum Tool: String, CaseIterable, Identifiable {
-  case brush, eraser
+  /// `lasso`: 올가미 지우기(명세 9단계) — 둘러 그린 곳의 안쪽이나 바깥을 한 번에 지운다.
+  case brush, eraser, lasso
   var id: Self { self }
-  var label: String { self == .brush ? "브러시" : "지우개" }
+  var label: String {
+    switch self {
+    case .brush: "브러시"
+    case .eraser: "지우개"
+    case .lasso: "올가미 지우기"
+    }
+  }
 }
 
 @Observable
@@ -26,7 +33,10 @@ final class EditorModel {
   var worldFraming: WorldFramingModel?
   private(set) var brushes: [Brush] = Brush.presets
   private(set) var brushID: UUID = Brush.presets[0].id
-  var tool: Tool = .brush
+  var tool: Tool = .brush {
+    // 다른 도구로 바꾸면 두른 올가미는 사라진다(명세 9단계).
+    didSet { if tool != .lasso, lasso != nil { cancelLasso() } }
+  }
   var color: Color = .black
   var fingerDrawing: Bool {
     didSet { UserDefaults.standard.set(fingerDrawing, forKey: "fingerDrawing") }
@@ -65,6 +75,20 @@ final class EditorModel {
   var isEditingPerspective = false
   /// 끄는 동안의 격자. 손을 떼면 문서에 넣는다 — 끄는 동안 문서를 고치면 문서를 읽는 화면 전체가 프레임마다 다시 계산된다.
   var livePerspective: PerspectiveGrid?
+
+  // 따라 그리기(명세 9단계, `Tracing.swift`).
+  /// 넣어서 자리를 잡는 중인 그림. 있으면 「놓기」 상태다.
+  var placing: PlacingPicture?
+  /// 놓는 그림의 지금 자리. 끄는 동안 쉬지 않고 바뀌어서 화면이 읽는 값(`placing`)과 따로 둔다.
+  @ObservationIgnored var placement: PicturePlacement?
+  /// 「놓기」로 그림을 캔버스에 굽는 중.
+  var isBaking = false
+  /// 손을 떼어 닫힌 올가미(캔버스 px). 있으면 그 옆에 작은 막대가 뜬다.
+  var lasso: Lasso?
+  /// 닫힌 올가미 둘레의 화면 사각형(캔버스 뷰 좌표) — 작은 막대를 그 옆에 놓는다. 캔버스가 확대·이동할 때마다 고친다.
+  var lassoFrame: CGRect?
+  /// 올가미로 지우는 중.
+  var isErasing = false
 
   init(renderer: Renderer, store: DocumentStore) {
     self.renderer = renderer
@@ -144,6 +168,10 @@ final class EditorModel {
   private func didOpenPage() {
     isEditingPerspective = false
     livePerspective = nil
+    placing = nil
+    placement = nil
+    lasso = nil
+    lassoFrame = nil
     guideIsPreview = false
     cameraGesture = nil
     liveCamera = nil
@@ -266,6 +294,11 @@ final class EditorModel {
     defer { isSwitching = false }
     await saveNow()
     isEditingProportions = false
+    // 놓던 그림은 아직 문서에 들지 않았으므로 버린다.
+    placing = nil
+    placement = nil
+    lasso = nil
+    lassoFrame = nil
     // 저장에 실패했으면 텍스처를 쥐고 있는다 — 다음에 문서를 열 때 저장을 다시 시도한다.
     guard !documentDirty, dirtyLayers.isEmpty else { return }
     _ = resetCanvas(width: Int(renderer.canvasSize.width), height: Int(renderer.canvasSize.height))
@@ -806,8 +839,9 @@ final class EditorModel {
 
   func beginStroke() -> Bool {
     settleStroke()
-    // 구도 잡기 중에는 그리지 않는다 — 그린 그림은 카메라를 따라 움직이지 않으므로.
-    guard !isSwitching, !isFramingScene, let layer = activeLayer else { return false }
+    // 구도 잡기 중에는 그리지 않는다 — 그린 그림은 카메라를 따라 움직이지 않으므로. 놓기 동안과 올가미도 그리지 않는다.
+    guard !isSwitching, !isFramingScene, placing == nil, tool != .lasso, let layer = activeLayer
+    else { return false }
     guard layer.isVisible else {
       message = "숨긴 레이어에는 그릴 수 없습니다"
       return false
@@ -984,6 +1018,39 @@ final class EditorModel {
         LayerSlot(info: layer, index: page.activeIndex ?? 0, wasActive: true, pixels: nil)))
     documentDirty = true
     afterHistoryChange()
+  }
+
+  /// 그림을 구운 레이어(캔버스 크기 RGBA)를 지금 레이어 바로 위에 `name`으로 넣고 고른다(명세 9단계 「놓기」).
+  /// 되돌리기 한 칸 — 레이어 추가와 같은 칸이라 되돌리면 텍스처째 빼 두었다가 다시 하기에 그대로 넣는다. 넣지 못하면 false.
+  @discardableResult
+  func insertLayer(named name: String, rgba: [UInt8]) -> Bool {
+    settleStroke()
+    var layer = page.addLayer()
+    guard let index = page.layers.firstIndex(where: { $0.id == layer.id }) else { return false }
+    do {
+      try renderer.setLayer(layer.id, rgba: rgba)
+    } catch {
+      page.removeLayer(layer.id)
+      return false
+    }
+    layer.name = name
+    page.layers[index] = layer
+    dirtyLayers.insert(layer.id)
+    history.record(.addLayer(LayerSlot(info: layer, index: index, wasActive: true, pixels: nil)))
+    documentDirty = true
+    afterHistoryChange()
+    return true
+  }
+
+  /// 지금 레이어를 `mask`만큼 지운다(명세 9단계 「올가미 지우기」). 되돌리기 한 칸. 지우지 못하면 false.
+  @discardableResult
+  func erase(_ layerID: UUID, mask: LassoMask) -> Bool {
+    settleStroke()
+    guard let snapshot = renderer.erase(layerID: layerID, mask: mask) else { return false }
+    dirtyLayers.insert(layerID)
+    history.record(.stroke(snapshot))
+    afterHistoryChange()
+    return true
   }
 
   func deleteLayer(_ id: UUID) {

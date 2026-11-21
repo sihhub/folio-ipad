@@ -34,7 +34,7 @@ struct RootView: View {
         case .editor:
           if let editor = app.editor {
             EditorScreen(
-              model: editor, backTitle: app.editorBackTitle,
+              model: editor, references: app.references, backTitle: app.editorBackTitle,
               onBack: { await app.closeEditor() }
             )
             .transition(.opacity.combined(with: .scale(scale: 0.985)))

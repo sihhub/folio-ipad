@@ -29,6 +29,18 @@ import Vision
     var storyView: StoryViewKind?
     /// 이 제목의 포인트 상세를 연다.
     var storySelect: String?
+    /// 따라 그리기(명세 9단계): 이 참고 그림으로 「이 그림으로 그리기」를 한다(-demoTab이 있으면 그 탭의 새 스케치).
+    var draw: String?
+    /// 따라 그리기: -demoSketch로 연 스케치에 이 참고 그림을 「그림 넣기 ▾ › 참고 스케치에서」로 넣는다.
+    var insertReference: String?
+    /// 놓기에서 두 손가락으로 줄이고 돌린 것처럼 옮긴 뒤 좌우로 뒤집는다.
+    var placeAdjust = false
+    /// 「놓기」를 누른다.
+    var place = false
+    /// 놓은 뒤 정해 둔 모양으로 올가미를 두른다: `open`(막대만) · `inside` · `outside`(지운 뒤).
+    var lasso: String?
+    /// 되돌리기 한 번에 올가미, 한 번 더에 그림 넣기가 돌아가고 다시 하기로 돌아오는지 확인한다.
+    var tracingCheck = false
     /// 읽지 못한 인자 — 준비 신호에 적어 스크립트가 알린다.
     var problems: [String] = []
 
@@ -36,6 +48,8 @@ import Vision
       "-demoReady", "-demoLandscape", "-demoBook", "-demoTab", "-demoReferences",
       "-demoPoseFilter", "-demoScrollTo", "-demoReference", "-demoFigure", "-demoSketch",
       "-demoVisionCheck", "-demoStory", "-demoStoryLink", "-demoStoryView", "-demoStorySelect",
+      "-demoDraw", "-demoInsertReference", "-demoPlaceAdjust", "-demoPlace", "-demoLasso",
+      "-demoTracingCheck", "-demoDrawSheet",
     ]
 
     static let current = ScreenDemo(CommandLine.arguments)
@@ -95,6 +109,12 @@ import Vision
           ? .flow : ["scenes", "장면", "장면 모음"].contains(text) ? .scenes : .mindMap
       }
       storySelect = value("-demoStorySelect")
+      draw = value("-demoDraw")
+      insertReference = value("-demoInsertReference")
+      placeAdjust = args.contains("-demoPlaceAdjust")
+      place = args.contains("-demoPlace")
+      lasso = value("-demoLasso")
+      tracingCheck = args.contains("-demoTracingCheck")
       if storyExample || storyEmpty || storyLink != nil || storyView != nil || storySelect != nil,
         tab == nil
       {
@@ -142,7 +162,7 @@ import Vision
 
     /// 책·탭·참고 스케치 중 무엇이든 골랐으면 책을 연다. 아니면 서재에 머문다.
     private var opensBook: Bool {
-      bookTitle != nil || tab != nil || references || sketch != nil
+      bookTitle != nil || tab != nil || references || sketch != nil || draw != nil
     }
 
     // MARK: 띄우기
@@ -177,6 +197,17 @@ import Vision
         app.references.startReading(prioritizing: kind)
       }
       Self.bookOpened = true
+      if let draw {
+        var lines = notes + (await drawFromReference(app, draw, book: book))
+        if let editor = app.editor, app.isEditing {
+          await settle(seconds: 0.8)
+          lines += await tracing(editor)
+          lines.append("화면: 편집 「\(editor.pageName)」 · 상태 \(editor.mode)")
+        }
+        await settle(seconds: 1)
+        signalReady(lines, since: started)
+        return
+      }
       if let sketch {
         let cards = app.tab == .story ? app.contents.scenes : app.cards(app.tab)
         guard let card = cards.first(where: { $0.name == sketch }) else {
@@ -190,8 +221,21 @@ import Vision
           app.story.openDetail(point.id)
         }
         await app.open(card.ref)
+        var lines = notes + ["화면: 편집 「\(sketch)」", "돌아가기: \(app.editorBackTitle)"]
+        if let insertReference, let editor = app.editor {
+          // 「그림 넣기 ▾ › 참고 스케치에서」와 같은 길 — 그 책의 참고 그림 원본 전체.
+          if let image = app.references.images.first(where: { $0.name == insertReference }),
+            let url = await app.references.store.originalURL(bookID: book.id, id: image.id)
+          {
+            await editor.insertPicture(fileAt: url, name: image.name)
+            await settle(seconds: 0.8)
+            lines += await tracing(editor)
+          } else {
+            lines.append("참고 그림 「\(insertReference)」이 없음")
+          }
+        }
         await settle(seconds: 1)
-        signalReady(notes + ["화면: 편집 「\(sketch)」", "돌아가기: \(app.editorBackTitle)"], since: started)
+        signalReady(lines, since: started)
         return
       }
       if app.tab == .story {
@@ -204,6 +248,36 @@ import Vision
       signalReady(
         notes + ["화면: 책 「\(book.title)」 · \(app.tab.title)", "카드 \(app.cards(app.tab).count)장"],
         since: started)
+    }
+
+    /// 「이 그림으로 그리기」와 같은 길로 새 스케치를 만들어 놓기로 연다. 창에서 고르는 값은 처음 값 그대로다(이름은 그림 이름).
+    /// 같은 이름의 시연 스케치는 먼저 지운다 — 시연을 늘 같은 상태에서 시작하고, 캐릭터 이름이 겹쳐 실패하지 않게.
+    private func drawFromReference(_ app: AppModel, _ name: String, book: Book) async -> [String] {
+      let images = await app.references.store.references(bookID: book.id)
+      guard let image = images.first(where: { $0.name == name }) else {
+        return ["참고 그림 「\(name)」이 없음"]
+      }
+      let kind = tab?.referenceKind ?? image.kind ?? .story
+      let removed = await app.removeSketchesForDemo(named: name, kind: kind)
+      let designSize: Double =
+        switch kind {
+        case .mecha: DesignKind.mecha.defaultSize
+        case .prop: DesignKind.prop.defaultSize
+        default: 1
+        }
+      let request = DrawFromReferenceRequest(
+        kind: kind, name: name, aspect: .nearest(to: image.aspect), size: designSize,
+        bookID: book.id, referenceID: image.id, pictureName: image.name)
+      var lines = [
+        "이 그림으로 그리기: 「\(name)」 → \(kind.label)" + (removed > 0 ? " (앞 시연 \(removed)개 지움)" : "")
+      ]
+      if let error = await app.perform(.draw(request)) { lines.append("실패: \(error)") }
+      return lines
+    }
+
+    private func tracing(_ editor: EditorModel) async -> [String] {
+      await editor.runTracingDemo(
+        adjust: placeAdjust, place: place, lasso: lasso, check: tracingCheck)
     }
 
     /// 스토리 탭 시연: 예시나 Documents 안의 글 파일을 가져오고, 보기와 상세를 맞춘 뒤 알린다.
@@ -539,8 +613,8 @@ import Vision
     private func waitUntilLoaded(_ viewer: ReferenceViewerModel) async {
       for _ in 0..<240 {
         let shown = viewer.display != nil || viewer.failure != nil
-        let read =
-          viewer.kind == .character || viewer.reading != nil || viewer.failure != nil
+        // 구도를 읽는 것은 장면 참고뿐이다 — 미술·메카·소품은 읽기를 기다리지 않는다.
+        let read = viewer.kind != .story || viewer.reading != nil || viewer.failure != nil
         if shown, read, !viewer.isReading { break }
         try? await Task.sleep(for: .milliseconds(250))
       }
@@ -585,6 +659,15 @@ func demoShowsReferences() -> Set<BookTab> {
     if ScreenDemo.current?.references == true { return Set(BookTab.allCases) }
   #endif
   return []
+}
+
+/// 큰 그림을 열자마자 「이 그림으로 그리기」 창을 띄울지(`-demoDrawSheet`, 명세 9단계).
+func demoDrawSheet() -> Bool {
+  #if DEBUG
+    return CommandLine.arguments.contains("-demoDrawSheet")
+  #else
+    return false
+  #endif
 }
 
 /// 처음 고른 「포즈 ▾」(`-demoPoseFilter`).

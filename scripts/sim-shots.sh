@@ -41,6 +41,16 @@
 #                                          지운다. 지운 수는 Documents/DemoExport/cleared.txt. 실제 기기 정리에도 쓴다(devicectl process launch).
 #   -demoVisionCheck                       준비 신호에 Vision 검사 결과를 적는다: 앱이 쓰는 요청마다 시뮬레이터에서 되는지,
 #                                          CPU로는 되는지, Mac에서 읽어 둔 결과가 있는지(-demoReference 그림, 없으면 첫 그림).
+#   -demoDrawSheet                         -demoReference로 연 큰 그림에서 「이 그림으로 그리기」 창을 바로 띄운다(명세 9단계).
+#   -demoDraw <참고 그림 이름>               그 그림으로 「이 그림으로 그리기」를 창의 처음 값(이름은 그림 이름)으로 해서 새 스케치를
+#                                          만들고 놓기 상태로 연다. -demoTab이 있으면 그 탭의 스케치(character면 설정화). 같은 이름의
+#                                          앞 시연 스케치는 먼저 지운다.
+#   -demoInsertReference <참고 그림 이름>    -demoSketch로 연 스케치에 「그림 넣기 ▾ › 참고 스케치에서」처럼 그 그림을 넣는다.
+#   -demoPlaceAdjust                       놓기에서 두 손가락으로 줄이고 돌린 것처럼 옮긴 뒤 좌우로 뒤집는다.
+#   -demoPlace                             「놓기」를 누른다(레이어 「그림 · <이름>」이 생긴다).
+#   -demoLasso open|inside|outside         놓은 뒤 정해 둔 모양으로 올가미를 두른다(open은 막대까지, inside·outside는 지운 뒤).
+#   -demoTracingCheck                      -demoLasso inside·outside 뒤에 되돌리기 두 번·다시 하기 두 번으로 올가미와 그림 넣기가
+#                                          한 칸씩 돌아가는지 확인해 준비 신호에 적는다.
 #   편집 화면 시연(-demo, -demoScene, -demoSceneSetup …, -demoPopover <이름>)도 그대로 받는다.
 #
 # 예:

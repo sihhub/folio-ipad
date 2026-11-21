@@ -19,6 +19,8 @@ enum ReferenceAction: Sendable {
   case sketch(ReferenceStartRequest)
   /// 「이 비율로 캐릭터 만들기」.
   case character(name: String, proportions: ProportionSet)
+  /// 「이 그림으로 그리기」(명세 9단계).
+  case draw(DrawFromReferenceRequest)
 }
 
 /// 이름·화면 비율·밑깔림을 정해 장면 참고에서 새 장면을 만든다. 다른 탭의 스케치는 만들지 않는다.
@@ -89,24 +91,7 @@ struct StartFromReferenceSheet: View {
   private var aspectPicker: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text("화면 비율").font(.subheadline).foregroundStyle(Theme.secondaryText)
-      HStack(spacing: 8) {
-        ForEach(FrameAspect.allCases, id: \.self) { option in
-          let selected = aspect == option
-          Button {
-            aspect = option
-          } label: {
-            Text(option.label).font(.subheadline.monospacedDigit().weight(.semibold))
-              .foregroundStyle(selected ? Color.black : Theme.secondaryText)
-              .frame(maxWidth: .infinity)
-              .frame(height: 36)
-              .background(Capsule().fill(selected ? Color.white : Theme.raised))
-              .contentShape(Capsule())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("화면 비율 \(option.label)")
-          .accessibilityAddTraits(selected ? .isSelected : [])
-        }
-      }
+      AspectCapsules(selection: $aspect)
       Text("참고 그림 비율에 가장 가까운 것을 먼저 골라 두었습니다. 비율이 다르면 그림이 화면을 덮게 놓고 넘치는 쪽을 자릅니다.")
         .font(.caption).foregroundStyle(Theme.tertiaryText)
     }

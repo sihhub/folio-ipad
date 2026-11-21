@@ -55,6 +55,16 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
   /// 손잡이를 잡는 거리(화면 pt). 손가락 끝보다 조금 작게 둔다 — 선이 붙어 있어도 원하는 선을 고를 수 있게.
   private static let grabRadius: CGFloat = 22
 
+  /// 놓기(명세 9단계): 떠 있는 그림. 펜슬·한 손가락은 옮기고, 두 손가락은 키우고 돌린다(캔버스는 움직이지 않는다).
+  private let placementView = PlacementOverlayView(frame: .zero)
+  /// 그림에 닿아 있는 손가락·펜슬(먼저 닿은 둘)과 그 직전 자리(캔버스 px).
+  private var placeTouches: [UITouch] = []
+  private var placeLast: [ObjectIdentifier: CGPoint] = [:]
+  /// 올가미 지우기: 두르는 중인 점(캔버스 px, 반올림하지 않는다)과 그 펜슬.
+  private let lassoView = LassoOverlayView(frame: .zero)
+  private var lassoTouch: UITouch?
+  private var liveLasso = Lasso()
+
   private var displayLink: CADisplayLink?
   private var needsRedraw = false
   /// 이번 화면 갱신 주기에 이미 그렸는지. display link가 돌 때마다 내린다.
@@ -99,6 +109,8 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       addGestureRecognizer(g)
     }
     addSubview(handleView)
+    addSubview(placementView)
+    addSubview(lassoView)
   }
 
   @available(*, unavailable)
@@ -113,6 +125,8 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
   override func layoutSubviews() {
     super.layoutSubviews()
     handleView.frame = bounds
+    placementView.frame = bounds
+    lassoView.frame = bounds
     if !fitted, bounds.width > 0, bounds.height > 0 {
       fit()
       fitted = true
@@ -165,11 +179,45 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     updateHandles()
   }
 
-  /// 손잡이를 지금 비율·확대에 맞춰 다시 놓는다. 비율 상태가 아니거나 장면이면 숨긴다.
+  /// 손잡이·떠 있는 그림·올가미를 지금 비율·확대에 맞춰 다시 놓는다. 비율 상태가 아니거나 장면이면 손잡이를 숨긴다.
   func updateHandles() {
     handleView.update(
       proportions: model.editsProportions ? model.character.proportions : nil,
       active: handleDrag?.handle, transform: viewTransform)
+    updatePlacement()
+    updateLasso()
+  }
+
+  /// 캔버스 px → 뷰 pt.
+  private var canvasToView: CGAffineTransform {
+    CGAffineTransform(
+      a: viewTransform.zoom, b: 0, c: 0, d: viewTransform.zoom, tx: viewTransform.offset.x,
+      ty: viewTransform.offset.y)
+  }
+
+  func updatePlacement() {
+    guard let picture = model.placing, let placement = model.placement else {
+      placementView.clear()
+      return
+    }
+    placementView.show(
+      picture, placement: placement, transform: placement.transform.concatenating(canvasToView))
+  }
+
+  /// 두르는 중이면 그 점선, 아니면 닫힌 올가미. 닫힌 올가미의 화면 사각형을 모델에 알려 작은 막대를 그 옆에 놓게 한다.
+  func updateLasso() {
+    let drawing = lassoTouch != nil
+    let shape = drawing ? liveLasso : model.lasso
+    guard let shape, shape.points.count >= 2 else {
+      lassoView.clear()
+      if model.lassoFrame != nil { model.lassoFrame = nil }
+      return
+    }
+    let points = shape.points.map(viewPoint(fromCanvas:))
+    lassoView.show(points, closed: !drawing)
+    guard !drawing else { return }
+    let frame = shape.bounds.applying(canvasToView)
+    if model.lassoFrame != frame { model.lassoFrame = frame }
   }
 
   private func canvasPoint(_ p: CGPoint) -> CGPoint {
@@ -208,21 +256,29 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
   // MARK: 구도 잡기 (장면 카메라)
 
   /// 장면 상태가 바뀌면 손동작을 바꿔 단다. 구도 잡기로 들어가면 프레임 전체가 보이게 화면에 맞춘다.
+  /// 놓기 동안에는 캔버스 확대·이동을 쉬고, 손가락이 모두 그림을 움직인다(명세 9단계).
   func updateInputMode() {
     let framing = model.isFramingScene
+    let placing = model.isPlacing
+    zoomPinch.isEnabled = !framing && !placing
+    zoomPan.isEnabled = !framing && !placing
+    if !placing {
+      placeTouches = []
+      placeLast = [:]
+    }
+    if (framing || placing), strokeTouch != nil {
+      strokeTouch = nil
+      model.cancelStroke()
+    }
+    if (framing || placing), lassoTouch != nil {
+      lassoTouch = nil
+      updateLasso()
+    }
     guard cameraPan.isEnabled != framing else { return }
-    zoomPinch.isEnabled = !framing
-    zoomPan.isEnabled = !framing
     for g in [cameraPan, cameraPinch, cameraRotation] as [UIGestureRecognizer] {
       g.isEnabled = framing
     }
-    if framing {
-      if strokeTouch != nil {
-        strokeTouch = nil
-        model.cancelStroke()
-      }
-      fit()
-    }
+    if framing { fit() }
   }
 
   /// 화면 pt 이동을 「보이는 프레임의 짧은 변에 대한 비율」로 바꾼다(FolioCore `CameraControl`의 단위).
@@ -300,11 +356,30 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
     super.touchesBegan(touches, with: event)
     // 구도 잡기 중에는 손동작이 모두 카메라로 간다.
     if model.isFramingScene { return }
+    // 놓기 동안에는 펜슬·손가락 모두 그림을 움직인다 — 그리지 않는다.
+    if model.isPlacing {
+      for touch in touches where placeTouches.count < 2 && !placeTouches.contains(touch) {
+        placeTouches.append(touch)
+      }
+      rememberPlaceTouches()
+      return
+    }
     // 비율 상태이면 그리는 입력으로 손잡이만 끈다 — 획은 만들지 않는다.
     if model.editsProportions {
       guard handleDrag == nil, strokeTouch == nil, let touch = touches.first(where: canDraw)
       else { return }
       beginHandleDrag(at: touch.preciseLocation(in: self), touch: touch)
+      return
+    }
+    if model.tool == .lasso {
+      guard lassoTouch == nil, strokeTouch == nil, !model.isSwitching,
+        let touch = touches.first(where: canDraw)
+      else { return }
+      // 새로 두르면 앞의 올가미와 막대는 사라진다.
+      model.cancelLasso()
+      lassoTouch = touch
+      liveLasso = Lasso()
+      addLassoPoints(touch, event)
       return
     }
     guard strokeTouch == nil, let touch = touches.first(where: canDraw), model.beginStroke()
@@ -317,8 +392,16 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesMoved(touches, with: event)
+    if model.isPlacing {
+      if placeTouches.contains(where: touches.contains) { movePlaceTouches() }
+      return
+    }
     if let touch = handleDrag?.touch, touches.contains(touch) {
       moveHandleDrag(to: touch.preciseLocation(in: self))
+      return
+    }
+    if let touch = lassoTouch, touches.contains(touch) {
+      addLassoPoints(touch, event)
       return
     }
     guard let touch = strokeTouch, touches.contains(touch) else { return }
@@ -328,9 +411,23 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesEnded(touches, with: event)
+    if model.isPlacing {
+      if placeTouches.contains(where: touches.contains) { movePlaceTouches() }
+      releasePlaceTouches(touches)
+      return
+    }
     if let touch = handleDrag?.touch, touches.contains(touch) {
       moveHandleDrag(to: touch.preciseLocation(in: self))
       endHandleDrag()
+      return
+    }
+    if let touch = lassoTouch, touches.contains(touch) {
+      addLassoPoints(touch, event)
+      lassoTouch = nil
+      // 손을 떼면 처음 점과 이어 닫는다. 넓이가 없으면(점·선) 버린다.
+      model.closeLasso(liveLasso)
+      liveLasso = Lasso()
+      updateLasso()
       return
     }
     guard let touch = strokeTouch, touches.contains(touch) else { return }
@@ -342,14 +439,64 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
     super.touchesCancelled(touches, with: event)
+    if model.isPlacing {
+      releasePlaceTouches(touches)
+      return
+    }
     if let touch = handleDrag?.touch, touches.contains(touch) {
       cancelHandleDrag()
+      return
+    }
+    if let touch = lassoTouch, touches.contains(touch) {
+      lassoTouch = nil
+      liveLasso = Lasso()
+      updateLasso()
       return
     }
     guard let touch = strokeTouch, touches.contains(touch) else { return }
     strokeTouch = nil
     model.cancelStroke()
     drawNow()
+  }
+
+  // MARK: 놓기 (명세 9단계)
+
+  private func placePoint(_ touch: UITouch) -> CGPoint {
+    canvasPoint(touch.preciseLocation(in: self))
+  }
+
+  /// 닿은 손가락 수가 바뀌면 거기서 새로 잰다 — 한 손가락 옮기기가 두 손가락 돌리기로 이어지며 튀지 않게.
+  private func rememberPlaceTouches() {
+    placeLast = Dictionary(
+      uniqueKeysWithValues: placeTouches.map { (ObjectIdentifier($0), placePoint($0)) })
+  }
+
+  private func movePlaceTouches() {
+    guard !placeTouches.isEmpty else { return }
+    let now = placeTouches.map(placePoint)
+    let before = zip(placeTouches, now).map { touch, p in placeLast[ObjectIdentifier(touch)] ?? p }
+    if now.count >= 2 {
+      model.followPlacement(from: (before[0], before[1]), to: (now[0], now[1]))
+    } else {
+      model.movePlacement(by: CGVector(dx: now[0].x - before[0].x, dy: now[0].y - before[0].y))
+    }
+    rememberPlaceTouches()
+    updatePlacement()
+  }
+
+  private func releasePlaceTouches(_ touches: Set<UITouch>) {
+    placeTouches.removeAll { touches.contains($0) }
+    rememberPlaceTouches()
+  }
+
+  // MARK: 올가미 지우기 (명세 9단계)
+
+  /// 화면 주사율보다 촘촘히 들어온 점(coalesced)까지 모두 캔버스 px 그대로 담는다.
+  private func addLassoPoints(_ touch: UITouch, _ event: UIEvent?) {
+    for sample in event?.coalescedTouches(for: touch) ?? [touch] {
+      liveLasso.add(canvasPoint(sample.preciseLocation(in: self)))
+    }
+    updateLasso()
   }
 
   // MARK: 비율 손잡이

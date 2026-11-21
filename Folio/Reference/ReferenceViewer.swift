@@ -4,19 +4,20 @@ import SwiftUI
 /// 참고 스케치의 큰 그림(명세 6단계 「참고 스케치」 표). 그 탭의 선을 겹치고, 각 겹침을 켜고 끄고, 손으로 고친다.
 /// - 캐릭터: 그 사람 둘레를 크게 보인다. 자세 뼈대·행동선·등신 눈금, 관절·눈금 고치기, 「이 비율로 캐릭터 만들기」.
 /// - 미술: 지평선·소실점·원근선·건물 선, 지평선·소실점 고치기, 「이 구도로 시작하기」(미술 설정).
-/// - 메카·소품: 크게 보기만 한다(선·고치기·시작하기 없음).
+/// - 메카·소품: 크게 본다(선·고치기·「이 구도로 시작하기」 없음).
 /// - 장면: 구도선·지평선·주인공 자리·사람 뼈대, 고치기, 「이 구도로 시작하기」(장면 스케치).
+/// 모든 탭에 「이 그림으로 그리기」(명세 9단계) — 그 탭의 새 스케치에 이 그림을 넣는다.
 /// 다른 탭의 스케치를 만드는 버튼은 두지 않는다. 손가락과 펜슬 모두 끈다.
 struct ReferenceViewer: View {
   @Bindable var app: AppModel
   @Bindable var model: ReferenceViewerModel
   let onClose: () -> Void
   let onAction: (ReferenceAction) -> Void
-  @State private var sheet: Sheet?
+  @State private var sheet: Sheet? = demoDrawSheet() ? .draw : nil
   @State private var action: ReferenceAction?
 
   private enum Sheet: Identifiable {
-    case start, character
+    case start, character, draw
     var id: Self { self }
   }
 
@@ -67,6 +68,10 @@ struct ReferenceViewer: View {
             action = .character(name: name, proportions: proportions)
           }
         }
+      case .draw:
+        DrawFromReferenceSheet(app: app, image: model.image, bookID: model.bookID) {
+          action = .draw($0)
+        }
       }
     }
   }
@@ -106,6 +111,10 @@ struct ReferenceViewer: View {
         case .world, .mecha, .prop:
           EmptyView()
         }
+        // 캐릭터·장면은 위 버튼이 주 버튼이라 옆에 두고, 미술·메카·소품은 이것 하나라 주 버튼이다.
+        Button("이 그림으로 그리기", systemImage: "pencil.and.scribble") { sheet = .draw }
+          .buttonStyle(PillButtonStyle(prominent: !model.kind.isRead))
+          .disabled(model.display == nil)
       }
       .fixedSize()
     }
