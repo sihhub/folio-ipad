@@ -206,9 +206,8 @@ actor ReferenceStore {
           f.people.indices.allSatisfy { has(ReferenceImage.figureCardFileName($0)) }
         }
         ?? false
-    case .world: ready = reading != nil && has(ReferenceImage.cardFileName(.world))
-    // 메카·소품은 읽지 않고 그림 그대로 카드로 쓴다(명세 6단계 표).
-    case .mecha, .prop: ready = true
+    // 미술·메카·소품은 읽지 않고 그림 그대로 카드로 쓴다(명세 6단계 표).
+    case .world, .mecha, .prop: ready = true
     case .story:
       ready = reading != nil && figures != nil && has(ReferenceImage.cardFileName(.story))
     }

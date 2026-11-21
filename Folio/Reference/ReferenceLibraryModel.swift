@@ -422,13 +422,12 @@ nonisolated enum ReferencePreparer {
       return ReferenceCards.figureCards(url: url, figures: figures).enumerated().compactMap {
         index, data in data.map { (ReferenceImage.figureCardFileName(index), $0) }
       }
-    case .world, .story:
+    case .story:
       guard let reading,
-        let data = ReferenceCards.pictureCard(
-          url: url, kind: kind, reading: reading, figures: figures)
+        let data = ReferenceCards.sceneCard(url: url, reading: reading, figures: figures)
       else { return [] }
       return [(ReferenceImage.cardFileName(kind), data)]
-    case .mecha, .prop:
+    case .world, .mecha, .prop:
       return []
     }
   }

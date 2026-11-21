@@ -55,8 +55,7 @@ struct ReferenceViewer: View {
       case .start:
         if let guide = model.guide {
           StartFromReferenceSheet(
-            image: model.image, bookID: model.bookID, kind: model.kind, guide: guide,
-            pose: model.startingPose
+            image: model.image, bookID: model.bookID, guide: guide, pose: model.startingPose
           ) { action = .sketch($0) }
         }
       case .character:
@@ -100,11 +99,11 @@ struct ReferenceViewer: View {
           Button("이 비율로 캐릭터 만들기", systemImage: "figure.stand") { sheet = .character }
             .buttonStyle(PillButtonStyle(prominent: true))
             .disabled(model.pose?.measurement == nil)
-        case .world, .story:
+        case .story:
           Button("이 구도로 시작하기", systemImage: "square.and.pencil") { sheet = .start }
             .buttonStyle(PillButtonStyle(prominent: true))
             .disabled(model.reading == nil)
-        case .mecha, .prop:
+        case .world, .mecha, .prop:
           EmptyView()
         }
       }
@@ -159,9 +158,9 @@ struct ReferenceViewer: View {
         parts.append("\(name) · \(directionLabel(match.direction))")
       }
       return (parts.joined(separator: " · "), false, pose.isEdited)
-    case .mecha, .prop:
+    case .world, .mecha, .prop:
       return (nil, false, false)
-    case .world, .story:
+    case .story:
       if model.isReading { return ("구도를 읽는 중…", true, false) }
       guard let reading = model.reading else { return (nil, false, false) }
       let c = reading.current
@@ -169,9 +168,7 @@ struct ReferenceViewer: View {
         let d = Int(h.tilt.rounded())
         return "기울기 " + (d < 0 ? "−\(-d)°" : "\(d)°")
       }
-      let head =
-        model.kind == .world
-        ? reading.perspectiveSummary : c.sceneSummary(people: model.figures?.people.count ?? 0)
+      let head = c.sceneSummary(people: model.figures?.people.count ?? 0)
       return ([head, tilt].compactMap { $0 }.joined(separator: " · "), false, reading.isEdited)
     }
   }
@@ -181,7 +178,7 @@ struct ReferenceViewer: View {
   private var stage: some View {
     GeometryReader { geo in
       let bounds = CGRect(origin: .zero, size: geo.size)
-      // 위 요약 줄과 아래 막대를 피하고, 그림 밖 소실점을 끌 자리를 남긴다.
+      // 위 요약 줄과 아래 막대를 피하고, 그림 밖으로 벗어난 지평선을 끌 자리를 남긴다.
       let area = bounds.inset(by: UIEdgeInsets(top: 56, left: 48, bottom: 88, right: 48))
       let rect =
         model.focus.map { zoomed($0, in: area) } ?? fitted(aspect: model.image.aspect, in: area)
@@ -206,7 +203,7 @@ struct ReferenceViewer: View {
             FigureOverlayCanvas(pose: pose, imageRect: rect)
             FigureHandles(model: model, imageRect: rect, bounds: bounds)
           }
-        case .world, .story:
+        case .story:
           if let reading = model.reading {
             let allowed = Set(ReferenceOverlay.shown(in: model.kind))
             let hidden = Set(ReferenceOverlay.allCases).subtracting(allowed)
@@ -218,7 +215,7 @@ struct ReferenceViewer: View {
             }
             ReferenceHandles(model: model, imageRect: rect, bounds: bounds, allowed: allowed)
           }
-        case .mecha, .prop:
+        case .world, .mecha, .prop:
           EmptyView()
         }
       }
@@ -274,7 +271,6 @@ struct ReferenceOverlayCanvas: View {
   let bounds: CGRect
 
   static let violet = ReferenceInk.color(ReferenceInk.violet)
-  static let building = ReferenceInk.color(ReferenceInk.building)
 
   var body: some View {
     Canvas { ctx, _ in
@@ -299,31 +295,6 @@ struct ReferenceOverlayCanvas: View {
           path.addLine(to: CGPoint(x: imageRect.minX + b.x, y: imageRect.minY + b.y))
         }
         stroke(path, .white.opacity(0.8), width: 1.2)
-      }
-      // 원근선과 건물 선은 카드와 같은 계산·같은 밀도로 긋는다(그림 크기를 캔버스로 본다) — 근거가 있는 소실점만, 원근선은
-      // 옅고 가늘게, 건물 선은 진하게.
-      let unit = CGSize(width: composition.aspect * 1000, height: 1000)
-      let scale = imageRect.height / 1000
-      let perspective = referencePerspective(reading, canvasSize: unit)
-      if !hidden.contains(.perspective) {
-        var rays = Path()
-        for ray in perspective.rays where ray.count >= 2 {
-          rays.addLines(
-            ray.map { CGPoint(x: imageRect.minX + $0.x * scale, y: imageRect.minY + $0.y * scale) })
-        }
-        stroke(rays, Self.violet.opacity(0.4), width: 0.8, outline: false)
-      }
-      if !hidden.contains(.buildings) {
-        var found = Path()
-        var extended = Path()
-        for line in perspective.buildings {
-          found.move(to: map.view(line.found.0))
-          found.addLine(to: map.view(line.found.1))
-          extended.move(to: map.view(line.extended.0))
-          extended.addLine(to: map.view(line.extended.1))
-        }
-        stroke(extended, Self.building.opacity(0.35), width: 0.8, outline: false)
-        stroke(found, Self.building, width: 2.2)
       }
       // 지평선은 그림 밖까지 긋는다 — 그림 밖으로 벗어난 지평선도 보고 끌어올 수 있게.
       if !hidden.contains(.horizon), let h = composition.horizon {
@@ -353,7 +324,7 @@ struct ReferenceOverlayCanvas: View {
 
 // MARK: - 끌어 고치기
 
-/// 지평선·소실점·주인공 자리 손잡이. 손가락과 펜슬 모두 끈다.
+/// 지평선·주인공 자리 손잡이. 손가락과 펜슬 모두 끈다.
 private struct ReferenceHandles: View {
   @Bindable var model: ReferenceViewerModel
   let imageRect: CGRect
@@ -364,7 +335,6 @@ private struct ReferenceHandles: View {
 
   enum Handle: Equatable {
     case subject
-    case vanishing(Int)
     case horizonMove
     case horizonTurn
   }
@@ -382,8 +352,6 @@ private struct ReferenceHandles: View {
     let atEdge: Bool
     /// 화면 밖 점이 있는 쪽(라디안).
     var direction = 0.0
-    /// 근거가 약해 부채를 긋지 않는 소실점 — 흐리게 두고, 끌어 고치면 부채가 생긴다.
-    var weak = false
   }
 
   private var map: ReferenceMapping { ReferenceMapping(rect: imageRect) }
@@ -414,38 +382,10 @@ private struct ReferenceHandles: View {
             direction: center.y < reach.minY ? -.pi / 2 : .pi / 2))
       }
     }
-    if allowed.contains(.perspective), reading.shows(.perspective) {
-      let counted = c.countedVanishingPoints
-      let fans = Set(reading.fanPoints)
-      for (i, vp) in c.vanishingPoints.enumerated() where counted.contains(vp) {
-        let p = map.view(vp.position)
-        if reach.contains(p) {
-          result.append(
-            Spot(handle: .vanishing(i), point: p, atEdge: false, weak: !fans.contains(i)))
-        } else {
-          let (edge, angle) = clampToReach(p)
-          result.append(
-            Spot(
-              handle: .vanishing(i), point: edge, atEdge: true, direction: angle,
-              weak: !fans.contains(i)))
-        }
-      }
-    }
     if allowed.contains(.subject), reading.shows(.subject), let s = c.subject {
       result.append(Spot(handle: .subject, point: map.view(s), atEdge: false))
     }
     return result
-  }
-
-  /// 화면 가운데에서 `p` 쪽으로 가다 손잡이 자리의 테두리에 닿는 점.
-  private func clampToReach(_ p: CGPoint) -> (CGPoint, Double) {
-    let c = CGPoint(x: reach.midX, y: reach.midY)
-    let (dx, dy) = (p.x - c.x, p.y - c.y)
-    let angle = atan2(dy, dx)
-    let sx = dx == 0 ? Double.infinity : (reach.width / 2) / abs(dx)
-    let sy = dy == 0 ? Double.infinity : (reach.height / 2) / abs(dy)
-    let s = min(sx, sy, 1)
-    return (CGPoint(x: c.x + dx * s, y: c.y + dy * s), angle)
   }
 
   var body: some View {
@@ -469,24 +409,6 @@ private struct ReferenceHandles: View {
         .frame(width: 34, height: 34)
         .shadow(color: .black.opacity(0.5), radius: 3)
         .accessibilityLabel("주인공 자리")
-    case .vanishing:
-      ZStack {
-        Circle().fill(ReferenceOverlayCanvas.violet)
-        if spot.atEdge {
-          Image(systemName: "arrow.right")
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(Color.black)
-            .rotationEffect(.radians(spot.direction))
-        } else {
-          Circle().fill(Color.white).frame(width: 6, height: 6)
-        }
-      }
-      .frame(width: active ? 28 : 24, height: active ? 28 : 24)
-      .overlay(Circle().strokeBorder(Color.white, lineWidth: 2))
-      .shadow(color: .black.opacity(0.5), radius: 3)
-      .opacity(spot.weak && !active ? 0.4 : 1)
-      .accessibilityLabel(
-        spot.weak ? "근거가 약한 소실점" : spot.atEdge ? "화면 밖 소실점" : "소실점")
     case .horizonMove:
       Capsule()
         .fill(ReferenceOverlayCanvas.violet)
@@ -548,9 +470,6 @@ private struct ReferenceHandles: View {
       switch handle {
       case .subject:
         c.subject = CGPoint(x: min(max(n.x, 0), 1), y: min(max(n.y, 0), 1))
-      case .vanishing(let i):
-        guard c.vanishingPoints.indices.contains(i) else { return }
-        c.vanishingPoints[i].position = n
       case .horizonMove:
         let tilt = c.horizon?.tilt ?? 0
         // 기울기는 그대로 두고, 그 선이 손가락 자리를 지나게 가운데 높이를 정한다.
@@ -573,7 +492,7 @@ private struct ReferenceHandles: View {
 
 // MARK: - 아래 막대
 
-/// 겹침 켜고 끄기 · 구도선 종류 · 소실점 · 자동으로 되돌리기. 그 탭에 겹치는 선만 둔다.
+/// 장면 참고의 겹침 켜고 끄기 · 구도선 종류 · 자동으로 되돌리기.
 private struct ReferenceOverlayBar: View {
   @Bindable var model: ReferenceViewerModel
 
@@ -599,68 +518,37 @@ private struct ReferenceOverlayBar: View {
 
   /// 찾지 못한 것을 기본값으로 채우지 않고 알린다(명세 「구도 읽기」).
   private func notice(_ c: ReadComposition) -> String? {
-    let missingHorizon = c.horizon == nil
-    guard model.kind == .world else {
-      return missingHorizon ? "지평선을 찾지 못했습니다 — 「구도선 ▾ › 지평선 정하기」로 직접 놓으세요" : nil
-    }
-    let missingPoints = c.countedVanishingPoints.isEmpty
-    switch (missingPoints, missingHorizon) {
-    case (true, true): return "소실점과 지평선을 찾지 못했습니다 — 「소실점 ▾」에서 직접 찍으세요"
-    case (true, false): return "소실점을 찾지 못했습니다 — 「소실점 ▾ › 소실점 더하기」로 직접 찍으세요"
-    case (false, true): return "지평선을 찾지 못했습니다 — 「소실점 ▾ › 지평선 정하기」로 직접 놓으세요"
-    case (false, false): return nil
-    }
+    c.horizon == nil ? "지평선을 찾지 못했습니다 — 「구도선 ▾ › 지평선 정하기」로 직접 놓으세요" : nil
   }
 
   private func bar(_ reading: CompositionReading, compact: Bool) -> some View {
     HStack(spacing: compact ? 6 : 8) {
-      if model.kind == .story {
-        Menu {
-          Picker(
-            "구도선 종류",
-            selection: Binding(get: { reading.current.grid }, set: { model.setGrid($0) })
-          ) {
-            ForEach(CompositionGrid.allCases, id: \.self) { grid in
-              Text(grid == reading.detected.grid ? "\(grid.label) (읽은 값)" : grid.label).tag(grid)
-            }
+      Menu {
+        Picker(
+          "구도선 종류",
+          selection: Binding(get: { reading.current.grid }, set: { model.setGrid($0) })
+        ) {
+          ForEach(CompositionGrid.allCases, id: \.self) { grid in
+            Text(grid == reading.detected.grid ? "\(grid.label) (읽은 값)" : grid.label).tag(grid)
           }
-          Button(
-            reading.shows(.grid) ? "구도선 숨기기" : "구도선 보이기",
-            systemImage: reading.shows(.grid) ? "eye.slash" : "eye"
-          ) { model.toggle(.grid) }
-          if reading.current.horizon == nil {
-            Button("지평선 정하기", systemImage: "line.horizontal.3") { model.addHorizon() }
-          }
-        } label: {
-          ChipLabel(
-            title: "구도선", value: reading.current.grid.label,
-            systemImage: "squareshape.split.3x3", compact: compact
-          )
-          .opacity(reading.shows(.grid) ? 1 : 0.55)
         }
-        toggle(.horizon, icon: "line.diagonal", compact: compact)
-        toggle(.subject, icon: "scope", compact: compact)
-        toggle(.people, icon: "figure.2", compact: compact)
-      } else {
-        Menu {
-          Button("소실점 더하기", systemImage: "plus.circle") { model.addVanishingPoint() }
-          if reading.current.horizon == nil {
-            Button("지평선 정하기", systemImage: "line.horizontal.3") { model.addHorizon() }
-          }
-          if !reading.current.vanishingPoints.isEmpty {
-            Button("소실점 모두 지우기", systemImage: "trash", role: .destructive) {
-              model.clearVanishingPoints()
-            }
-          }
-        } label: {
-          ChipLabel(
-            title: "소실점", value: "\(reading.current.countedVanishingPoints.count)개",
-            systemImage: "plus.viewfinder", compact: compact)
+        Button(
+          reading.shows(.grid) ? "구도선 숨기기" : "구도선 보이기",
+          systemImage: reading.shows(.grid) ? "eye.slash" : "eye"
+        ) { model.toggle(.grid) }
+        if reading.current.horizon == nil {
+          Button("지평선 정하기", systemImage: "line.horizontal.3") { model.addHorizon() }
         }
-        toggle(.horizon, icon: "line.diagonal", compact: compact)
-        toggle(.perspective, icon: "perspective", compact: compact)
-        toggle(.buildings, icon: "building.2", compact: compact)
+      } label: {
+        ChipLabel(
+          title: "구도선", value: reading.current.grid.label,
+          systemImage: "squareshape.split.3x3", compact: compact
+        )
+        .opacity(reading.shows(.grid) ? 1 : 0.55)
       }
+      toggle(.horizon, icon: "line.diagonal", compact: compact)
+      toggle(.subject, icon: "scope", compact: compact)
+      toggle(.people, icon: "figure.2", compact: compact)
       Button("자동으로 되돌리기", systemImage: "arrow.counterclockwise") {
         model.resetToDetected()
       }

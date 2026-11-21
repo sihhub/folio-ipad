@@ -217,12 +217,10 @@ struct ReferenceSketchesView: View {
     .accessibilityAction { open(image) }
   }
 
-  /// 카드 아래 한 줄: 미술 「1점 투시 · 하이 앵글」, 장면 「3분할 · 로우 앵글 · 인물 2」. 메카·소품은 읽지 않아 없다.
+  /// 카드 아래 한 줄: 장면 「3분할 · 로우 앵글 · 인물 2」. 미술·메카·소품은 읽지 않아 없다.
   private func summary(_ image: ReferenceImage) -> String? {
-    guard kind.isRead, let reading = library.readings[image.id] else { return nil }
-    return kind == .world
-      ? reading.perspectiveSummary
-      : reading.current.sceneSummary(people: library.figures[image.id]?.people.count ?? 0)
+    guard kind == .story, let reading = library.readings[image.id] else { return nil }
+    return reading.current.sceneSummary(people: library.figures[image.id]?.people.count ?? 0)
   }
 
   @ViewBuilder private func menu(_ image: ReferenceImage) -> some View {
@@ -354,7 +352,7 @@ struct ReferenceSketchesView: View {
     let what =
       switch kind {
       case .character: "그림 속 사람마다 자세 뼈대·행동선·등신 눈금을 그려 가장 가까운 포즈별로 모읍니다."
-      case .world: "그림마다 지평선·소실점·원근선·건물 선을 그려 둡니다."
+      case .world: "건물·거리·방 같은 장소의 설정화를 그대로 모아 크게 봅니다. 선은 긋지 않습니다."
       case .mecha: "탈것·기계 그림을 그대로 모아 크게 봅니다. 선은 긋지 않습니다."
       case .prop: "소품 그림을 그대로 모아 크게 봅니다. 선은 긋지 않습니다."
       case .story: "그림마다 구도선·지평선·주인공 자리·사람 뼈대를 그려 둡니다."

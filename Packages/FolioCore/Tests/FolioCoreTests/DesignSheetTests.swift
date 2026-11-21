@@ -224,7 +224,7 @@ struct SettingReferenceKindTests {
   @Test func 탭_순서와_이름() {
     #expect(ReferenceKind.allCases == [.character, .world, .mecha, .prop, .story])
     #expect(ReferenceKind.allCases.map(\.label) == ["캐릭터", "미술", "메카", "소품", "장면"])
-    #expect(ReferenceKind.allCases.filter(\.isRead) == [.character, .world, .story])
+    #expect(ReferenceKind.allCases.filter(\.isRead) == [.character, .story])
   }
 
   @Test func 저장된_세계관_참고는_미술로_읽힌다() throws {

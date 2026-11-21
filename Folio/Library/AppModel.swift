@@ -321,25 +321,17 @@ final class AppModel {
     return nil
   }
 
-  /// `world`(기본 세계)를 고르면 그 세계에서 구도 잡기로 시작한다. `reference`·`underlay`는 참고 그림에서 시작할 때
-  /// (명세 6단계 「이 구도로 시작하기」) — 3D 세계 없이 2D 「참고 구도」 가이드로 시작한다.
-  func createWorld(
-    named name: String, aspect: FrameAspect, world base: World? = nil,
-    reference: ReferenceGuide? = nil, underlay: UnderlayFile? = nil
-  ) async -> String? {
+  /// `world`(기본 세계)를 고르면 그 세계에서 구도 잡기로 시작한다.
+  func createWorld(named name: String, aspect: FrameAspect, world base: World? = nil) async
+    -> String?
+  {
     guard let book = currentBook else { return nil }
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
-    var world = WorldDocument.new(name: name, aspect: aspect, world: base)
-    if let reference { world.start(from: reference) }
-    if let underlay { world.underlay = ReferenceUnderlay(fileName: underlay.fileName) }
+    let world = WorldDocument.new(name: name, aspect: aspect, world: base)
     var next = library
     next.addWorld(world.id, to: book.id)
     guard await saveLibrary(next) else { return "미술 설정을 만들지 못했습니다" }
     do {
-      if let underlay {
-        try await store.writeUnderlay(
-          underlay.data, named: underlay.fileName, for: .world(world.id))
-      }
       try await store.saveWorld(world, layers: [:])
     } catch {
       return "미술 설정을 만들지 못했습니다: \(error.localizedDescription)"
@@ -585,7 +577,7 @@ final class AppModel {
     if isEditing { editor?.message = text } else { message = text }
   }
 
-  /// 「이 구도로 시작하기」 — 새 스케치를 만들어 연다. 실패하면 그 까닭을 돌려준다.
+  /// 「이 구도로 시작하기」 — 새 장면을 만들어 연다. 실패하면 그 까닭을 돌려준다.
   func startSketch(_ request: ReferenceStartRequest) async -> String? {
     var underlay: UnderlayFile?
     if request.includesUnderlay {
@@ -600,15 +592,9 @@ final class AppModel {
       guard let made else { return "참고 그림을 밑깔림으로 만들지 못했습니다" }
       underlay = UnderlayFile(data: made.data, fileName: "underlay.\(made.fileExtension)")
     }
-    switch request.kind {
-    case .world:
-      return await createWorld(
-        named: request.name, aspect: request.aspect, reference: request.guide, underlay: underlay)
-    case .story:
-      return await createStory(
-        named: request.name, aspect: request.aspect, reference: request.guide, underlay: underlay,
-        motion: request.motion, direction: request.direction)
-    }
+    return await createStory(
+      named: request.name, aspect: request.aspect, reference: request.guide, underlay: underlay,
+      motion: request.motion, direction: request.direction)
   }
 
   /// 참고 그림 보기 화면에서 고른 일.

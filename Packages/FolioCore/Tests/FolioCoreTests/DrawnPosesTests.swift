@@ -265,13 +265,8 @@ struct DrawnPosesTests {
   @Test func 카드_아래_한_줄() {
     var c = ReadComposition(aspect: aspect, grid: .thirds, horizon: HorizonLine(height: 0.85))
     c.vanishingPoints = [VanishingPoint(position: CGPoint(x: 0.5, y: 0.85), spread: 140)]
-    let reading = CompositionReading(detected: c)
-    #expect(reading.perspectiveSummary == "1점 투시 · \(c.angle.label)")
     #expect(c.sceneSummary(people: 2) == "3분할 · \(c.angle.label) · 인물 2")
     #expect(c.sceneSummary(people: 0) == "3분할 · \(c.angle.label)")
-    #expect(
-      CompositionReading(detected: ReadComposition(aspect: aspect)).perspectiveSummary.hasPrefix(
-        "소실점 못 찾음"))
   }
 
   // MARK: 카드 상자

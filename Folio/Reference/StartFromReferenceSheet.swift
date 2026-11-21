@@ -1,18 +1,15 @@
 import FolioCore
 import SwiftUI
 
-/// 「이 구도로 시작하기」로 만들 스케치(명세 6단계).
+/// 「이 구도로 시작하기」로 만들 장면(명세 6단계).
 struct ReferenceStartRequest: Sendable {
-  enum Kind: Sendable { case world, story }
-
-  var kind: Kind
   var name: String
   var aspect: FrameAspect
   var includesUnderlay: Bool
   var guide: ReferenceGuide
   var bookID: String
   var referenceID: String
-  /// 장면: 가장 큰 사람의 가장 가까운 포즈와 그렇게 보이는 방향.
+  /// 가장 큰 사람의 가장 가까운 포즈와 그렇게 보이는 방향.
   var motion: Motion?
   var direction: Double?
 }
@@ -24,14 +21,12 @@ enum ReferenceAction: Sendable {
   case character(name: String, proportions: ProportionSet)
 }
 
-/// 이름·화면 비율·밑깔림을 정해 그 탭의 새 스케치를 만든다 — 미술 참고는 미술 설정, 장면 참고는 장면 스케치.
-/// 다른 탭의 스케치는 만들지 않는다.
+/// 이름·화면 비율·밑깔림을 정해 장면 참고에서 새 장면을 만든다. 다른 탭의 스케치는 만들지 않는다.
 struct StartFromReferenceSheet: View {
   let image: ReferenceImage
   let bookID: String
-  let kind: ReferenceKind
   let guide: ReferenceGuide
-  /// 장면: 그림 속 가장 큰 사람(마네킹을 그 포즈로 세운다).
+  /// 그림 속 가장 큰 사람(마네킹을 그 포즈로 세운다).
   var pose: DrawnFigure?
   let onStart: (ReferenceStartRequest) -> Void
   @State private var name = ""
@@ -39,14 +34,12 @@ struct StartFromReferenceSheet: View {
   @State private var underlay = false
   @Environment(\.dismiss) private var dismiss
 
-  private var isWorld: Bool { kind == .world }
-
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         VStack(alignment: .leading, spacing: 6) {
           Text("이 구도로 시작하기").font(.title2.weight(.bold)).foregroundStyle(Theme.text)
-          Text(isWorld ? "새 미술 설정을 만듭니다." : "새 장면 스케치를 만듭니다.")
+          Text("새 장면을 만듭니다.")
             .font(.subheadline).foregroundStyle(Theme.secondaryText)
         }
         field
@@ -123,36 +116,23 @@ struct StartFromReferenceSheet: View {
   private var carried: some View {
     let c = guide.composition
     var parts = ["구도선 \(c.grid.label)"]
-    // 세계관 스케치는 읽은 소실점으로 원근 격자(명세 5단계)를 깐다. 못 찾았으면 처음 격자라고 알린다.
-    if isWorld {
-      parts.append(
-        PerspectiveGrid(reading: c, canvas: aspect).map { "원근 격자(읽은 소실점, \($0.kind.label) 투시)" }
-          ?? "원근 격자(소실점을 찾지 못해 처음 격자)")
-    } else {
-      if guide.shows.contains(.horizon), c.horizon != nil { parts.append("지평선") }
-      if guide.shows.contains(.perspective), !c.countedVanishingPoints.isEmpty {
-        parts.append("소실점 원근선")
-      }
-    }
-    if guide.shows.contains(.buildings), !(c.buildingLines ?? []).isEmpty { parts.append("건물 선") }
+    if guide.shows.contains(.horizon), c.horizon != nil { parts.append("지평선") }
     if guide.shows.contains(.subject) { parts.append("주인공 자리") }
     let tilt = Int((c.horizon?.tilt ?? 0).rounded())
     return VStack(alignment: .leading, spacing: 4) {
       Text("가이드에 깔리는 것").font(.subheadline).foregroundStyle(Theme.secondaryText)
       Text(parts.joined(separator: " · ")).font(.callout).foregroundStyle(Theme.text)
-      if !isWorld {
-        Text("카메라 처음 값: \(c.angle.label) · \(c.lens.label) · 기울기 \(tilt)° · 주인공 자리에 마네킹")
-          .font(.callout).foregroundStyle(Theme.text)
-        Text(
-          pose.map {
-            "마네킹 자세: 그림 속 가장 큰 사람에 가장 가까운 \($0.motion.label) · \(directionLabel($0.direction))"
-          }
-            ?? "마네킹 자세: 그림에서 사람을 찾지 못해 기본 자세"
-        )
+      Text("카메라 처음 값: \(c.angle.label) · \(c.lens.label) · 기울기 \(tilt)° · 주인공 자리에 마네킹")
         .font(.callout).foregroundStyle(Theme.text)
-        Text("마네킹 비율은 기본값으로 서고, 장면 안의 「몸 ▾」에서 고칩니다.")
-          .font(.caption).foregroundStyle(Theme.tertiaryText)
-      }
+      Text(
+        pose.map {
+          "마네킹 자세: 그림 속 가장 큰 사람에 가장 가까운 \($0.motion.label) · \(directionLabel($0.direction))"
+        }
+          ?? "마네킹 자세: 그림에서 사람을 찾지 못해 기본 자세"
+      )
+      .font(.callout).foregroundStyle(Theme.text)
+      Text("마네킹 비율은 기본값으로 서고, 장면 안의 「몸 ▾」에서 고칩니다.")
+        .font(.caption).foregroundStyle(Theme.tertiaryText)
     }
   }
 
@@ -160,9 +140,8 @@ struct StartFromReferenceSheet: View {
     guard SceneDocument.cleanedName(name) != nil else { return }
     onStart(
       ReferenceStartRequest(
-        kind: isWorld ? .world : .story, name: name, aspect: aspect, includesUnderlay: underlay,
-        guide: guide, bookID: bookID, referenceID: image.id,
-        motion: isWorld ? nil : pose?.motion, direction: isWorld ? nil : pose?.direction))
+        name: name, aspect: aspect, includesUnderlay: underlay, guide: guide, bookID: bookID,
+        referenceID: image.id, motion: pose?.motion, direction: pose?.direction))
     dismiss()
   }
 }

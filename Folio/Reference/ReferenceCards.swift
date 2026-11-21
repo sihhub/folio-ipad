@@ -6,10 +6,8 @@ import SwiftUI
 /// 참고 스케치 겹침의 빛. 보기 화면(SwiftUI)과 카드 그림(CoreGraphics)이 같은 빛을 쓴다.
 nonisolated enum ReferenceInk {
   typealias RGB = (r: Double, g: Double, b: Double)
-  /// 지평선·소실점·원근선 — 스케치 자신의 가이드(파랑·청록)와 섞이지 않게 보라.
+  /// 지평선 — 스케치 자신의 가이드(파랑·청록)와 섞이지 않게 보라.
   static let violet: RGB = (0.72, 0.56, 1)
-  /// 건물 선은 원근선과 가르려고 조금 따뜻한 빛으로.
-  static let building: RGB = (1, 0.78, 0.42)
   /// 그림 속 사람의 왼쪽·오른쪽을 헷갈리지 않게 다른 빛으로.
   static let left: RGB = (0.42, 0.74, 1)
   static let right: RGB = (1, 0.56, 0.62)
@@ -40,7 +38,7 @@ nonisolated enum ReferenceInk {
 nonisolated enum ReferenceCards {
   /// 캐릭터 카드(사람 하나)의 긴 변(px). 13인치 가로 여섯 줄 카드(폭 190pt쯤)를 2배로 또렷하게.
   static let figureLongSide = 760
-  /// 세계관·장면 카드(그림 전체)의 긴 변. 카드 폭 230pt쯤을 2배로.
+  /// 장면 카드(그림 전체)의 긴 변. 카드 폭 230pt쯤을 2배로.
   static let pictureLongSide = 720
   static let quality = 0.8
 
@@ -109,11 +107,11 @@ nonisolated enum ReferenceCards {
     stroke(ctx, marked, white, width: 1.6 * unit)
   }
 
-  // MARK: 세계관 · 장면
+  // MARK: 장면
 
-  /// 그림 전체 카드. 세계관은 지평선·소실점·원근선·건물 선, 장면은 구도선·지평선·주인공 자리·사람 뼈대.
-  static func pictureCard(
-    url: URL, kind: ReferenceKind, reading: CompositionReading, figures: PictureFigures?
+  /// 그림 전체 카드: 구도선·지평선·주인공 자리·사람 뼈대.
+  static func sceneCard(
+    url: URL, reading: CompositionReading, figures: PictureFigures?
   ) -> Data? {
     guard let image = ReferenceImageIO.image(url: url, maxPixel: pictureLongSide) else {
       return nil
@@ -122,41 +120,21 @@ nonisolated enum ReferenceCards {
     return render(image, scale: 1) { ctx, size in
       let unit = max(size.width, size.height) / 360
       func map(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
-      switch kind {
-      case .world:
-        // 근거가 퍼진 소실점만 부채를 긋는다. 원근선은 옅고 가늘게, 건물 선은 진하게, 지평선은 또렷하게 — 초보가 한눈에
-        // 「어디로 모이는지」를 읽게.
-        let perspective = referencePerspective(reading, canvasSize: size)
-        stroke(
-          ctx, perspective.rays, ReferenceInk.cg(ReferenceInk.violet, 0.35), width: 0.6 * unit,
-          outline: false)
-        stroke(
-          ctx, perspective.buildings.map { [map($0.extended.0), map($0.extended.1)] },
-          ReferenceInk.cg(ReferenceInk.building, 0.3), width: 0.7 * unit, outline: false)
-        stroke(
-          ctx, perspective.buildings.map { [map($0.found.0), map($0.found.1)] },
-          ReferenceInk.cg(ReferenceInk.building), width: 1.6 * unit)
-        drawHorizon(ctx, c, size: size, unit: unit)
-        drawPoints(ctx, perspective.points, size: size, unit: unit)
-      case .story:
-        let grid = compositionLines(c.grid, size: size).map { [$0.0, $0.1] }
-        stroke(ctx, grid, CGColor(gray: 1, alpha: 0.8), width: 1.1 * unit)
-        drawHorizon(ctx, c, size: size, unit: unit)
-        for figure in figures?.figures ?? [] {
-          drawSkeleton(ctx, figure.joints, map: map, width: 1.8 * unit)
-        }
-        if let subject = c.subject.map(map) {
-          let r = 7 * unit
-          let ring = CGRect(x: subject.x - r, y: subject.y - r, width: 2 * r, height: 2 * r)
-          ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.45))
-          ctx.setLineWidth(3.6 * unit)
-          ctx.strokeEllipse(in: ring)
-          ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
-          ctx.setLineWidth(1.8 * unit)
-          ctx.strokeEllipse(in: ring)
-        }
-      case .character, .mecha, .prop:
-        break
+      let grid = compositionLines(c.grid, size: size).map { [$0.0, $0.1] }
+      stroke(ctx, grid, CGColor(gray: 1, alpha: 0.8), width: 1.1 * unit)
+      drawHorizon(ctx, c, size: size, unit: unit)
+      for figure in figures?.figures ?? [] {
+        drawSkeleton(ctx, figure.joints, map: map, width: 1.8 * unit)
+      }
+      if let subject = c.subject.map(map) {
+        let r = 7 * unit
+        let ring = CGRect(x: subject.x - r, y: subject.y - r, width: 2 * r, height: 2 * r)
+        ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.45))
+        ctx.setLineWidth(3.6 * unit)
+        ctx.strokeEllipse(in: ring)
+        ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
+        ctx.setLineWidth(1.8 * unit)
+        ctx.strokeEllipse(in: ring)
       }
     }
   }
@@ -170,21 +148,6 @@ nonisolated enum ReferenceCards {
     stroke(
       ctx, strokes.filter { $0.kind == .horizon }.map(\.points),
       ReferenceInk.cg(ReferenceInk.violet), width: 2.4 * unit, dash: [8 * unit, 4 * unit])
-  }
-
-  /// 소실점은 작은 동그라미(그림 안에 있을 때만).
-  private static func drawPoints(
-    _ ctx: CGContext, _ points: [CGPoint], size: CGSize, unit: Double
-  ) {
-    let r = 3.6 * unit
-    for p in points where CGRect(origin: .zero, size: size).contains(p) {
-      let dot = CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)
-      ctx.setFillColor(ReferenceInk.cg(ReferenceInk.violet))
-      ctx.fillEllipse(in: dot)
-      ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
-      ctx.setLineWidth(1.4 * unit)
-      ctx.strokeEllipse(in: dot)
-    }
   }
 
   // MARK: 그리기

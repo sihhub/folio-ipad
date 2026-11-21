@@ -49,7 +49,7 @@ nonisolated enum ReferenceReader {
         people: people.map { $0.readJoints(aspect: aspect) }, aspect: aspect, labels: labels)
     let figures = needsPeople ? PictureFigures(people: people, aspect: aspect) : nil
     let reading =
-      !hasReading && (sorted == .world || sorted == .story)
+      !hasReading && sorted == .story
       ? CompositionReader.read(image, source: url) : nil
     return Result(kind: sorted, figures: figures, reading: reading)
   }
