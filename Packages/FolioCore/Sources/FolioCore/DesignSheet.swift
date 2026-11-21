@@ -1,34 +1,76 @@
 import CoreGraphics
 import Foundation
 
-// 명세 8단계 「메카·소품 설정」: 정면 · 옆 · 위 3면도 칸에 모눈과 크기 비교 사람을 깔고 그린다.
+// 명세 8단계 「물건 설정」(옛 메카·소품 설정): 정면 · 옆 · 위 3면도 칸에 모눈과 크기 비교 사람을 깔고 그린다.
 // 저장 형식은 앱 내부용이라 약속에 들지 않는다. 캔버스와 칸 자리만 캐릭터 설정화(`Format`)와 같다.
 
-/// 메카 설정(탈것·기계)과 소품 설정(손에 들거나 곳곳에 놓이는 물건). 같은 틀을 쓰고 탭만 다르다.
-public enum DesignKind: String, Codable, CaseIterable, Sendable {
-  case mecha, prop
+/// 물건의 분류(명세 8단계 「분류」) — 쓰임에 따라 나눈다. 물건 설정 탭은 이 순서로 묶는다.
+///
+/// 저장 값은 옛 메카·소품 설정의 값을 그대로 쓴다: 탈것·메카는 `mecha`, 배치 소품은 `prop`. 그래서 옛 문서는 파일을 고치지 않고
+/// 새 분류로 읽히고, 옛 빌드도 이 둘은 그대로 연다. 무기·도구만 새 값이다.
+public enum ObjectCategory: String, Codable, CaseIterable, Sendable, Identifiable {
+  case vehicle = "mecha"
+  case tool
+  case placed = "prop"
+
+  public var id: Self { self }
 
   public var label: String {
     switch self {
-    case .mecha: "메카 설정"
-    case .prop: "소품 설정"
+    case .vehicle: "탈것·메카"
+    case .tool: "무기·도구"
+    case .placed: "배치 소품"
     }
   }
 
   /// 새로 만들 때 처음 골라 둔 크기(m).
   public var defaultSize: Double {
     switch self {
-    case .mecha: 10
-    case .prop: 1
+    case .vehicle: 10
+    case .tool, .placed: 1
+    }
+  }
+}
+
+/// 물건 설정 탭 위쪽 칩 「전체 · 탈것·메카 · 무기·도구 · 배치 소품」.
+public enum ObjectFilter: Hashable, Sendable, Identifiable {
+  case all
+  case category(ObjectCategory)
+
+  public static var allCases: [ObjectFilter] { [.all] + ObjectCategory.allCases.map(Self.category) }
+
+  public var id: Self { self }
+
+  public var label: String {
+    switch self {
+    case .all: "전체"
+    case .category(let category): category.label
     }
   }
 
-  /// 새 이름 「메카 N」 · 「소품 N」의 앞말.
-  public var namePrefix: String {
+  public func includes(_ category: ObjectCategory) -> Bool {
     switch self {
-    case .mecha: "메카"
-    case .prop: "소품"
+    case .all: true
+    case .category(let chosen): chosen == category
     }
+  }
+
+  /// 새로 만들 때 처음 골라 둘 분류: 칩으로 고른 분류, 전체면 맨 앞(탈것·메카).
+  public var newCategory: ObjectCategory {
+    switch self {
+    case .all: ObjectCategory.allCases[0]
+    case .category(let category): category
+    }
+  }
+}
+
+/// 분류별 묶음(탈것·메카 → 무기·도구 → 배치 소품). 거른 분류와 빈 분류는 뺀다. 묶음 안은 받은 순서 그대로다.
+public func objectGroups<Item>(
+  _ items: [Item], filter: ObjectFilter = .all, category: (Item) -> ObjectCategory
+) -> [(category: ObjectCategory, items: [Item])] {
+  ObjectCategory.allCases.filter(filter.includes).compactMap { group in
+    let found = items.filter { category($0) == group }
+    return found.isEmpty ? nil : (group, found)
   }
 }
 
@@ -72,38 +114,67 @@ public func formatLength(_ meters: Double) -> String {
   return "\(formatHeight(meters * 1000)) mm"
 }
 
-/// 메카 · 소품 설정 하나.
+/// 물건 설정 하나(옛 메카·소품 설정과 같은 문서, 같은 `Designs/<id>/` 폴더).
 public struct DesignDocument: Codable, Equatable, Identifiable, LayeredDocument {
   /// 앱 안 폴더 이름. 사용자가 고치는 이름(`name`)과 나눠, 이름을 바꿔도 폴더는 그대로 둔다.
   public var id: String
   public var name: String
-  public var kind: DesignKind
+  /// 옛 문서의 `kind`(메카·소품) 자리에 그대로 저장한다(`ObjectCategory`의 저장 값).
+  public var category: ObjectCategory
   /// 가장 긴 변(m). 기초선의 축척 · 모눈 · 크기 비교 사람이 여기서 정해진다. 바꿔도 그린 그림은 그대로다.
   public var size: Double
+  /// 놓이는 곳(명세 8단계): 그 책의 미술 설정 id. 미술 설정을 지워도 여기서 빼지 않는다 — 읽을 때 책에 있는 것만 본다
+  /// (`placeIDs(in:)`). 그래야 미술 설정을 지울 때 물건 문서를 다시 쓰지 않는다.
+  public var placeIDs: [String]
   public var layers: [LayerInfo]
   public var activeLayerID: UUID
   public var guideVisible: Bool
   public var guideOpacity: Double
 
   public init(
-    id: String, name: String, kind: DesignKind, size: Double, layers: [LayerInfo],
-    activeLayerID: UUID, guideVisible: Bool = true, guideOpacity: Double = 1
+    id: String, name: String, category: ObjectCategory, size: Double, placeIDs: [String] = [],
+    layers: [LayerInfo], activeLayerID: UUID, guideVisible: Bool = true, guideOpacity: Double = 1
   ) {
     self.id = id
     self.name = name
-    self.kind = kind
+    self.category = category
     self.size = size
+    self.placeIDs = placeIDs
     self.layers = layers
     self.activeLayerID = activeLayerID
     self.guideVisible = guideVisible
     self.guideOpacity = guideOpacity
   }
 
-  public static func new(name: String, kind: DesignKind, size: Double? = nil) -> DesignDocument {
+  public static func new(
+    name: String, category: ObjectCategory, size: Double? = nil, placeIDs: [String] = []
+  ) -> DesignDocument {
     let first = LayerInfo(name: "레이어 1")
     return DesignDocument(
-      id: SceneDocument.makeID(), name: name, kind: kind, size: size ?? kind.defaultSize,
-      layers: [first], activeLayerID: first.id)
+      id: SceneDocument.makeID(), name: name, category: category,
+      size: size ?? category.defaultSize, placeIDs: placeIDs, layers: [first],
+      activeLayerID: first.id)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name
+    case category = "kind"
+    case size, placeIDs, layers, activeLayerID, guideVisible, guideOpacity
+  }
+
+  /// 옛 메카·소품 문서(`placeIDs` 없음)도 읽는다. 분류 값을 모르면(앞으로 생길 값) 배치 소품으로 읽는다 — 분류 하나 때문에
+  /// 그린 그림이 갤러리에서 사라지지 않게.
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    name = try c.decode(String.self, forKey: .name)
+    category = (try? c.decode(ObjectCategory.self, forKey: .category)) ?? .placed
+    size = try c.decode(Double.self, forKey: .size)
+    placeIDs = (try? c.decodeIfPresent([String].self, forKey: .placeIDs)) ?? []
+    layers = try c.decode([LayerInfo].self, forKey: .layers)
+    activeLayerID = try c.decode(UUID.self, forKey: .activeLayerID)
+    guideVisible = try c.decodeIfPresent(Bool.self, forKey: .guideVisible) ?? true
+    guideOpacity = try c.decodeIfPresent(Double.self, forKey: .guideOpacity) ?? 1
   }
 
   public var canvasSize: (width: Int, height: Int) { (Format.canvasWidth, Format.canvasHeight) }
@@ -111,14 +182,32 @@ public struct DesignDocument: Codable, Equatable, Identifiable, LayeredDocument 
   /// 폴더 이름 규칙은 장면과 같다.
   public static func isValidID(_ id: String) -> Bool { SceneDocument.isValidID(id) }
 
-  /// 「메카 N」 · 「소품 N」에서 지금 있는 가장 큰 N 다음 번호.
-  public static func defaultName(kind: DesignKind, existing names: [String]) -> String {
-    let prefix = "\(kind.namePrefix) "
+  /// 새 이름 「물건 N」: 지금 있는 가장 큰 N 다음 번호.
+  public static func defaultName(existing names: [String]) -> String {
+    let prefix = "물건 "
     let numbers = names.compactMap { name -> Int? in
       guard name.hasPrefix(prefix) else { return nil }
       return Int(name.dropFirst(prefix.count))
     }
     return "\(prefix)\((numbers.max() ?? 0) + 1)"
+  }
+
+  // MARK: 놓이는 곳
+
+  /// 그 책에 있는 놓이는 곳만, 책의 미술 설정 순서로(겹친 것은 하나). 지운 미술 설정은 여기서 빠진다(명세 「지우면 그 연결만 빠진다」).
+  public func placeIDs(in bookWorldIDs: [String]) -> [String] {
+    let placed = Set(placeIDs)
+    var seen: Set<String> = []
+    return bookWorldIDs.filter { placed.contains($0) && seen.insert($0).inserted }
+  }
+
+  public func isPlaced(in worldID: String) -> Bool { placeIDs.contains(worldID) }
+
+  /// 「⋯ › 놓이는 곳」에서 미술 설정 하나를 켜고 끈다. 고친 목록은 책에 있는 것만 남는다.
+  public mutating func setPlaced(_ placed: Bool, in worldID: String, bookWorldIDs: [String]) {
+    var ids = Set(placeIDs(in: bookWorldIDs))
+    if placed, bookWorldIDs.contains(worldID) { ids.insert(worldID) } else { ids.remove(worldID) }
+    placeIDs = bookWorldIDs.filter(ids.contains)
   }
 }
 
@@ -157,7 +246,7 @@ public struct DesignPanelGuide: Equatable, Sendable {
   public var figureBounds: CGRect?
 }
 
-/// 메카 · 소품 설정의 기초선(명세 8단계). 크기 하나로 축척 · 모눈 · 크기 비교 사람의 자리가 모두 정해진다.
+/// 물건 설정의 기초선(명세 8단계 「3면도」). 크기 하나로 축척 · 모눈 · 크기 비교 사람의 자리가 모두 정해진다.
 public struct DesignGuide: Equatable, Sendable {
   /// 고른 크기가 칸 폭에서 차지하는 몫.
   public static let fill = 0.8
@@ -185,7 +274,7 @@ public struct DesignGuide: Equatable, Sendable {
   public let panels: [DesignPanelGuide]
 
   public init(size: Double) {
-    let size = size > 0 && size.isFinite ? size : DesignKind.mecha.defaultSize
+    let size = size > 0 && size.isFinite ? size : ObjectCategory.vehicle.defaultSize
     self.size = size
     let scale = Self.fill * Format.panelWidth / size
     self.scale = scale

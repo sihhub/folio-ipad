@@ -177,12 +177,12 @@ final class ReferenceLibraryModel {
     }
   }
 
-  /// 미술·메카·소품·장면 참고 스케치의 카드: 담은 순서(최근 것이 먼저).
+  /// 미술·물건·장면 참고 스케치의 카드: 담은 순서(최근 것이 먼저).
   func pictures(_ kind: ReferenceKind) -> [ReferenceImage] {
     images.filter { $0.kind == kind && readIDs.contains($0.id) }
   }
 
-  /// 카드 그림 파일. 그림 폴더 이름은 정해져 있어 저장소에 묻지 않고 바로 만든다. 메카·소품은 선을 긋지 않아 담을 때 만든
+  /// 카드 그림 파일. 그림 폴더 이름은 정해져 있어 저장소에 묻지 않고 바로 만든다. 미술·물건은 선을 긋지 않아 담을 때 만든
   /// 작은 그림을 그대로 쓴다.
   func cardURL(_ image: ReferenceImage, figure index: Int? = nil) -> URL? {
     guard let bookID, let kind = image.kind,
@@ -427,7 +427,7 @@ nonisolated enum ReferencePreparer {
         let data = ReferenceCards.sceneCard(url: url, reading: reading, figures: figures)
       else { return [] }
       return [(ReferenceImage.cardFileName(kind), data)]
-    case .world, .mecha, .prop:
+    case .world, .object:
       return []
     }
   }

@@ -30,7 +30,7 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
   public var worldIDs: [String]
   /// 장면 스케치(`Stories/<id>/`). 캐릭터와 떨어져 있어 캐릭터를 지우거나 이름을 바꿔도 그대로다.
   public var storyIDs: [String]
-  /// 메카·소품 설정(`Designs/<id>/`). 어느 탭인지는 문서(`DesignDocument.kind`)가 안다.
+  /// 물건 설정(옛 메카·소품 설정, `Designs/<id>/`). 분류와 놓이는 곳은 문서(`DesignDocument`)가 안다.
   public var designIDs: [String] = []
 
   public init(
@@ -82,7 +82,7 @@ public struct Library: Codable, Equatable, Sendable {
     self.books = books
   }
 
-  /// 서재가 없을 때(처음 실행, 또는 읽지 못한 서재를 치워 둔 뒤): 이미 있는 캐릭터·미술·장면 스케치와 메카·소품 설정을
+  /// 서재가 없을 때(처음 실행, 또는 읽지 못한 서재를 치워 둔 뒤): 이미 있는 캐릭터·미술·장면 스케치와 물건 설정을
   /// 「첫 번째 책」 하나에 담는다. 담을 것이 없으면 빈 서재다.
   public static func firstLaunch(
     characterIDs: [String], worldIDs: [String] = [], storyIDs: [String] = [],

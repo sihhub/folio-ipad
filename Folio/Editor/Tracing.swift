@@ -29,7 +29,7 @@ extension EditorModel {
   var referenceKind: ReferenceKind {
     if isScene { return .story }
     if isWorld { return .world }
-    if let design { return design.kind == .mecha ? .mecha : .prop }
+    if design != nil { return .object }
     return .character
   }
 

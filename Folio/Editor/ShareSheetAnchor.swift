@@ -5,7 +5,7 @@ import UIKit
 struct ShareSheetAnchor: UIViewRepresentable {
   @Binding var urls: [URL]?
 
-  /// 파일 여러 개를 한 공유 시트로(메카·소품 설정의 칸별 PNG).
+  /// 파일 여러 개를 한 공유 시트로(물건 설정의 칸별 PNG).
   init(urls: Binding<[URL]?>) {
     _urls = urls
   }

@@ -7,7 +7,8 @@ struct DrawFromReferenceRequest: Sendable {
   var name: String
   /// 미술·장면.
   var aspect: FrameAspect
-  /// 메카·소품(가장 긴 변, m).
+  /// 물건의 분류와 크기(가장 긴 변, m).
+  var category: ObjectCategory = .vehicle
   var size: Double
   var bookID: String
   var referenceID: String
@@ -15,7 +16,7 @@ struct DrawFromReferenceRequest: Sendable {
   var pictureName: String
 }
 
-/// 이름과 탭마다 하나(미술·장면은 화면 비율, 메카·소품은 크기)를 정해 그 탭의 새 스케치를 만든다. 캐릭터는 고를 것이 없다.
+/// 이름과 탭마다 고를 것(미술·장면은 화면 비율, 물건은 분류와 크기)을 정해 그 탭의 새 스케치를 만든다. 캐릭터는 고를 것이 없다.
 struct DrawFromReferenceSheet: View {
   @Bindable var app: AppModel
   let image: ReferenceImage
@@ -23,6 +24,7 @@ struct DrawFromReferenceSheet: View {
   let onStart: (DrawFromReferenceRequest) -> Void
   @State private var name = ""
   @State private var aspect = FrameAspect.wide
+  @State private var category = ObjectCategory.vehicle
   @State private var size: Double?
   @State private var error: String?
   @State private var checking = false
@@ -30,21 +32,11 @@ struct DrawFromReferenceSheet: View {
 
   private var kind: ReferenceKind { image.kind ?? .story }
 
-  /// 메카·소품 문서 종류.
-  private var designKind: DesignKind? {
-    switch kind {
-    case .mecha: .mecha
-    case .prop: .prop
-    default: nil
-    }
-  }
-
   private var sketchLabel: String {
     switch kind {
     case .character: "캐릭터 설정화"
     case .world: "미술 설정"
-    case .mecha: "메카 설정"
-    case .prop: "소품 설정"
+    case .object: "물건 설정"
     case .story: "장면"
     }
   }
@@ -119,14 +111,8 @@ struct DrawFromReferenceSheet: View {
         .font(.caption).foregroundStyle(Theme.tertiaryText)
         .fixedSize(horizontal: false, vertical: true)
       }
-    case .mecha, .prop:
-      if let designKind {
-        VStack(alignment: .leading, spacing: 10) {
-          Text("크기 (가장 긴 변)").font(.subheadline).foregroundStyle(Theme.secondaryText)
-          DesignSizeCapsules(
-            selection: Binding(get: { size ?? designKind.defaultSize }, set: { size = $0 }))
-        }
-      }
+    case .object:
+      ObjectFields(category: $category, size: $size)
     }
   }
 
@@ -134,8 +120,9 @@ struct DrawFromReferenceSheet: View {
   private func start() {
     guard !checking, let cleaned = SceneDocument.cleanedName(name) else { return }
     let request = DrawFromReferenceRequest(
-      kind: kind, name: cleaned, aspect: aspect, size: size ?? designKind?.defaultSize ?? 1,
-      bookID: bookID, referenceID: image.id, pictureName: image.name)
+      kind: kind, name: cleaned, aspect: aspect, category: category,
+      size: size ?? category.defaultSize, bookID: bookID, referenceID: image.id,
+      pictureName: image.name)
     guard kind == .character else {
       onStart(request)
       dismiss()
@@ -189,7 +176,7 @@ struct AspectCapsules: View {
   }
 }
 
-/// 메카·소품 크기 캡슐(가장 긴 변, 명세 8단계의 값).
+/// 물건 크기 캡슐(가장 긴 변, 명세 8단계의 값).
 struct DesignSizeCapsules: View {
   @Binding var selection: Double
 

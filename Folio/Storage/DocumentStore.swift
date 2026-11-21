@@ -8,7 +8,7 @@ nonisolated enum SketchRef: Hashable, Sendable {
   /// 장면 스케치(장면). 캐릭터와 떨어져 `Stories/<id>/`에 있다.
   case scene(String)
   case world(String)
-  /// 메카·소품 설정. 어느 탭인지는 문서가 안다(`Designs/<id>/`).
+  /// 물건 설정(옛 메카·소품 설정, `Designs/<id>/`).
   case design(String)
 }
 
@@ -22,6 +22,9 @@ nonisolated struct SketchCard: Identifiable, Hashable, Sendable {
   var thumbnail: URL?
   /// 가로 ÷ 세로. 썸네일을 읽기 전에 갤러리 자리를 잡으려고 미리 안다.
   var aspect: Double
+  /// 물건 설정의 분류와 놓이는 곳(그 책에 있는 미술 설정만). 다른 스케치는 nil · 빈 목록.
+  var category: ObjectCategory? = nil
+  var placeIDs: [String] = []
 
   var id: SketchRef { ref }
 }
@@ -31,8 +34,8 @@ nonisolated struct BookContents: Sendable, Equatable {
   var characters: [SketchCard] = []
   var worlds: [SketchCard] = []
   var scenes: [SketchCard] = []
-  var mecha: [SketchCard] = []
-  var props: [SketchCard] = []
+  /// 물건 설정. 분류별 묶음은 화면이 짓는다(`objectGroups`).
+  var objects: [SketchCard] = []
 }
 
 /// 앱 안 저장소(배치는 `LibraryFolder`). 그리고 Documents/brushes.json · BrushTips/ · proportionPresets.json.
@@ -180,7 +183,7 @@ actor DocumentStore {
     try fm.removeItem(at: base)
   }
 
-  // MARK: 메카·소품 설정 (명세 8단계)
+  // MARK: 물건 설정 (명세 8단계)
 
   func saveDesign(
     _ design: DesignDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
@@ -217,7 +220,7 @@ actor DocumentStore {
 
   // MARK: 밑깔림 (명세 6단계)
 
-  /// 장면·미술 설정 문서 폴더. 설정화·메카·소품 설정에는 밑깔림이 없다.
+  /// 장면·미술 설정 문서 폴더. 설정화·물건 설정에는 밑깔림이 없다.
   private func documentDir(_ ref: SketchRef) -> URL? {
     switch ref {
     case .character, .design: nil
@@ -285,17 +288,15 @@ actor DocumentStore {
       var entry = card(
         .design(id), name: design.name, base: base, aspect: front.width / front.height)
       entry.detail = DesignSize.label(design.size)
-      switch design.kind {
-      case .mecha: contents.mecha.append(entry)
-      case .prop: contents.props.append(entry)
-      }
+      entry.category = design.category
+      entry.placeIDs = design.placeIDs(in: book.worldIDs)
+      contents.objects.append(entry)
     }
     let recentFirst = { (a: SketchCard, b: SketchCard) in a.modified > b.modified }
     contents.characters.sort(by: recentFirst)
     contents.worlds.sort(by: recentFirst)
     contents.scenes.sort(by: recentFirst)
-    contents.mecha.sort(by: recentFirst)
-    contents.props.sort(by: recentFirst)
+    contents.objects.sort(by: recentFirst)
     return contents
   }
 

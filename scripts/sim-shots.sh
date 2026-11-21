@@ -5,7 +5,7 @@
 # 쓰는 법:
 #   scripts/sim-shots.sh [옵션] setup <그림 폴더>     시뮬레이터를 켜고, 앱을 지운 뒤 Debug로 빌드해 깔고, 그림을 앱의
 #                                                   Documents/가져오기/에 넣어 한 번 띄운다. 가져오기와 읽기가 끝날 때까지 기다린다.
-#                                                   맨 위 그림은 앱이 읽어 탭을 나누고, 「미술」·「메카」 같은 탭 폴더는 하위 폴더째 그 탭으로 간다.
+#                                                   맨 위 그림은 앱이 읽어 탭을 나누고, 「미술」·「물건」 같은 탭 폴더(옛 「메카」·「소품」 포함)는 하위 폴더째 그 탭으로 간다.
 #                                                   시뮬레이터는 Vision 사람 뼈대·그림 분류를 돌리지 못해, 같은 그림을 Mac에서
 #                                                   읽어(scripts/sim-vision.swift) 앱이 대신 쓰게 넣어 둔다.
 #   scripts/sim-shots.sh [옵션] build                 다시 빌드해 깐다. 앱 데이터(담은 그림·읽은 결과)는 그대로다.
@@ -24,7 +24,8 @@
 #                                          앱이 창을 90° 돌려 가로 크기로 놓고, shot이 찍은 그림을 바로 세운다(기기는 세로라
 #                                          시스템 상태 막대가 그림 왼쪽 가장자리에 세로로 남는다).
 #   -demoBook <책 이름>                     그 책을 연다(없으면 첫 책).
-#   -demoTab character|world|mecha|prop|scene|story  탭을 고른다(world는 미술 설정, scene은 스토리 탭의 장면 모음).
+#   -demoTab character|world|object|scene|story  탭을 고른다(world는 미술 설정, object는 물건 설정 — 옛 mecha·prop도 같다,
+#                                          scene은 스토리 탭의 장면 모음).
 #   -demoReferences                        「참고 스케치」 쪽을 보인다.
 #   -demoPoseFilter <포즈 또는 분류>         캐릭터 참고의 「포즈 ▾」. 포즈 이름(「달리기 접지」)이나 「그 밖의 자세」로 거른다.
 #                                          분류(기본·싸움·일상·감정)는 거르지 않고 그 분류 첫머리로 내린다.
@@ -37,8 +38,8 @@
 #   -demoStoryView mindmap|flow|scenes     스토리 보기를 고른다.
 #   -demoStorySelect <포인트 제목>            그 포인트의 상세를 화면 전체로 연다. -demoSketch와 함께 주면 그 상세에서 장면을 연 것처럼
 #                                          편집 화면의 「‹」가 그 포인트로 돌아간다.
-#   -demoClearReferences <탭,…|all>        모든 책에서 그 탭들(character,world,mecha,prop,story)의 참고 그림을 「모두 지우기」처럼
-#                                          지운다. 지운 수는 Documents/DemoExport/cleared.txt. 실제 기기 정리에도 쓴다(devicectl process launch).
+#   -demoClearReferences <탭,…|all>        모든 책에서 그 탭들(character,world,object,story — 옛 mecha·prop은 object)의 참고 그림을
+#                                          「모두 지우기」처럼 지운다. 지운 수는 Documents/DemoExport/cleared.txt. 실제 기기 정리에도 쓴다(devicectl process launch).
 #   -demoVisionCheck                       준비 신호에 Vision 검사 결과를 적는다: 앱이 쓰는 요청마다 시뮬레이터에서 되는지,
 #                                          CPU로는 되는지, Mac에서 읽어 둔 결과가 있는지(-demoReference 그림, 없으면 첫 그림).
 #   -demoDrawSheet                         -demoReference로 연 큰 그림에서 「이 그림으로 그리기」 창을 바로 띄운다(명세 9단계).
@@ -51,6 +52,17 @@
 #   -demoLasso open|inside|outside         놓은 뒤 정해 둔 모양으로 올가미를 두른다(open은 막대까지, inside·outside는 지운 뒤).
 #   -demoTracingCheck                      -demoLasso inside·outside 뒤에 되돌리기 두 번·다시 하기 두 번으로 올가미와 그림 넣기가
 #                                          한 칸씩 돌아가는지 확인해 준비 신호에 적는다.
+#   물건 설정(명세 8단계). 분류는 vehicle|tool|placed(옛 mecha·prop, 「탈것·메카」 같은 한국어 이름도 받는다):
+#   -demoObjectFilter <분류>               물건 설정 탭의 칩으로 그 분류만 거른다.
+#   -demoNewSheet                          지금 탭의 「새로 만들기」 창을 띄운다(물건 설정은 칩의 분류가 처음 값).
+#   -demoCategory <분류>                   -demoSketch로 연 물건의 「⋯ › 분류 바꾸기」. -demoDraw로 만드는 물건의 분류.
+#   -demoTogglePlace <미술 이름,…>          -demoSketch로 연 물건의 놓이는 곳에서 그 미술 설정들을 켜고 끈다(저장까지).
+#   -demoPlaces                            -demoSketch로 연 물건의 「⋯ › 놓이는 곳」 창을 띄운다.
+#   -demoPlaced <미술 이름>                 그 미술 설정의 「이 장소의 물건」 창을 띄운다. -demoSketch로 그 미술 설정을 열었으면
+#                                          편집 화면 「⋯」에서, 아니면 미술 설정 탭의 카드에서 띄운 것과 같다.
+#   -demoPlacedCreate                      「이 장소의 물건」 창을 「＋ 새 물건」 쪽으로 띄운다.
+#   -demoOpenPlaced <물건 이름>              그 창에서 그 물건을 누른다(편집 화면 「‹ 미술 설정 이름」).
+#   -demoBack                              그 뒤 「‹」를 누른다(창을 띄운 곳으로 돌아가 창을 다시 띄운다).
 #   편집 화면 시연(-demo, -demoScene, -demoSceneSetup …, -demoPopover <이름>)도 그대로 받는다.
 #
 # 예:
@@ -201,7 +213,7 @@ case $COMMAND in
     inbox="$(container)/Documents/가져오기"
     mkdir -p "$inbox"
     find "$pictures" -maxdepth 1 -type f ! -name '.*' -exec cp {} "$inbox/" \;
-    # 탭 폴더(「캐릭터」 · 「미술」 · 「메카」 · 「소품」 · 「장면」)는 하위 폴더째 넣는다 — 앱이 그 탭으로 담는다.
+    # 탭 폴더(「캐릭터」 · 「미술」 · 「물건」 · 「장면」, 옛 「메카」 · 「소품」)는 하위 폴더째 넣는다 — 앱이 그 탭으로 담는다.
     find "$pictures" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -exec cp -R {} "$inbox/" \;
     # 시뮬레이터는 사람 뼈대 등 Vision 모델을 돌리지 못해, Mac에서 같은 크기로 읽어 둔 결과를 앱에 넣는다.
     side=$(sed -nE 's/^public let compositionAnalysisSide = ([0-9]+).*/\1/p' \

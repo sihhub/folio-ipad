@@ -4,7 +4,7 @@ import Testing
 
 @testable import FolioCore
 
-@Suite("메카·소품 설정(3면도)")
+@Suite("물건 설정(3면도)")
 struct DesignSheetTests {
   // MARK: 모눈 간격
 
@@ -180,20 +180,29 @@ struct DesignSheetTests {
 
   // MARK: 문서
 
-  @Test func 새_문서의_처음_크기() {
-    let mecha = DesignDocument.new(name: "열차", kind: .mecha)
-    let prop = DesignDocument.new(name: "물통", kind: .prop)
-    #expect(mecha.size == 10 && prop.size == 1)
-    #expect(DesignDocument.new(name: "드론", kind: .mecha, size: 2).size == 2)
-    #expect(mecha.layers.map(\.name) == ["레이어 1"] && mecha.activeLayerID == mecha.layers[0].id)
-    #expect(mecha.guideVisible && mecha.guideOpacity == 1)
-    #expect(mecha.canvasSize == (Format.canvasWidth, Format.canvasHeight))
-    #expect(DesignDocument.isValidID(mecha.id))
-    #expect(DesignKind.allCases.map(\.label) == ["메카 설정", "소품 설정"])
+  @Test func 새_문서의_처음_크기는_분류를_따른다() {
+    let train = DesignDocument.new(name: "열차", category: .vehicle)
+    let sword = DesignDocument.new(name: "칼", category: .tool)
+    let box = DesignDocument.new(name: "물통", category: .placed)
+    #expect(train.size == 10 && sword.size == 1 && box.size == 1)
+    #expect(DesignDocument.new(name: "드론", category: .vehicle, size: 2).size == 2)
+    #expect(train.layers.map(\.name) == ["레이어 1"] && train.activeLayerID == train.layers[0].id)
+    #expect(train.guideVisible && train.guideOpacity == 1 && train.placeIDs.isEmpty)
+    #expect(train.canvasSize == (Format.canvasWidth, Format.canvasHeight))
+    #expect(DesignDocument.isValidID(train.id))
+  }
+
+  @Test func 분류_이름과_순서() {
+    #expect(ObjectCategory.allCases == [.vehicle, .tool, .placed])
+    #expect(ObjectCategory.allCases.map(\.label) == ["탈것·메카", "무기·도구", "배치 소품"])
+    #expect(ObjectCategory.allCases.map(\.defaultSize) == [10, 1, 1])
+    #expect(ObjectFilter.allCases.map(\.label) == ["전체", "탈것·메카", "무기·도구", "배치 소품"])
+    #expect(ObjectFilter.all.newCategory == .vehicle)
+    #expect(ObjectFilter.category(.placed).newCategory == .placed)
   }
 
   @Test func 문서를_저장하고_다시_읽는다() throws {
-    var document = DesignDocument.new(name: "증기선", kind: .mecha, size: 30)
+    var document = DesignDocument.new(name: "증기선", category: .tool, size: 30, placeIDs: ["w1"])
     document.addLayer()
     document.guideOpacity = 0.4
     let read = try JSONDecoder().decode(
@@ -201,9 +210,90 @@ struct DesignSheetTests {
     #expect(read == document)
   }
 
-  @Test func 기본_이름은_탭마다_다음_번호다() {
-    #expect(DesignDocument.defaultName(kind: .mecha, existing: []) == "메카 1")
-    #expect(DesignDocument.defaultName(kind: .prop, existing: ["소품 3", "메카 9", "물통"]) == "소품 4")
+  /// 옛 빌드가 쓴 그대로의 문서(키 순서도 옛 파일에서 옮겨 왔다).
+  private func legacyDesignJSON(kind: String) -> Data {
+    Data(
+      """
+      {"activeLayerID":"08C1D690-1518-4FF8-B59C-2422D2D820A5","layers":[{"opacity":1,\
+      "id":"08C1D690-1518-4FF8-B59C-2422D2D820A5","name":"레이어 1","isVisible":true}],\
+      "guideVisible":true,"id":"49ad7823-12f9-493d-bf81-2f7197cc05fc","name":"비행선 · 옆",\
+      "guideOpacity":0.5,"kind":"\(kind)","size":30}
+      """.utf8)
+  }
+
+  @Test func 옛_메카_설정은_탈것_메카로_읽는다() throws {
+    let read = try JSONDecoder().decode(DesignDocument.self, from: legacyDesignJSON(kind: "mecha"))
+    #expect(read.category == .vehicle)
+    #expect(read.name == "비행선 · 옆" && read.size == 30 && read.guideOpacity == 0.5)
+    #expect(read.id == "49ad7823-12f9-493d-bf81-2f7197cc05fc" && read.placeIDs.isEmpty)
+    #expect(read.layers.map(\.id) == [read.activeLayerID])
+  }
+
+  @Test func 옛_소품_설정은_배치_소품으로_읽는다() throws {
+    let read = try JSONDecoder().decode(DesignDocument.self, from: legacyDesignJSON(kind: "prop"))
+    #expect(read.category == .placed && read.size == 30)
+  }
+
+  @Test func 분류는_옛_자리에_옛_값으로_쓴다() throws {
+    // 옛 빌드도 탈것·메카와 배치 소품은 그대로 연다(`kind`가 옛 값 그대로다).
+    for (category, value) in [
+      (ObjectCategory.vehicle, "mecha"), (.tool, "tool"), (.placed, "prop"),
+    ] {
+      let data = try JSONEncoder().encode(DesignDocument.new(name: "x", category: category))
+      let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+      #expect(object["kind"] as? String == value)
+      #expect(object["category"] == nil)
+    }
+  }
+
+  @Test func 모르는_분류도_문서를_잃지_않는다() throws {
+    let read = try JSONDecoder().decode(DesignDocument.self, from: legacyDesignJSON(kind: "rocket"))
+    #expect(read.category == .placed && read.name == "비행선 · 옆")
+  }
+
+  @Test func 기본_이름은_물건_다음_번호다() {
+    #expect(DesignDocument.defaultName(existing: []) == "물건 1")
+    #expect(DesignDocument.defaultName(existing: ["물건 3", "메카 9", "물통"]) == "물건 4")
+  }
+
+  // MARK: 분류별 묶음
+
+  @Test func 분류별로_묶고_칩으로_거른다() {
+    let items: [(String, ObjectCategory)] = [
+      ("우체통", .placed), ("열차", .vehicle), ("칼", .tool), ("간판", .placed), ("드론", .vehicle),
+    ]
+    let all = objectGroups(items) { $0.1 }
+    #expect(all.map(\.category) == [.vehicle, .tool, .placed])
+    #expect(all.map { $0.items.map(\.0) } == [["열차", "드론"], ["칼"], ["우체통", "간판"]])
+    let placed = objectGroups(items, filter: .category(.placed)) { $0.1 }
+    #expect(placed.map(\.category) == [.placed] && placed[0].items.count == 2)
+    // 빈 분류는 묶음을 만들지 않는다.
+    #expect(objectGroups([("열차", ObjectCategory.vehicle)]) { $0.1 }.map(\.category) == [.vehicle])
+    #expect(objectGroups(items.filter { $0.1 != .tool }, filter: .category(.tool)) { $0.1 }.isEmpty)
+  }
+
+  // MARK: 놓이는 곳
+
+  @Test func 놓이는_곳은_책의_미술_설정_순서로_정리한다() {
+    var document = DesignDocument.new(name: "가로등", category: .placed)
+    document.placeIDs = ["w3", "지운 미술", "w1", "w3"]
+    // 책에 없는 것(지운 미술 설정)은 빠지고, 겹친 것은 하나, 순서는 책을 따른다.
+    #expect(document.placeIDs(in: ["w1", "w2", "w3"]) == ["w1", "w3"])
+    #expect(document.placeIDs(in: []) == [])
+  }
+
+  @Test func 놓이는_곳을_켜고_끈다() {
+    let book = ["w1", "w2", "w3"]
+    var document = DesignDocument.new(name: "우체통", category: .placed, placeIDs: ["지운 미술"])
+    document.setPlaced(true, in: "w3", bookWorldIDs: book)
+    document.setPlaced(true, in: "w1", bookWorldIDs: book)
+    #expect(document.placeIDs == ["w1", "w3"])
+    #expect(document.isPlaced(in: "w3") && !document.isPlaced(in: "w2"))
+    document.setPlaced(false, in: "w3", bookWorldIDs: book)
+    #expect(document.placeIDs == ["w1"])
+    // 다른 책의 미술 설정은 켜지지 않는다.
+    document.setPlaced(true, in: "다른 책", bookWorldIDs: book)
+    #expect(document.placeIDs == ["w1"])
   }
 
   @Test func 길이_글자() {
@@ -222,34 +312,72 @@ struct DesignSheetTests {
 @Suite("설정 탭의 참고 종류")
 struct SettingReferenceKindTests {
   @Test func 탭_순서와_이름() {
-    #expect(ReferenceKind.allCases == [.character, .world, .mecha, .prop, .story])
-    #expect(ReferenceKind.allCases.map(\.label) == ["캐릭터", "미술", "메카", "소품", "장면"])
+    #expect(ReferenceKind.allCases == [.character, .world, .object, .story])
+    #expect(ReferenceKind.allCases.map(\.label) == ["캐릭터", "미술", "물건", "장면"])
     #expect(ReferenceKind.allCases.filter(\.isRead) == [.character, .story])
   }
 
-  @Test func 저장된_세계관_참고는_미술로_읽힌다() throws {
-    let json = """
-      {"id":"a","name":"골목","addedAt":"2026-01-01T00:00:00Z","fileName":"original.jpg",
-      "width":10,"height":10,"contentHash":"x","kind":"world"}
+  private func referenceJSON(kind: String?) -> Data {
+    let field = kind.map { ",\"kind\":\"\($0)\"" } ?? ""
+    return Data(
       """
+      {"id":"a","name":"골목","addedAt":"2026-01-01T00:00:00Z","fileName":"original.jpg",
+      "width":10,"height":10,"contentHash":"x"\(field)}
+      """.utf8)
+  }
+
+  private var decoder: JSONDecoder {
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
-    let image = try decoder.decode(ReferenceImage.self, from: Data(json.utf8))
+    return decoder
+  }
+
+  @Test func 저장된_세계관_참고는_미술로_읽힌다() throws {
+    let image = try decoder.decode(ReferenceImage.self, from: referenceJSON(kind: "world"))
     #expect(image.kind == .world && image.kind?.label == "미술")
-    var mecha = image
-    mecha.kind = .mecha
+    var object = image
+    object.kind = .object
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
-    let back = try decoder.decode(ReferenceImage.self, from: encoder.encode(mecha))
-    #expect(back.kind == .mecha)
+    let data = try encoder.encode(object)
+    #expect(String(decoding: data, as: UTF8.self).contains("\"kind\":\"object\""))
+    #expect(try decoder.decode(ReferenceImage.self, from: data).kind == .object)
+  }
+
+  @Test func 옛_메카_소품_참고는_물건으로_읽힌다() throws {
+    for old in ["mecha", "prop"] {
+      let image = try decoder.decode(ReferenceImage.self, from: referenceJSON(kind: old))
+      #expect(image.kind == .object && image.name == "골목" && image.width == 10)
+      #expect(ReferenceKind(stored: old) == .object)
+    }
+    // 「참고」 탭 시절의 그림(종류 없음)은 그대로 nil — 처음 읽을 때 자동으로 나눈다.
+    #expect(try decoder.decode(ReferenceImage.self, from: referenceJSON(kind: nil)).kind == nil)
+    #expect(ReferenceKind(stored: "character") == .character)
+    // 모르는 종류는 지어내지 않는다.
+    #expect(ReferenceKind(stored: "rocket") == nil)
+    #expect(throws: DecodingError.self) {
+      try decoder.decode(ReferenceImage.self, from: referenceJSON(kind: "rocket"))
+    }
   }
 
   @Test func 가져오기_폴더() {
-    #expect(ReferenceKind.allCases.map(\.importFolderName) == ["캐릭터", "미술", "메카", "소품", "장면"])
+    #expect(ReferenceKind.allCases.map(\.importFolderName) == ["캐릭터", "미술", "물건", "장면"])
     #expect(ReferenceKind.world.legacyImportFolderNames == ["세계관"])
     #expect(!ReferenceKind.world.renamesLegacyImportFolder)
     #expect(ReferenceKind.story.legacyImportFolderNames == ["스토리"])
     #expect(ReferenceKind.story.renamesLegacyImportFolder)
+    // 옛 「메카」 · 「소품」 폴더는 이름을 바꾸지 않고 그대로 읽어 물건으로 넣는다.
+    #expect(ReferenceKind.object.legacyImportFolderNames == ["메카", "소품"])
+    #expect(!ReferenceKind.object.renamesLegacyImportFolder)
+  }
+
+  @Test func 가져오기_폴더마다_들어갈_탭() {
+    let folders = ReferenceKind.importFolders
+    #expect(folders.map(\.name) == ["캐릭터", "미술", "세계관", "물건", "메카", "소품", "장면", "스토리"])
+    #expect(
+      folders.map(\.kind) == [
+        .character, .world, .world, .object, .object, .object, .story, .story,
+      ])
   }
 
   @Test func 탭_폴더는_하위_폴더_안의_그림까지_담는다() throws {
@@ -277,12 +405,11 @@ struct SettingReferenceKindTests {
     #expect(ReferenceImage.name(fromFileName: "실외기 · 정면.png") == "실외기 · 정면")
   }
 
-  @Test func 메카_소품은_겹침이_없다() {
-    #expect(ReferenceOverlay.shown(in: .mecha).isEmpty)
-    #expect(ReferenceOverlay.shown(in: .prop).isEmpty)
+  @Test func 물건은_겹침이_없다() {
+    #expect(ReferenceOverlay.shown(in: .object).isEmpty)
   }
 
-  @Test func 자동_나누기는_메카_소품으로_보내지_않는다() {
+  @Test func 자동_나누기는_물건으로_보내지_않는다() {
     let labels: [[String: Double]] = [[:], ["outdoor": 0.9], ["vehicle": 0.9, "train": 0.9]]
     for label in labels {
       let kind = sortedKind(people: [], aspect: 1.5, labels: label)
@@ -291,9 +418,9 @@ struct SettingReferenceKindTests {
   }
 }
 
-@Suite("서재의 메카·소품 설정")
+@Suite("서재의 물건 설정")
 struct DesignLibraryTests {
-  @Test func 책은_메카_소품_설정을_가리킨다() throws {
+  @Test func 책은_물건_설정을_가리킨다() throws {
     var library = Library()
     let made = library.addBook(title: "책", cover: .olive, now: Date())
     let book = try #require(made)
@@ -316,12 +443,12 @@ struct DesignLibraryTests {
     #expect(library.books[0].designIDs.isEmpty && library.books[0].characterIDs == ["주인공"])
   }
 
-  @Test func 서재가_없으면_메카_소품도_첫_번째_책에_담는다() throws {
+  @Test func 서재가_없으면_물건도_첫_번째_책에_담는다() throws {
     let root = FileManager.default.temporaryDirectory.appending(
       path: "design-library-\(UUID().uuidString)", directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: root) }
     let folder = LibraryFolder(root: root)
-    let document = DesignDocument.new(name: "드론", kind: .mecha)
+    let document = DesignDocument.new(name: "드론", category: .vehicle)
     let dir = try #require(folder.designDir(document.id))
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     try JSONEncoder().encode(document).write(to: dir.appending(path: "document.json"))

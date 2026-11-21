@@ -41,6 +41,18 @@ import Vision
     var lasso: String?
     /// 되돌리기 한 번에 올가미, 한 번 더에 그림 넣기가 돌아가고 다시 하기로 돌아오는지 확인한다.
     var tracingCheck = false
+    /// 물건 설정(명세 8단계): 「분류 바꾸기」(-demoSketch로 연 물건) 또는 「이 그림으로 그리기」의 분류.
+    var category: ObjectCategory?
+    /// -demoSketch로 연 물건의 「놓이는 곳」에서 켜고 끌 미술 설정 이름들(쉼표로).
+    var togglePlaces: [String] = []
+    /// 「⋯ › 놓이는 곳」 창을 띄운다.
+    var showsPlaces = false
+    /// 이 미술 설정의 「이 장소의 물건」 창을 띄운다(그 미술 설정을 -demoSketch로 열었으면 편집 화면 「⋯」에서, 아니면 탭의 카드에서).
+    var placed: String?
+    /// 그 창에서 이 물건을 누른다.
+    var openPlaced: String?
+    /// 그 뒤 편집 화면의 「‹」를 누른다.
+    var back = false
     /// 읽지 못한 인자 — 준비 신호에 적어 스크립트가 알린다.
     var problems: [String] = []
 
@@ -49,7 +61,9 @@ import Vision
       "-demoPoseFilter", "-demoScrollTo", "-demoReference", "-demoFigure", "-demoSketch",
       "-demoVisionCheck", "-demoStory", "-demoStoryLink", "-demoStoryView", "-demoStorySelect",
       "-demoDraw", "-demoInsertReference", "-demoPlaceAdjust", "-demoPlace", "-demoLasso",
-      "-demoTracingCheck", "-demoDrawSheet",
+      "-demoTracingCheck", "-demoDrawSheet", "-demoObjectFilter", "-demoNewSheet", "-demoCategory",
+      "-demoTogglePlace", "-demoPlaces", "-demoPlaced", "-demoOpenPlaced", "-demoBack",
+      "-demoPlacedCreate",
     ]
 
     static let current = ScreenDemo(CommandLine.arguments)
@@ -115,6 +129,25 @@ import Vision
       place = args.contains("-demoPlace")
       lasso = value("-demoLasso")
       tracingCheck = args.contains("-demoTracingCheck")
+      if let text = value("-demoCategory") {
+        category = Self.category(text)
+        if category == nil { problems.append("-demoCategory 값을 읽지 못함: \(text)") }
+      }
+      if let text = value("-demoObjectFilter"), text != "all", text != "전체",
+        Self.category(text) == nil
+      {
+        problems.append("-demoObjectFilter 값을 읽지 못함: \(text)")
+      }
+      togglePlaces =
+        value("-demoTogglePlace")?.split(separator: ",").map {
+          $0.trimmingCharacters(in: .whitespaces)
+        } ?? []
+      showsPlaces = args.contains("-demoPlaces")
+      placed = value("-demoPlaced")
+      openPlaced = value("-demoOpenPlaced")
+      back = args.contains("-demoBack")
+      if args.contains("-demoObjectFilter"), tab == nil { tab = .objects }
+      if placed != nil, tab == nil { tab = .worlds }
       if storyExample || storyEmpty || storyLink != nil || storyView != nil || storySelect != nil,
         tab == nil
       {
@@ -131,13 +164,23 @@ import Vision
         || args.contains("-demoPoseFilter")
     }
 
+    /// 옛 메카·소품 탭 이름도 물건 설정으로 받는다.
     private static func tab(_ text: String) -> BookTab? {
       switch text {
       case "character", "characters", "캐릭터": .characters
       case "world", "worlds", "art", "세계관", "미술": .worlds
-      case "mecha", "메카": .mecha
-      case "prop", "props", "소품": .props
+      case "object", "objects", "물건", "mecha", "메카", "prop", "props", "소품": .objects
       case "story", "스토리", "scene", "scenes", "stories", "장면": .story
+      default: nil
+      }
+    }
+
+    /// 분류: 저장 값(`mecha`·`tool`·`prop`), 영어 이름, 한국어 이름(「탈것·메카」·「탈것」 …).
+    static func category(_ text: String) -> ObjectCategory? {
+      switch text {
+      case "vehicle", "mecha", "탈것·메카", "탈것", "메카": .vehicle
+      case "tool", "무기·도구", "무기", "도구": .tool
+      case "placed", "prop", "props", "배치 소품", "배치", "소품": .placed
       default: nil
       }
     }
@@ -222,6 +265,7 @@ import Vision
         }
         await app.open(card.ref)
         var lines = notes + ["화면: 편집 「\(sketch)」", "돌아가기: \(app.editorBackTitle)"]
+        lines += await objectLinks(app)
         if let insertReference, let editor = app.editor {
           // 「그림 넣기 ▾ › 참고 스케치에서」와 같은 길 — 그 책의 참고 그림 원본 전체.
           if let image = app.references.images.first(where: { $0.name == insertReference }),
@@ -245,9 +289,90 @@ import Vision
       // 참고 스케치는 그 화면이 다 읽고 내린 뒤에 알린다(`ReferenceScreenDemo`).
       guard !references else { return }
       await settle()
-      signalReady(
-        notes + ["화면: 책 「\(book.title)」 · \(app.tab.title)", "카드 \(app.cards(app.tab).count)장"],
-        since: started)
+      var lines =
+        notes + ["화면: 책 「\(book.title)」 · \(app.tab.title)", "카드 \(app.cards(app.tab).count)장"]
+      if app.tab == .objects {
+        let groups = objectGroups(app.contents.objects, filter: demoObjectFilter()) {
+          $0.category ?? .placed
+        }
+        lines.append(
+          "칩 \(demoObjectFilter().label) · "
+            + groups.map { "\($0.category.label) \($0.items.count)" }.joined(separator: " · "))
+      }
+      if app.tab == .worlds {
+        lines.append(
+          "미술 카드 「물건 N」: "
+            + app.contents.worlds.map { card -> String in
+              guard case .world(let id) = card.ref else { return card.name }
+              return "\(card.name) \(app.placedObjects(in: id).count)"
+            }.joined(separator: " · "))
+      }
+      lines += await objectLinks(app)
+      signalReady(lines, since: started)
+    }
+
+    /// 물건과 미술 설정 잇기(명세 8단계 「놓이는 곳」): 연 물건의 분류 바꾸기 · 놓이는 곳 켜고 끄기 · 「놓이는 곳」 창,
+    /// 「이 장소의 물건」 창과 거기서 연 물건, 그 물건의 「‹」. 사람이 누르는 것과 같은 함수를 부른다.
+    private func objectLinks(_ app: AppModel) async -> [String] {
+      var lines: [String] = []
+      guard let editor = app.editor, let book = app.currentBook else { return lines }
+      func worldID(_ name: String) -> String? {
+        guard case .world(let id) = app.contents.worlds.first(where: { $0.name == name })?.ref
+        else { return nil }
+        return id
+      }
+      if app.isEditing, editor.design != nil {
+        if let category {
+          editor.setDesignCategory(category)
+        }
+        for name in togglePlaces {
+          guard let id = worldID(name), let design = editor.design else {
+            lines.append("미술 설정 「\(name)」이 없음")
+            continue
+          }
+          editor.setDesignPlaced(!design.isPlaced(in: id), in: id, bookWorldIDs: book.worldIDs)
+        }
+        if category != nil || !togglePlaces.isEmpty { await editor.saveNow() }
+        if let design = editor.design {
+          let names = design.placeIDs(in: book.worldIDs).compactMap(app.worldName)
+          lines.append(
+            "물건: \(design.category.label) · \(DesignSize.label(design.size)) · 놓이는 곳 "
+              + (names.isEmpty ? "없음" : names.joined(separator: ", ")))
+        }
+        if showsPlaces {
+          app.showsPlaces = true
+          await settle(seconds: 0.8)
+          lines.append("창: 놓이는 곳")
+        }
+      }
+      guard let placed else { return lines }
+      guard let id = worldID(placed) else { return lines + ["미술 설정 「\(placed)」이 없음"] }
+      let origin: PlaceWindow.Origin = app.isEditing && editor.world?.id == id ? .editor : .gallery
+      await app.showPlacedObjects(id, from: origin)
+      await settle(seconds: 0.8)
+      let found = objectGroups(app.placedObjects(in: id)) { $0.category ?? .placed }
+      lines.append(
+        "창: 이 장소의 물건 「\(placed)」(\(origin == .editor ? "편집 화면" : "카드")에서) · "
+          + found.map { "\($0.category.label) \($0.items.map(\.name).joined(separator: ", "))" }
+          .joined(separator: " · "))
+      guard let openPlaced, let window = app.placeWindow else { return lines }
+      guard let card = app.placedObjects(in: id).first(where: { $0.name == openPlaced }) else {
+        return lines + ["이 장소의 물건에 「\(openPlaced)」이 없음"]
+      }
+      // 창의 카드를 누른 것과 같다: 창을 닫은 뒤 연다(`RootView.perform`).
+      app.placeWindow = nil
+      await settle(seconds: 0.6)
+      await app.open(card.ref, returnTo: window)
+      await settle(seconds: 0.6)
+      lines.append("창에서 연 물건: 「\(editor.pageName)」 · 돌아가기 「‹ \(app.editorBackTitle)」")
+      guard back else { return lines }
+      await app.closeEditor()
+      await settle(seconds: 0.8)
+      let screen = app.isEditing ? "편집 「\(editor.pageName)」" : "책 · \(app.tab.title)"
+      lines.append(
+        "「‹」 뒤: \(screen)"
+          + (app.placeWindow.map { " · 창 「\(app.worldName($0.worldID) ?? "")」의 물건" } ?? ""))
+      return lines
     }
 
     /// 「이 그림으로 그리기」와 같은 길로 새 스케치를 만들어 놓기로 연다. 창에서 고르는 값은 처음 값 그대로다(이름은 그림 이름).
@@ -259,15 +384,10 @@ import Vision
       }
       let kind = tab?.referenceKind ?? image.kind ?? .story
       let removed = await app.removeSketchesForDemo(named: name, kind: kind)
-      let designSize: Double =
-        switch kind {
-        case .mecha: DesignKind.mecha.defaultSize
-        case .prop: DesignKind.prop.defaultSize
-        default: 1
-        }
+      let category = self.category ?? .vehicle
       let request = DrawFromReferenceRequest(
-        kind: kind, name: name, aspect: .nearest(to: image.aspect), size: designSize,
-        bookID: book.id, referenceID: image.id, pictureName: image.name)
+        kind: kind, name: name, aspect: .nearest(to: image.aspect), category: category,
+        size: category.defaultSize, bookID: book.id, referenceID: image.id, pictureName: image.name)
       var lines = [
         "이 그림으로 그리기: 「\(name)」 → \(kind.label)" + (removed > 0 ? " (앞 시연 \(removed)개 지움)" : "")
       ]
@@ -321,8 +441,7 @@ import Vision
       switch kind {
       case .character: .characters
       case .world: .worlds
-      case .mecha: .mecha
-      case .prop: .props
+      case .object: .objects
       case .story: .story
       }
     }
@@ -613,7 +732,7 @@ import Vision
     private func waitUntilLoaded(_ viewer: ReferenceViewerModel) async {
       for _ in 0..<240 {
         let shown = viewer.display != nil || viewer.failure != nil
-        // 구도를 읽는 것은 장면 참고뿐이다 — 미술·메카·소품은 읽기를 기다리지 않는다.
+        // 구도를 읽는 것은 장면 참고뿐이다 — 미술·물건은 읽기를 기다리지 않는다.
         let read = viewer.kind != .story || viewer.reading != nil || viewer.failure != nil
         if shown, read, !viewer.isReading { break }
         try? await Task.sleep(for: .milliseconds(250))
@@ -659,6 +778,37 @@ func demoShowsReferences() -> Set<BookTab> {
     if ScreenDemo.current?.references == true { return Set(BookTab.allCases) }
   #endif
   return []
+}
+
+/// 물건 설정 탭에서 처음 고른 칩(`-demoObjectFilter 분류`, 명세 8단계).
+func demoObjectFilter() -> ObjectFilter {
+  #if DEBUG
+    let args = CommandLine.arguments
+    if let i = args.firstIndex(of: "-demoObjectFilter"), i + 1 < args.count,
+      let category = ScreenDemo.category(args[i + 1])
+    {
+      return .category(category)
+    }
+  #endif
+  return .all
+}
+
+/// 책을 열자마자 지금 탭의 「새로 만들기」 창을 띄울지(`-demoNewSheet`).
+func demoNewSheet() -> Bool {
+  #if DEBUG
+    return CommandLine.arguments.contains("-demoNewSheet")
+  #else
+    return false
+  #endif
+}
+
+/// 「이 장소의 물건」 창을 「＋ 새 물건」 쪽으로 띄울지(`-demoPlacedCreate`).
+func demoPlacedCreate() -> Bool {
+  #if DEBUG
+    return CommandLine.arguments.contains("-demoPlacedCreate")
+  #else
+    return false
+  #endif
 }
 
 /// 큰 그림을 열자마자 「이 그림으로 그리기」 창을 띄울지(`-demoDrawSheet`, 명세 9단계).

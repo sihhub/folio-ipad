@@ -3,7 +3,7 @@ import CoreText
 import FolioCore
 import Foundation
 
-/// 메카·소품 설정의 기초선(명세 8단계)을 RGBA(미리 곱한 알파)로 그린다: 칸 경계 · 모눈 · 바닥선 · 가운데 선 · 크기 비교 사람(손)과
+/// 물건 설정의 기초선(명세 8단계)을 RGBA(미리 곱한 알파)로 그린다: 칸 경계 · 모눈 · 바닥선 · 가운데 선 · 크기 비교 사람(손)과
 /// 칸 위 글자. 자리는 모두 FolioCore `DesignGuide`가 정하고 여기서는 칠하기만 한다. 썸네일도 쓰므로 UIKit을 쓰지 않는다.
 nonisolated enum DesignGuideImage {
   private static let blue = (0.184, 0.365, 0.541)

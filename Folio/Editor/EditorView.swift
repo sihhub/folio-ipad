@@ -2,7 +2,7 @@ import FolioCore
 import PhotosUI
 import SwiftUI
 
-/// 편집 화면의 상태(명세 「화면 구성」). 설정화는 그리기 | 비율, 장면·미술 설정은 구도 | 그리기, 메카·소품 설정은 그리기만.
+/// 편집 화면의 상태(명세 「화면 구성」). 설정화는 그리기 | 비율, 장면·미술 설정은 구도 | 그리기, 물건 설정은 그리기만.
 /// 상태마다 펜슬이 하는 일과 보이는 조절이 다르다.
 enum EditorMode: Hashable {
   /// `perspective`: 세계관 스케치의 원근 격자 고치기(명세 5단계 「원근 격자」).
@@ -29,6 +29,8 @@ struct EditorScreen: View {
   let references: ReferenceLibraryModel
   let backTitle: String
   let onBack: () async -> Void
+  /// 물건과 미술 설정을 잇는 「⋯」 항목(명세 8단계 「놓이는 곳」). 창은 앱이 띄운다.
+  var places = PlaceLinks()
   @Environment(\.scenePhase) private var scenePhase
   /// 파일 고르기는 한 곳에서만 띄운다 — 한 화면에 여러 개를 달면 SwiftUI가 하나만 띄우는 일이 있어서.
   @State private var picking = false
@@ -136,7 +138,7 @@ struct EditorScreen: View {
   private func topBar(compact: Bool) -> some View {
     CenteredBarLayout(spacing: compact ? 8 : 12) {
       SketchTitle(model: model, backTitle: backTitle, onBack: onBack)
-      // 메카·소품 설정은 상태 전환 없이 그리기만 한다(명세 「화면 구성」). 가운데 자리는 비워 둔다.
+      // 물건 설정은 상태 전환 없이 그리기만 한다(명세 「화면 구성」). 가운데 자리는 비워 둔다.
       if model.isDesign {
         Color.clear.frame(width: 0, height: 0)
       } else {
@@ -144,7 +146,7 @@ struct EditorScreen: View {
       }
       TopBarTools(
         model: model, compact: compact, pickExchangeFolder: { pick(.exchangeFolder) },
-        insertPicture: insertPicture)
+        insertPicture: insertPicture, places: places)
     }
     .padding(.horizontal, EditorLayout.edge)
     .padding(.vertical, 8)
@@ -461,6 +463,7 @@ private struct TopBarTools: View {
   let pickExchangeFolder: () -> Void
   /// 레이어 팝오버의 「그림 넣기 ▾」. 팝오버를 닫은 뒤 편집 화면이 고르기를 띄운다.
   let insertPicture: (PictureSource) -> Void
+  let places: PlaceLinks
   @State private var showingLayers = demoPopover("layers")
   @State private var showingBrushes = demoPopover("brushes") || demoPopover("brushEditor")
 
@@ -499,6 +502,14 @@ private struct TopBarTools: View {
           Label("손가락으로 그리기", systemImage: "hand.draw")
         }
         if let design = model.design {
+          Picker(
+            selection: Binding(get: { design.category }, set: { model.setDesignCategory($0) })
+          ) {
+            ForEach(ObjectCategory.allCases) { Text($0.label).tag($0) }
+          } label: {
+            Label("분류 바꾸기", systemImage: "square.grid.2x2")
+          }
+          .pickerStyle(.menu)
           // 기초선만 다시 깐다 — 그린 그림은 그대로다(명세 8단계).
           Picker(
             selection: Binding(get: { design.size }, set: { model.setDesignSize($0) })
@@ -508,6 +519,10 @@ private struct TopBarTools: View {
             Label("크기 바꾸기", systemImage: "ruler")
           }
           .pickerStyle(.menu)
+          Button("놓이는 곳…", systemImage: "mappin.and.ellipse") { places.showPlaces() }
+        }
+        if model.isWorld {
+          Button("이 장소의 물건", systemImage: "shippingbox") { places.showPlacedObjects() }
         }
         Button("교환 폴더 바꾸기…", systemImage: "folder") { pickExchangeFolder() }
       } label: {

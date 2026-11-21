@@ -3,10 +3,36 @@ import Foundation
 
 // 명세 6단계 「참고 스케치」 · 「담기」 · 「이 구도로 시작하기」. 형식은 앱 내부용이라 약속에 들지 않는다.
 
-/// 참고 그림의 종류 — 어느 탭(캐릭터·미술·메카·소품 설정, 스토리의 장면)의 참고 스케치에 놓이는지. 저장된 파일과 맞추려고
+/// 참고 그림의 종류 — 어느 탭(캐릭터·미술·물건 설정, 스토리의 장면)의 참고 스케치에 놓이는지. 저장된 파일과 맞추려고
 /// 탭 이름이 바뀌기 전의 값을 그대로 둔다: `world`는 미술 설정(옛 세계관 스케치), `story`는 장면(옛 장면 스케치)이다.
+/// 물건(`object`)은 옛 메카·소품 두 탭을 합친 것이라, 저장된 `mecha` · `prop`도 물건으로 읽는다(`init(stored:)`).
 public enum ReferenceKind: String, Codable, CaseIterable, Sendable, Identifiable {
-  case character, world, mecha, prop, story
+  case character, world, object, story
+
+  /// 옛 메카·소품 참고 그림의 저장 값. 파일은 고치지 않고 읽을 때 물건으로 본다.
+  public static let legacyObjectValues: Set<String> = ["mecha", "prop"]
+
+  /// 저장된 값(지금 값과 옛 메카·소품 값). 모르는 값이면 nil.
+  public init?(stored value: String) {
+    if let kind = ReferenceKind(rawValue: value) {
+      self = kind
+    } else if Self.legacyObjectValues.contains(value) {
+      self = .object
+    } else {
+      return nil
+    }
+  }
+
+  /// 모르는 값은 그대로 오류로 둔다 — 종류를 지어내 쓰면(자동 나누기가 덮어써) 다른 빌드가 정한 종류를 잃는다.
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    let value = try container.decode(String.self)
+    guard let kind = ReferenceKind(stored: value) else {
+      throw DecodingError.dataCorruptedError(
+        in: container, debugDescription: "모르는 참고 그림 종류: \(value)")
+    }
+    self = kind
+  }
 
   public var id: Self { self }
 
@@ -14,18 +40,17 @@ public enum ReferenceKind: String, Codable, CaseIterable, Sendable, Identifiable
     switch self {
     case .character: "캐릭터"
     case .world: "미술"
-    case .mecha: "메카"
-    case .prop: "소품"
+    case .object: "물건"
     case .story: "장면"
     }
   }
 
-  /// 그림을 읽어 카드에 선을 긋는지. 미술·메카·소품은 읽지 않는다(명세 6단계 표) — 설정화는 정면도·입면도처럼 원근이 없는
+  /// 그림을 읽어 카드에 선을 긋는지. 미술·물건은 읽지 않는다(명세 6단계 표) — 설정화는 정면도·입면도처럼 원근이 없는
   /// 것이 많아 읽은 원근선이 맞지 않는다. 카드는 그림 그대로고 큰 그림은 보기만 한다.
   public var isRead: Bool {
     switch self {
     case .character, .story: true
-    case .world, .mecha, .prop: false
+    case .world, .object: false
     }
   }
 
@@ -36,8 +61,16 @@ public enum ReferenceKind: String, Codable, CaseIterable, Sendable, Identifiable
   public var legacyImportFolderNames: [String] {
     switch self {
     case .world: ["세계관"]
+    case .object: ["메카", "소품"]
     case .story: ["스토리"]
-    case .character, .mecha, .prop: []
+    case .character: []
+    }
+  }
+
+  /// 「가져오기」 안에서 읽는 하위 폴더(지금 이름과 옛 이름)와 그 폴더의 그림이 들어갈 탭.
+  public static var importFolders: [(name: String, kind: ReferenceKind)] {
+    allCases.flatMap { kind in
+      ([kind.importFolderName] + kind.legacyImportFolderNames).map { ($0, kind) }
     }
   }
 
@@ -137,7 +170,7 @@ public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
 
 /// 「가져오기」 맨 위·「Folio로 열기」로 들어온 그림과 「참고」 탭 시절의 그림을 나누는 규칙(명세 「담기」):
 /// 관절 8개 이상인 사람이 그림 높이의 1/3 넘게 서 있으면 캐릭터, 사람이 없거나 작고(1/4 아래) 장소로 읽히면 미술(`world`),
-/// 나머지는 장면. 메카·소품으로는 보내지 않는다 — 그 탭에서 담거나 옮겨 온 그림만 놓인다.
+/// 나머지는 장면. 물건으로는 보내지 않는다 — 그 탭에서 담거나 옮겨 온 그림만 놓인다.
 ///
 /// 장소는 Vision 그림 분류 표지(`placeLabels`) 가운데 하나가 믿음 0.3 이상이면 장소로 본다. 소실점은 쓰지 않는다 — 만화 한
 /// 쪽은 칸 테두리가 소실점처럼 모여 거의 다 장소가 되어 버린다(시험한 만화 쪽 197장 중 140장). 사람 크기는 관절 범위의 높이다.
