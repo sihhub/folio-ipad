@@ -47,6 +47,12 @@ import Vision
     var helperCheck = false
     /// 지금 탭에서 이 이름의 스케치를 지운다(시연이 만든 스케치 정리).
     var removeSketch: String?
+    /// 그림 레이어와 세 가지 보기(명세 9단계): 골라진 그림 레이어를 고치고 새 레이어에도 긋는다.
+    var pictureMarks = false
+    /// 보기를 바꾼다: edited · pencil · original.
+    var pictureView: PictureView?
+    /// 되돌리기 · ② 추출 · 저장하고 다시 열기를 확인한다.
+    var pictureCheck = false
     /// 물건 설정(명세 8단계): 「분류 바꾸기」(-demoSketch로 연 물건) 또는 「이 그림으로 그리기」의 분류.
     var category: ObjectCategory?
     /// -demoSketch로 연 물건의 「놓이는 곳」에서 켜고 끌 미술 설정 이름들(쉼표로).
@@ -70,7 +76,7 @@ import Vision
       "-demoTracingCheck", "-demoDrawSheet", "-demoHelper", "-demoHelperCheck",
       "-demoRemoveSketch", "-demoObjectFilter", "-demoNewSheet", "-demoCategory",
       "-demoTogglePlace", "-demoPlaces", "-demoPlaced", "-demoOpenPlaced", "-demoBack",
-      "-demoPlacedCreate",
+      "-demoPlacedCreate", "-demoPictureMarks", "-demoPictureView", "-demoPictureCheck",
     ]
 
     static let current = ScreenDemo(CommandLine.arguments)
@@ -139,6 +145,18 @@ import Vision
       helper = value("-demoHelper")
       helperCheck = args.contains("-demoHelperCheck")
       removeSketch = value("-demoRemoveSketch")
+      pictureMarks = args.contains("-demoPictureMarks")
+      if let text = value("-demoPictureView") {
+        pictureView =
+          switch text {
+          case "edited", "고친 그림", "1": .edited
+          case "pencil", "내 펜슬만", "2": .pencil
+          case "original", "originalAndPencil", "원본+내 펜슬", "3": .originalAndPencil
+          default: nil
+          }
+        if pictureView == nil { problems.append("-demoPictureView 값을 읽지 못함: \(text)") }
+      }
+      pictureCheck = args.contains("-demoPictureCheck")
       if let text = value("-demoCategory") {
         category = Self.category(text)
         if category == nil { problems.append("-demoCategory 값을 읽지 못함: \(text)") }
@@ -271,6 +289,7 @@ import Vision
             lines += await editor.runHelperDemo(helper, check: helperCheck)
             await settle(seconds: 0.6)
           }
+          lines += await pictures(editor)
           lines.append("화면: 편집 「\(editor.pageName)」 · 상태 \(editor.mode)")
         }
         await settle(seconds: 1)
@@ -304,6 +323,7 @@ import Vision
             lines.append("참고 그림 「\(insertReference)」이 없음")
           }
         }
+        if let editor = app.editor { lines += await pictures(editor) }
         await settle(seconds: 1)
         signalReady(lines, since: started)
         return
@@ -418,6 +438,16 @@ import Vision
         "이 그림으로 그리기: 「\(name)」 → \(kind.label)" + (removed > 0 ? " (앞 시연 \(removed)개 지움)" : "")
       ]
       if let error = await app.perform(.draw(request)) { lines.append("실패: \(error)") }
+      return lines
+    }
+
+    /// 그림 레이어와 세 가지 보기 시연. 인자가 없어도 그림 레이어가 있으면 지금 보기를 적는다(다시 열었을 때 기억했는지).
+    private func pictures(_ editor: EditorModel) async -> [String] {
+      guard pictureMarks || pictureView != nil || pictureCheck || editor.pictureViewSwitch != nil
+      else { return [] }
+      let lines = await editor.runPictureDemo(
+        marks: pictureMarks, view: pictureView, check: pictureCheck)
+      await settle(seconds: 0.6)
       return lines
     }
 

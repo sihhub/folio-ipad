@@ -5,13 +5,22 @@ public struct LayerInfo: Codable, Identifiable, Equatable, Sendable {
   public var name: String
   public var isVisible: Bool
   public var opacity: Double
+  /// 그림 레이어(명세 9단계 「그림 레이어와 세 가지 보기」)면 원본이 놓인 사각형. 원본·펜슬 자리는 레이어 그림 옆 파일에 둔다.
+  /// 없던 레이어(이 칸이 생기기 전에 넣은 그림 포함)는 nil — 보통 레이어다.
+  public var original: PictureOriginal?
 
-  public init(id: UUID = UUID(), name: String, isVisible: Bool = true, opacity: Double = 1) {
+  public init(
+    id: UUID = UUID(), name: String, isVisible: Bool = true, opacity: Double = 1,
+    original: PictureOriginal? = nil
+  ) {
     self.id = id
     self.name = name
     self.isVisible = isVisible
     self.opacity = opacity
+    self.original = original
   }
+
+  public var isPicture: Bool { original != nil }
 }
 
 /// 앱 안에 저장하는 작업 하나(캐릭터 하나). 형식은 앱 내부용이라 약속에 들지 않는다.
@@ -24,6 +33,8 @@ public struct CharacterDocument: Equatable, Sendable {
   /// 아래 → 위 순서.
   public var layers: [LayerInfo]
   public var activeLayerID: UUID
+  /// 마지막 세 가지 보기(명세 9단계). 없던 문서는 nil — 고친 그림.
+  public var pictureView: PictureView?
 
   public static func new(id: String) -> CharacterDocument {
     let first = LayerInfo(name: "레이어 1")
@@ -73,7 +84,7 @@ public struct CharacterDocument: Equatable, Sendable {
 
 extension CharacterDocument: Codable {
   private enum CodingKeys: String, CodingKey {
-    case id, heads, proportions, guideVisible, guideOpacity, layers, activeLayerID
+    case id, heads, proportions, guideVisible, guideOpacity, layers, activeLayerID, pictureView
   }
 
   /// 비율이 들어오기 전에 저장한 문서에는 `proportions`가 없다 — 그 등신의 기본값으로 열고 그림·레이어는 그대로 둔다.
@@ -89,6 +100,7 @@ extension CharacterDocument: Codable {
     guideOpacity = try c.decode(Double.self, forKey: .guideOpacity)
     layers = try c.decode([LayerInfo].self, forKey: .layers)
     activeLayerID = try c.decode(UUID.self, forKey: .activeLayerID)
+    pictureView = try? c.decodeIfPresent(PictureView.self, forKey: .pictureView)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -102,5 +114,6 @@ extension CharacterDocument: Codable {
     try c.encode(guideOpacity, forKey: .guideOpacity)
     try c.encode(layers, forKey: .layers)
     try c.encode(activeLayerID, forKey: .activeLayerID)
+    try c.encodeIfPresent(pictureView, forKey: .pictureView)
   }
 }

@@ -384,6 +384,14 @@ public func sceneGuide(_ settings: SceneSettings, proportions: ProportionSet) ->
   return SceneGuide(canvasSize: size, strokes: strokes)
 }
 
+/// 따라 그리기 장면(명세 9단계 「이 그림으로 그리기」)의 가이드: 고른 구도선뿐이다. 카메라가 없으므로 지평선·바닥 원근선·마네킹을
+/// 두지 않는다 — 따라 그릴 그림이 구도다.
+public func tracingSceneGuide(_ settings: SceneSettings) -> SceneGuide {
+  let (w, h) = settings.aspect.canvasSize
+  let size = CGSize(width: w, height: h)
+  return SceneGuide(canvasSize: size, strokes: compositionStrokes(settings.composition, size: size))
+}
+
 /// 지평선은 프레임 안에 걸칠 때만 긋는다(하이 앵글이면 위로 벗어나기 쉽다).
 func horizonStrokes(_ camera: SceneCamera, size: CGSize) -> [GuideStroke] {
   let (a, b) = camera.horizon

@@ -138,11 +138,17 @@ struct EditorScreen: View {
   private func topBar(compact: Bool) -> some View {
     CenteredBarLayout(spacing: compact ? 8 : 12) {
       SketchTitle(model: model, backTitle: backTitle, onBack: onBack)
-      // 물건 설정은 상태 전환 없이 그리기만 한다(명세 「화면 구성」). 가운데 자리는 비워 둔다.
-      if model.isDesign {
-        Color.clear.frame(width: 0, height: 0)
+      // 물건 설정과 따라 그리기 문서는 상태 전환 없이 그리기만 한다(명세 「화면 구성」). 그림 레이어가 있으면 그 자리에
+      // 세 가지 보기를, 상태 전환이 있으면 그 오른쪽에 「보기 ▾」를 둔다(명세 9단계 「전환 자리」).
+      if model.hasModeSwitch {
+        HStack(spacing: 8) {
+          ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
+          if model.pictureViewSwitch == .menu { PictureViewMenu(model: model) }
+        }
+      } else if model.pictureViewSwitch == .center {
+        PictureViewPicker(model: model, compact: compact)
       } else {
-        ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
+        Color.clear.frame(width: 0, height: 0)
       }
       TopBarTools(
         model: model, compact: compact, pickExchangeFolder: { pick(.exchangeFolder) },
@@ -409,7 +415,10 @@ private struct PencilLine: View {
         }
       let text =
         "\(who) \(action)"
-        + (model.isScene || model.world?.blockWorld != nil ? " · 카메라 고정" : "")
+        + (model.drawsOverFixedCamera ? " · 카메라 고정" : "")
+        // 「보기 ▾」는 작아서, ①이 아닌 보기면 여기에도 적는다.
+        + (model.pictureViewSwitch == .menu && model.pictureView != .edited
+          ? " · \(model.pictureView.label)" : "")
       return (text, icon)
     }
   }

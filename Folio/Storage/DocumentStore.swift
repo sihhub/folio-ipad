@@ -38,6 +38,20 @@ nonisolated struct BookContents: Sendable, Equatable {
   var objects: [SketchCard] = []
 }
 
+/// 그림 레이어 하나(명세 9단계 「그림 레이어와 세 가지 보기」)의 원본·펜슬 자리. 둘 다 원본 사각형 크기다.
+/// 원본은 한 번 구우면 바뀌지 않아, 처음 넣을 때(와 지운 레이어를 되살릴 때)만 준다.
+nonisolated struct PictureFiles: Sendable {
+  var rect: PictureOriginal
+  /// 미리 곱한 RGBA.
+  var original: [UInt8]?
+  /// 한 채널.
+  var pencil: [UInt8]?
+
+  /// 레이어 그림(`<id>.png`) 옆의 파일 이름.
+  static func originalName(_ id: UUID) -> String { "\(id.uuidString).original.png" }
+  static func pencilName(_ id: UUID) -> String { "\(id.uuidString).pencil.png" }
+}
+
 /// 앱 안 저장소(배치는 `LibraryFolder`). 그리고 Documents/brushes.json · BrushTips/ · proportionPresets.json.
 /// 저장은 이 actor 하나로만 해서 같은 파일을 동시에 쓰지 않는다.
 actor DocumentStore {
@@ -79,14 +93,16 @@ actor DocumentStore {
 
   /// `layers`에는 바뀐 레이어만 넣는다. 문서에 없는 레이어 파일은 지운다.
   func save(
-    _ document: CharacterDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
+    _ document: CharacterDocument, layers: [UUID: [UInt8]], pictures: [UUID: PictureFiles] = [:],
+    thumbnail: Thumbnailer.Input? = nil
   ) throws {
     guard CharacterDocument.isValidID(document.id) else {
       throw CocoaError(.fileWriteInvalidFileName)
     }
     try write(
-      document, layers: layers, keep: document.layers, width: Format.canvasWidth,
-      height: Format.canvasHeight, thumbnail: thumbnail, in: dir(document.id))
+      document, layers: layers, pictures: pictures, keep: document.layers,
+      width: Format.canvasWidth, height: Format.canvasHeight, thumbnail: thumbnail,
+      in: dir(document.id))
   }
 
   func load(_ id: String) -> (CharacterDocument, [UUID: Data])? {
@@ -121,13 +137,14 @@ actor DocumentStore {
   // MARK: 장면 (장면 스케치)
 
   func saveScene(
-    _ scene: SceneDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
+    _ scene: SceneDocument, layers: [UUID: [UInt8]], pictures: [UUID: PictureFiles] = [:],
+    thumbnail: Thumbnailer.Input? = nil
   ) throws {
     guard let base = folder.storyDir(scene.id) else { throw CocoaError(.fileWriteInvalidFileName) }
     let size = scene.canvasSize
     try write(
-      scene, layers: layers, keep: scene.layers, width: size.width, height: size.height,
-      thumbnail: thumbnail, in: base)
+      scene, layers: layers, pictures: pictures, keep: scene.layers, width: size.width,
+      height: size.height, thumbnail: thumbnail, in: base)
   }
 
   func loadScene(_ id: String) -> (SceneDocument, [UUID: Data])? {
@@ -156,13 +173,14 @@ actor DocumentStore {
   // MARK: 미술 설정 (옛 세계관 스케치)
 
   func saveWorld(
-    _ world: WorldDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
+    _ world: WorldDocument, layers: [UUID: [UInt8]], pictures: [UUID: PictureFiles] = [:],
+    thumbnail: Thumbnailer.Input? = nil
   ) throws {
     guard let base = folder.worldDir(world.id) else { throw CocoaError(.fileWriteInvalidFileName) }
     let size = world.canvasSize
     try write(
-      world, layers: layers, keep: world.layers, width: size.width, height: size.height,
-      thumbnail: thumbnail, in: base)
+      world, layers: layers, pictures: pictures, keep: world.layers, width: size.width,
+      height: size.height, thumbnail: thumbnail, in: base)
   }
 
   func loadWorld(_ id: String) -> (WorldDocument, [UUID: Data])? {
@@ -186,14 +204,15 @@ actor DocumentStore {
   // MARK: 물건 설정 (명세 8단계)
 
   func saveDesign(
-    _ design: DesignDocument, layers: [UUID: [UInt8]], thumbnail: Thumbnailer.Input? = nil
+    _ design: DesignDocument, layers: [UUID: [UInt8]], pictures: [UUID: PictureFiles] = [:],
+    thumbnail: Thumbnailer.Input? = nil
   ) throws {
     guard let base = folder.designDir(design.id) else {
       throw CocoaError(.fileWriteInvalidFileName)
     }
     try write(
-      design, layers: layers, keep: design.layers, width: Format.canvasWidth,
-      height: Format.canvasHeight, thumbnail: thumbnail, in: base)
+      design, layers: layers, pictures: pictures, keep: design.layers,
+      width: Format.canvasWidth, height: Format.canvasHeight, thumbnail: thumbnail, in: base)
   }
 
   func loadDesign(_ id: String) -> (DesignDocument, [UUID: Data])? {
@@ -216,6 +235,36 @@ actor DocumentStore {
   func deleteDesign(_ id: String) throws {
     guard let base = folder.designDir(id), exists(base) else { return }
     try fm.removeItem(at: base)
+  }
+
+  // MARK: 그림 레이어 (명세 9단계)
+
+  /// 그림 레이어들의 원본·펜슬 자리 PNG(읽기만 한다). 원본 파일이 없는 레이어는 빠진다 — 연 쪽이 보통 레이어로 다룬다.
+  func loadPictures(_ ref: SketchRef, layers: [LayerInfo]) -> [UUID: (
+    original: Data, pencil: Data?
+  )] {
+    guard let base = baseDir(ref) else { return [:] }
+    let layerDir = base.appending(path: "layers", directoryHint: .isDirectory)
+    var out: [UUID: (original: Data, pencil: Data?)] = [:]
+    for layer in layers where layer.isPicture {
+      guard
+        let original = try? Data(
+          contentsOf: layerDir.appending(path: PictureFiles.originalName(layer.id)))
+      else { continue }
+      let pencil = try? Data(
+        contentsOf: layerDir.appending(path: PictureFiles.pencilName(layer.id)))
+      out[layer.id] = (original, pencil)
+    }
+    return out
+  }
+
+  private func baseDir(_ ref: SketchRef) -> URL? {
+    switch ref {
+    case .character(let id): CharacterDocument.isValidID(id) ? dir(id) : nil
+    case .scene(let id): folder.storyDir(id)
+    case .world(let id): folder.worldDir(id)
+    case .design(let id): folder.designDir(id)
+    }
   }
 
   // MARK: 밑깔림 (명세 6단계)
@@ -311,7 +360,10 @@ actor DocumentStore {
       (base, layers, guide) = (dir(id), document.layers, .sheet(document.proportions))
     case .scene(let id):
       guard let sceneBase = folder.storyDir(id), let scene = loadScene(id)?.0 else { return nil }
-      (base, layers, guide) = (sceneBase, scene.layers, .scene(scene.settings, scene.proportions))
+      let sceneGuide: Thumbnailer.Guide =
+        scene.isTracing
+        ? .tracingScene(scene.settings) : .scene(scene.settings, scene.proportions)
+      (base, layers, guide) = (sceneBase, scene.layers, sceneGuide)
     case .world(let id):
       guard let worldBase = folder.worldDir(id), let world = loadWorld(id)?.0 else { return nil }
       (base, layers, guide) = (worldBase, world.layers, .world(world))
@@ -361,8 +413,8 @@ actor DocumentStore {
   // MARK: 공통
 
   private func write(
-    _ document: some Encodable, layers: [UUID: [UInt8]], keep: [LayerInfo], width: Int, height: Int,
-    thumbnail: Thumbnailer.Input?, in base: URL
+    _ document: some Encodable, layers: [UUID: [UInt8]], pictures: [UUID: PictureFiles],
+    keep: [LayerInfo], width: Int, height: Int, thumbnail: Thumbnailer.Input?, in base: URL
   ) throws {
     let layerDir = base.appending(path: "layers", directoryHint: .isDirectory)
     try fm.createDirectory(at: layerDir, withIntermediateDirectories: true)
@@ -373,9 +425,29 @@ actor DocumentStore {
       else { continue }
       try data.write(to: layerDir.appending(path: "\(id.uuidString).png"), options: .atomic)
     }
+    // 그림 레이어의 원본·펜슬 자리도 문서보다 먼저 쓴다 — 문서가 가리키는 파일이 늘 먼저 있게.
+    for (id, files) in pictures {
+      let (w, h) = (files.rect.width, files.rect.height)
+      guard files.rect.fits(canvasWidth: width, canvasHeight: height) else { continue }
+      if let rgba = files.original, rgba.count == w * h * 4,
+        let data = PNG.encode(rgba: rgba, width: w, height: h)
+      {
+        try data.write(
+          to: layerDir.appending(path: PictureFiles.originalName(id)), options: .atomic)
+      }
+      if let gray = files.pencil, gray.count == w * h,
+        let data = PNG.encodeGray(gray, width: w, height: h)
+      {
+        try data.write(to: layerDir.appending(path: PictureFiles.pencilName(id)), options: .atomic)
+      }
+    }
     try writeJSON(document, to: base)
     // 목록에서 빠진 레이어 그림은 새 document.json이 써진 뒤에만 지운다 — 그 전에 실패하면 옛 문서가 그 그림을 아직 가리킨다.
-    let names = Set(keep.map { "\($0.id.uuidString).png" })
+    var names = Set(keep.map { "\($0.id.uuidString).png" })
+    for layer in keep where layer.isPicture {
+      names.insert(PictureFiles.originalName(layer.id))
+      names.insert(PictureFiles.pencilName(layer.id))
+    }
     for name in (try? fm.contentsOfDirectory(atPath: fsPath(layerDir))) ?? []
     where !names.contains(name) {
       try? fm.removeItem(at: layerDir.appending(path: name))

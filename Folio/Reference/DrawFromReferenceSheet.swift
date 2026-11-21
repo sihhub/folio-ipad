@@ -105,8 +105,8 @@ struct DrawFromReferenceSheet: View {
         AspectCapsules(selection: $aspect)
         Text(
           kind == .world
-            ? "그림에 가장 가까운 비율을 먼저 골라 두었습니다. 기본 세계 없이 「빈 땅」으로 만들고 그리기 상태로 엽니다."
-            : "그림에 가장 가까운 비율을 먼저 골라 두었습니다. 그리기 상태로 열고, 스토리의 「포인트 없는 장면」에 들어갑니다."
+            ? "그림에 가장 가까운 비율을 먼저 골라 두었습니다. 3D 세계·원근 격자 없이 그리기만 하는 따라 그리기 문서로 만듭니다."
+            : "그림에 가장 가까운 비율을 먼저 골라 두었습니다. 카메라·마네킹 없이 그리기만 하는 따라 그리기 장면으로 만들고, 스토리의 「포인트 없는 장면」에 들어갑니다."
         )
         .font(.caption).foregroundStyle(Theme.tertiaryText)
         .fixedSize(horizontal: false, vertical: true)

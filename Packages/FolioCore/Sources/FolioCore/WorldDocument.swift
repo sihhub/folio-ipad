@@ -29,6 +29,10 @@ public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var perspective: PerspectiveGrid?
   /// 좌우 대칭 축의 x(캔버스 px, 명세 10단계 「좌우 대칭」). 축 위쪽 손잡이로 옮긴다. 없던 문서는 nil — 캔버스 가운데다.
   public var mirrorX: Double?
+  /// 「이 그림으로 그리기」로 만든 따라 그리기 문서(명세 9단계)면 true — 3D 세계·카메라·원근 격자 없이 그리기만 한다.
+  /// 없던 문서는 nil(구도가 있다).
+  public var tracing: Bool?
+  public var pictureView: PictureView?
 
   public init(
     id: String, name: String, aspect: FrameAspect, composition: CompositionGrid = .thirds,
@@ -61,7 +65,11 @@ public struct WorldDocument: Codable, Equatable, Identifiable, LayeredDocument {
   /// 구도 상태에서 쓰는 3D 상태 — 아직 없으면 빈 땅의 첫 자리.
   public var resolvedBlockWorld: WorldSketchState { blockWorld ?? .new(.empty) }
 
-  public var isFraming: Bool { mode == .framing }
+  /// 따라 그리기 문서는 구도 상태가 없다.
+  public var isFraming: Bool { mode == .framing && !isTracing }
+
+  /// 구도 없이 그리기만 하는 따라 그리기 문서인지.
+  public var isTracing: Bool { tracing == true }
 
   public var canvasSize: (width: Int, height: Int) { aspect.canvasSize }
 

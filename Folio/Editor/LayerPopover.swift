@@ -67,7 +67,7 @@ struct LayerPopover: View {
     }
   }
 
-  /// 따라 그릴 그림을 넣는다 — 지금 레이어 바로 위에 보통 레이어로 들어간다(「놓기」에서 자리를 잡은 뒤).
+  /// 따라 그릴 그림을 넣는다 — 지금 레이어 바로 위에 그림 레이어로 들어간다(「놓기」에서 자리를 잡은 뒤).
   private var insertMenu: some View {
     Menu {
       Button("참고 스케치에서", systemImage: "photo.stack") { insertPicture(.reference) }
@@ -85,6 +85,13 @@ struct LayerPopover: View {
     return HStack(spacing: 10) {
       eyeButton(layer.isVisible, name: layer.name) {
         model.updateLayer(layer.id) { $0.isVisible.toggle() }
+      }
+      // 그림 레이어(명세 9단계): 원본과 펜슬 자리를 기억하는 레이어.
+      if layer.isPicture {
+        Image(systemName: "photo")
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(layer.isVisible ? Theme.secondaryText : Theme.tertiaryText)
+          .accessibilityLabel("그림 레이어")
       }
       Text(layer.name).lineLimit(1)
         .fontWeight(selected ? .semibold : .regular)
@@ -158,7 +165,18 @@ struct LayerPopover: View {
           systemImage: "squareshape.split.3x3")
       }
     }
-    if model.isScene {
+    if let scene = model.scene, scene.isTracing {
+      // 따라 그리기 장면은 카메라가 없어 구도선만 고른다(명세 9단계).
+      Menu {
+        Picker("구도선", selection: sceneSetting(\.composition)) {
+          ForEach(CompositionGrid.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+      } label: {
+        ChipLabel(
+          title: "구도선", value: model.sceneSettings.composition.label,
+          systemImage: "squareshape.split.3x3")
+      }
+    } else if model.isScene {
       HStack(spacing: 8) {
         Menu {
           Picker("구도선", selection: sceneSetting(\.composition)) {
