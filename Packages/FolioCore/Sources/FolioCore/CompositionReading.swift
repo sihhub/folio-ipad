@@ -146,7 +146,7 @@ public enum ReferenceOverlay: String, CaseIterable, Codable, Sendable {
   /// 그 탭의 참고 스케치에 겹치는 선(명세 「참고 스케치」 표).
   public static func shown(in kind: ReferenceKind) -> [ReferenceOverlay] {
     switch kind {
-    case .character, .world, .mecha, .prop: []
+    case .character, .world, .object: []
     case .story: [.grid, .horizon, .subject, .people]
     }
   }

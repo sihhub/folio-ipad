@@ -3,13 +3,12 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 책 안의 탭(명세 「서재와 책」). 설정 탭(캐릭터·미술·메카·소품)은 애니 제작 현장의 설정 분류를 따른다. 참고 그림은 따로 탭을
+/// 책 안의 탭(명세 「서재와 책」). 설정 탭(캐릭터·미술·물건)은 애니 제작 현장의 설정 분류를 따른다. 참고 그림은 따로 탭을
 /// 두지 않고 스케치 탭마다 「참고 스케치」로 본다(명세 6단계). 스토리 탭은 스케치가 아니라 앱 안의 스토리를 짜고, 장면은 그 포인트
 /// 안에서 그린다(명세 7단계).
-/// `worlds`는 미술 설정(옛 세계관 스케치)이다 — 이름만 바뀌어 저장 위치는 그대로다.
+/// `worlds`는 미술 설정(옛 세계관 스케치), `objects`는 물건 설정(옛 메카·소품 설정)이다 — 이름만 바뀌어 저장 위치는 그대로다.
 enum BookTab: String, CaseIterable, Identifiable {
-  case characters, worlds
-  case mecha, props
+  case characters, worlds, objects
   case story
   var id: Self { self }
 
@@ -17,8 +16,7 @@ enum BookTab: String, CaseIterable, Identifiable {
     switch self {
     case .characters: "캐릭터 설정"
     case .worlds: "미술 설정"
-    case .mecha: DesignKind.mecha.label
-    case .props: DesignKind.prop.label
+    case .objects: "물건 설정"
     case .story: "스토리"
     }
   }
@@ -28,20 +26,25 @@ enum BookTab: String, CaseIterable, Identifiable {
     switch self {
     case .characters: .character
     case .worlds: .world
-    case .mecha: .mecha
-    case .props: .prop
+    case .objects: .object
     case .story: .story
     }
   }
+}
 
-  /// 메카·소품 설정 탭에 놓이는 문서 종류(명세 8단계). 두 탭은 같은 틀을 쓴다.
-  var designKind: DesignKind? {
-    switch self {
-    case .mecha: .mecha
-    case .props: .prop
-    default: nil
-    }
+/// 「이 장소의 물건」 창(명세 8단계 「놓이는 곳」). 어디서 띄웠는지 알아야, 거기서 연 물건의 「‹」가 그곳으로 돌아온다.
+struct PlaceWindow: Identifiable, Equatable {
+  enum Origin: Equatable {
+    /// 미술 설정 탭의 카드를 길게 눌러.
+    case gallery
+    /// 미술 설정 편집 화면의 「⋯」에서.
+    case editor
   }
+
+  var worldID: String
+  var origin: Origin
+
+  var id: String { worldID }
 }
 
 /// 서재 → 책 → 편집 화면. 앱을 열면 서재가 나온다.
@@ -64,8 +67,8 @@ final class AppModel {
   /// 지금 책의 스케치들.
   private(set) var contents = BookContents()
   /// 책마다 담긴 스케치 수(서재 화면의 작은 글씨).
-  private(set) var counts:
-    [String: (characters: Int, worlds: Int, mecha: Int, props: Int, stories: Int)] = [:]
+  private(set) var counts: [String: (characters: Int, worlds: Int, objects: Int, stories: Int)] =
+    [:]
   private(set) var thumbnails: [SketchRef: (modified: Date, image: UIImage)] = [:]
   var message: String?
   /// 지금 책의 참고 그림(명세 6단계 「참고 스케치」). 뒤에서 읽기를 쥐고 있어 화면을 옮겨도 이어서 읽는다.
@@ -74,6 +77,12 @@ final class AppModel {
   let story = StoryModel()
   /// 여는 중인 장면 — 두 번 눌러 두 번 열지 않게.
   private(set) var opening: SketchRef?
+  /// 띄운 「이 장소의 물건」 창.
+  var placeWindow: PlaceWindow?
+  /// 물건 편집 화면의 「⋯ › 놓이는 곳」 창.
+  var showsPlaces = false
+  /// 「이 장소의 물건」 창에서 연 물건이면 그 창 — 편집 화면의 「‹」가 그 미술 설정으로 돌아간다.
+  private(set) var placeReturn: PlaceWindow?
   /// 「가져오기」 폴더를 비우는 중인지 — 앱이 앞으로 올 때마다 부르므로 겹치지 않게.
   @ObservationIgnored private var isImporting = false
   /// 준비되기 전에 들어온 「Folio로 열기」.
@@ -161,7 +170,7 @@ final class AppModel {
     return await saveLibrary(next) ? nil : "책을 고치지 못했습니다"
   }
 
-  /// 책과 그 안의 스케치(캐릭터·미술·메카·소품 설정, 장면)와 스토리를 모두 지운다. 교환 폴더에 추출한 파일은 건드리지 않는다.
+  /// 책과 그 안의 스케치(캐릭터·미술·물건 설정, 장면)와 스토리를 모두 지운다. 교환 폴더에 추출한 파일은 건드리지 않는다.
   func deleteBook(_ id: String) async {
     guard let book = library.book(id) else { return }
     var next = library
@@ -189,17 +198,14 @@ final class AppModel {
   }
 
   private func refreshCounts() async {
-    var result: [String: (Int, Int, Int, Int, Int)] = [:]
+    var result: [String: (Int, Int, Int, Int)] = [:]
     for book in library.books {
       let found = await store.contents(of: book)
       result[book.id] = (
-        found.characters.count, found.worlds.count, found.mecha.count, found.props.count,
-        found.scenes.count
+        found.characters.count, found.worlds.count, found.objects.count, found.scenes.count
       )
     }
-    counts = result.mapValues {
-      (characters: $0.0, worlds: $0.1, mecha: $0.2, props: $0.3, stories: $0.4)
-    }
+    counts = result.mapValues { (characters: $0.0, worlds: $0.1, objects: $0.2, stories: $0.3) }
   }
 
   // MARK: 책 안
@@ -209,18 +215,33 @@ final class AppModel {
     let found = await store.contents(of: book)
     guard currentBook?.id == book.id else { return }
     contents = found
-    await loadThumbnails(
-      found.characters + found.worlds + found.scenes + found.mecha + found.props)
+    await loadThumbnails(found.characters + found.worlds + found.scenes + found.objects)
   }
 
   func cards(_ tab: BookTab) -> [SketchCard] {
     switch tab {
     case .characters: contents.characters
     case .worlds: contents.worlds
-    case .mecha: contents.mecha
-    case .props: contents.props
+    case .objects: contents.objects
     case .story: []
     }
+  }
+
+  // MARK: 놓이는 곳 (명세 8단계)
+
+  /// 그 미술 설정에 놓인 물건(최근 고친 것이 먼저). 분류별 묶음은 화면이 짓는다.
+  func placedObjects(in worldID: String) -> [SketchCard] {
+    contents.objects.filter { $0.placeIDs.contains(worldID) }
+  }
+
+  func worldName(_ worldID: String) -> String? {
+    contents.worlds.first { $0.ref == .world(worldID) }?.name
+  }
+
+  /// 「이 장소의 물건」 창을 띄운다. 물건의 놓이는 곳을 편집 화면에서 막 고쳤을 수 있어 책을 다시 읽은 뒤에 띄운다.
+  func showPlacedObjects(_ worldID: String, from origin: PlaceWindow.Origin) async {
+    await refreshContents()
+    placeWindow = PlaceWindow(worldID: worldID, origin: origin)
   }
 
   // MARK: 스토리의 장면 (명세 7단계)
@@ -264,9 +285,11 @@ final class AppModel {
     opening = nil
   }
 
-  /// 편집 화면 왼쪽 위 「‹ 」의 이름: 포인트 상세에서 열었으면 그 포인트 제목, 아니면 책 이름.
+  /// 편집 화면 왼쪽 위 「‹ 」의 이름: 「이 장소의 물건」에서 연 물건이면 그 미술 설정 이름, 포인트 상세에서 열었으면 그 포인트
+  /// 제목, 아니면 책 이름.
   var editorBackTitle: String {
-    story.detailPoint?.title ?? currentBook?.title ?? "서재"
+    if let placeReturn, let name = worldName(placeReturn.worldID) { return name }
+    return story.detailPoint?.title ?? currentBook?.title ?? "서재"
   }
 
   /// 썸네일 파일만 읽는다. 썸네일이 생기기 전에 저장한 문서는 저장된 그림으로 한 번 만든다.
@@ -340,20 +363,24 @@ final class AppModel {
     return nil
   }
 
-  /// 메카·소품 설정(명세 8단계). 크기(가장 긴 변, m)로 3면도 기초선을 깐다 — 만든 뒤 「⋯ › 크기 바꾸기」로 바꾼다.
-  func createDesign(named name: String, kind: DesignKind, size: Double) async -> String? {
+  /// 물건 설정(명세 8단계). 크기(가장 긴 변, m)로 3면도 기초선을 깐다 — 만든 뒤 「⋯ › 분류 바꾸기 · 크기 바꾸기」로 바꾼다.
+  /// `window`: 「이 장소의 물건」 창의 「＋ 새 물건」 — 놓이는 곳을 그 미술 설정으로 정해 만들고, 「‹」가 그곳으로 돌아간다.
+  func createObject(
+    named name: String, category: ObjectCategory, size: Double, from window: PlaceWindow? = nil
+  ) async -> String? {
     guard let book = currentBook else { return nil }
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
-    let design = DesignDocument.new(name: name, kind: kind, size: size)
+    var design = DesignDocument.new(name: name, category: category, size: size)
+    if let window { design.setPlaced(true, in: window.worldID, bookWorldIDs: book.worldIDs) }
     var next = library
     next.addDesign(design.id, to: book.id)
-    guard await saveLibrary(next) else { return "\(kind.label)을 만들지 못했습니다" }
+    guard await saveLibrary(next) else { return "물건 설정을 만들지 못했습니다" }
     do {
       try await store.saveDesign(design, layers: [:])
     } catch {
-      return "\(kind.label)을 만들지 못했습니다: \(error.localizedDescription)"
+      return "물건 설정을 만들지 못했습니다: \(error.localizedDescription)"
     }
-    await open(.design(design.id))
+    await open(.design(design.id), returnTo: window)
     return nil
   }
 
@@ -406,8 +433,7 @@ final class AppModel {
     switch tab {
     case .characters: ""
     case .worlds: WorldDocument.defaultName(existing: contents.worlds.map(\.name))
-    case .mecha: DesignDocument.defaultName(kind: .mecha, existing: contents.mecha.map(\.name))
-    case .props: DesignDocument.defaultName(kind: .prop, existing: contents.props.map(\.name))
+    case .objects: DesignDocument.defaultName(existing: contents.objects.map(\.name))
     case .story: ""
     }
   }
@@ -487,18 +513,40 @@ final class AppModel {
 
   // MARK: 편집 화면
 
-  func open(_ ref: SketchRef) async {
+  /// `returnTo`: 「이 장소의 물건」 창에서 열었으면 그 창 — 「‹」가 그리로 돌아간다. 다른 길로 열면 지운다.
+  func open(_ ref: SketchRef, returnTo window: PlaceWindow? = nil) async {
     guard let editor else { return }
     let bookID = currentBook?.id
     guard await editor.open(ref) else {
       await refreshContents()
       return
     }
+    placeReturn = window
     route = .editor(bookID: bookID)
   }
 
-  /// 「‹ 책 이름」 — 저장을 마치고 책으로 돌아간다.
+  /// 「‹ 책 이름」 — 저장을 마치고 책으로 돌아간다. 「이 장소의 물건」에서 연 물건이면 그 미술 설정으로 돌아가 창을 다시 띄운다
+  /// (편집 화면에서 띄웠으면 그 미술 설정의 편집 화면, 탭의 카드에서 띄웠으면 미술 설정 탭).
   func closeEditor() async {
+    if let window = placeReturn, case .editor(.some(let id)) = route,
+      library.book(id)?.worldIDs.contains(window.worldID) == true
+    {
+      placeReturn = nil
+      switch window.origin {
+      case .editor:
+        await open(.world(window.worldID))
+        guard isEditing else { return }
+      case .gallery:
+        await editor?.close()
+        tab = .worlds
+        route = .book(id)
+      }
+      // 화면이 바뀌는 동안 창을 띄우면 뜨지 않는 일이 있어 전환이 끝난 뒤에 띄운다.
+      try? await Task.sleep(for: .milliseconds(350))
+      await showPlacedObjects(window.worldID, from: window.origin)
+      return
+    }
+    placeReturn = nil
     await editor?.close()
     if case .editor(.some(let id)) = route, library.book(id) != nil {
       route = .book(id)
@@ -628,8 +676,8 @@ final class AppModel {
       switch request.kind {
       case .character: await createCharacter(named: request.name)
       case .world: await createWorld(named: request.name, aspect: request.aspect)
-      case .mecha: await createDesign(named: request.name, kind: .mecha, size: request.size)
-      case .prop: await createDesign(named: request.name, kind: .prop, size: request.size)
+      case .object:
+        await createObject(named: request.name, category: request.category, size: request.size)
       case .story: await createStory(named: request.name, aspect: request.aspect, drawing: true)
       }
     if let failure { return failure }

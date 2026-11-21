@@ -15,6 +15,8 @@ struct FolioApp: App {
 struct RootView: View {
   @State private var app = AppModel()
   @Environment(\.scenePhase) private var scenePhase
+  /// 「이 장소의 물건」 창에서 고른 일 — 창이 다 닫힌 뒤에 한다. 창이 열린 채로 화면이 편집으로 바뀌지 않게.
+  @State private var placeAction: (window: PlaceWindow, action: PlaceAction)?
 
   var body: some View {
     ZStack {
@@ -35,12 +37,35 @@ struct RootView: View {
           if let editor = app.editor {
             EditorScreen(
               model: editor, references: app.references, backTitle: app.editorBackTitle,
-              onBack: { await app.closeEditor() }
+              onBack: { await app.closeEditor() },
+              places: PlaceLinks(
+                showPlaces: { app.showsPlaces = true },
+                showPlacedObjects: {
+                  guard let id = editor.world?.id else { return }
+                  Task { await app.showPlacedObjects(id, from: .editor) }
+                })
             )
             .transition(.opacity.combined(with: .scale(scale: 0.985)))
           }
         }
       }
+    }
+    // 물건과 미술 설정을 잇는 창(명세 8단계 「놓이는 곳」). 책과 편집 화면 어디서나 뜬다.
+    .sheet(
+      item: $app.placeWindow,
+      onDismiss: {
+        guard let (window, action) = placeAction else { return }
+        placeAction = nil
+        Task { await perform(action, from: window) }
+      }
+    ) { window in
+      PlacedObjectsSheet(app: app, window: window) { action in
+        placeAction = (window, action)
+        app.placeWindow = nil
+      }
+    }
+    .sheet(isPresented: $app.showsPlaces) {
+      if let editor = app.editor { PlacesSheet(app: app, editor: editor) }
     }
     .tint(Theme.text)
     .overlay(alignment: .bottom) {
@@ -62,6 +87,19 @@ struct RootView: View {
       if phase == .active { Task { await app.importIncoming() } }
       // 메모는 쓰는 동안 저장을 잠시 모은다 — 앱을 떠나기 전에 써 둔다.
       if phase == .background { Task { await app.story.flush() } }
+    }
+  }
+
+  private func perform(_ action: PlaceAction, from window: PlaceWindow) async {
+    switch action {
+    case .open(let ref):
+      await app.open(ref, returnTo: window)
+    case .create(let name, let category, let size):
+      if let error = await app.createObject(
+        named: name, category: category, size: size, from: window)
+      {
+        app.notify(error)
+      }
     }
   }
 }

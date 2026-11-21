@@ -1,9 +1,9 @@
 import FolioCore
 import SwiftUI
 
-/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 설정 · 미술 설정 · 메카 설정 · 소품 설정 · 스토리」, 스케치 탭마다 그 아래 작은 전환
-/// 「내 스케치 | 참고 스케치」(명세 6단계), 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다. 스토리 탭은 스토리를 짜고,
-/// 포인트를 누르면 화면 전체로 상세가 덮인다(명세 7단계).
+/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 설정 · 미술 설정 · 물건 설정 · 스토리」, 스케치 탭마다 그 아래 작은 전환
+/// 「내 스케치 | 참고 스케치」(명세 6단계), 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다. 물건 설정은 분류별로 묶고 위쪽 칩으로
+/// 거른다(명세 8단계). 스토리 탭은 스토리를 짜고, 포인트를 누르면 화면 전체로 상세가 덮인다(명세 7단계).
 struct BookView: View {
   @Bindable var app: AppModel
   @State private var creating: BookTab?
@@ -13,6 +13,8 @@ struct BookView: View {
   @State private var pending: SketchRef?
   /// 탭마다 참고 스케치를 보는지 — 탭을 오가도 탭마다 기억한다.
   @State private var showsReferences: Set<BookTab> = demoShowsReferences()
+  /// 물건 설정 탭의 칩 「전체 · 탈것·메카 · 무기·도구 · 배치 소품」.
+  @State private var objectFilter = demoObjectFilter()
 
   private var showingReferences: Bool { showsReferences.contains(app.tab) }
 
@@ -45,8 +47,9 @@ struct BookView: View {
     .animation(.easeOut(duration: 0.22), value: app.story.detailPointID)
     .modifier(StoryPrompts(app: app, story: app.story))
     .sheet(item: $creating) { tab in
-      NewSketchSheet(app: app, tab: tab)
+      NewSketchSheet(app: app, tab: tab, category: objectFilter.newCategory)
     }
+    .task { if demoNewSheet() { creating = app.tab } }
     .alert(
       renaming.map(renameTitle) ?? "",
       isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
@@ -84,13 +87,15 @@ struct BookView: View {
     GeometryReader { geo in
       ScrollView {
         let cards = app.cards(app.tab)
+        // 11인치 세로에서 세 줄, 13인치 세로에서 네 줄, 13인치 가로에서 다섯 줄.
+        let columns = max(2, Int((geo.size.width - 48 + 20) / 230))
         if cards.isEmpty {
           empty
             .frame(width: geo.size.width)
             .padding(.top, geo.size.height * 0.22)
+        } else if app.tab == .objects {
+          objectGallery(cards, columns: columns, width: geo.size.width)
         } else {
-          // 11인치 세로에서 세 줄, 13인치 세로에서 네 줄, 13인치 가로에서 다섯 줄.
-          let columns = max(2, Int((geo.size.width - 48 + 20) / 230))
           MasonryLayout(columns: columns, spacing: 20) {
             ForEach(cards) { card in
               cardView(card)
@@ -102,6 +107,39 @@ struct BookView: View {
         }
       }
       .scrollIndicators(.hidden)
+    }
+  }
+
+  /// 물건 설정: 분류별 묶음(탈것·메카 → 무기·도구 → 배치 소품), 묶음 안은 최근 고친 것이 먼저(명세 8단계).
+  @ViewBuilder
+  private func objectGallery(_ cards: [SketchCard], columns: Int, width: CGFloat) -> some View {
+    let groups = objectGroups(cards, filter: objectFilter) { $0.category ?? .placed }
+    if groups.isEmpty, case .category(let category) = objectFilter {
+      VStack(spacing: 12) {
+        Text("아직 \(withSubject(category.label)) 없습니다").font(.headline).foregroundStyle(Theme.text)
+        Button("새 \(category.label)") { creating = .objects }
+          .buttonStyle(PillButtonStyle(prominent: true))
+          .padding(.top, 8)
+      }
+      .frame(width: width)
+      .padding(.top, 120)
+    } else {
+      VStack(alignment: .leading, spacing: 28) {
+        ForEach(groups, id: \.category) { group in
+          VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+              Text(group.category.label).font(.title3.weight(.bold)).foregroundStyle(Theme.text)
+              Text("\(group.items.count)").font(.subheadline).foregroundStyle(Theme.tertiaryText)
+            }
+            MasonryLayout(columns: columns, spacing: 20) {
+              ForEach(group.items) { card in cardView(card) }
+            }
+          }
+        }
+      }
+      .padding(.horizontal, 24)
+      .padding(.top, 12)
+      .padding(.bottom, 40)
     }
   }
 
@@ -141,21 +179,26 @@ struct BookView: View {
     .padding(.vertical, 12)
   }
 
-  /// 「내 스케치 | 참고 스케치」.
+  /// 「내 스케치 | 참고 스케치」. 물건 설정의 내 스케치에서는 그 옆에 분류 칩.
   private var shelfPicker: some View {
-    Picker(
-      "\(app.tab.title) 보기",
-      selection: Binding(
-        get: { showingReferences },
-        set: { shows in
-          if shows { showsReferences.insert(app.tab) } else { showsReferences.remove(app.tab) }
-        })
-    ) {
-      Text("내 스케치").tag(false)
-      Text("참고 스케치").tag(true)
+    HStack(spacing: 16) {
+      Picker(
+        "\(app.tab.title) 보기",
+        selection: Binding(
+          get: { showingReferences },
+          set: { shows in
+            if shows { showsReferences.insert(app.tab) } else { showsReferences.remove(app.tab) }
+          })
+      ) {
+        Text("내 스케치").tag(false)
+        Text("참고 스케치").tag(true)
+      }
+      .pickerStyle(.segmented)
+      .fixedSize()
+      if app.tab == .objects, !showingReferences, !app.contents.objects.isEmpty {
+        ObjectFilterChips(selection: $objectFilter)
+      }
     }
-    .pickerStyle(.segmented)
-    .fixedSize()
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 24)
     .padding(.bottom, 4)
@@ -204,7 +247,7 @@ struct BookView: View {
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Text(card.name).font(.footnote).foregroundStyle(Theme.secondaryText).lineLimit(1)
-        if let detail = card.detail {
+        if let detail = card.detail ?? placedLine(card) {
           Text(detail).font(.caption2).foregroundStyle(Theme.tertiaryText).lineLimit(1)
         }
       }
@@ -215,6 +258,11 @@ struct BookView: View {
       Button("이름 바꾸기", systemImage: "pencil") {
         renameText = card.name
         renaming = card
+      }
+      if case .world(let id) = card.ref {
+        Button("이 장소의 물건", systemImage: "shippingbox") {
+          Task { await app.showPlacedObjects(id, from: .gallery) }
+        }
       }
       Button("삭제", systemImage: "trash", role: .destructive) { deleting = card }
     }
@@ -232,21 +280,32 @@ struct BookView: View {
     }
   }
 
+  /// 미술 설정 카드 아래 「물건 N」 — 놓인 물건이 있을 때만(명세 8단계 「놓이는 곳」).
+  private func placedLine(_ card: SketchCard) -> String? {
+    guard case .world(let id) = card.ref else { return nil }
+    let count = app.placedObjects(in: id).count
+    return count > 0 ? "물건 \(count)" : nil
+  }
+
   private func renameTitle(_ card: SketchCard) -> String {
     switch card.ref {
     case .character: "캐릭터 이름"
     case .scene: "장면 스케치 이름"
     case .world: "미술 설정 이름"
-    case .design: "\(app.tab.title) 이름"
+    case .design: "물건 설정 이름"
     }
   }
 
   private var deleteMessage: String {
     guard let card = deleting else { return "" }
-    if case .character = card.ref {
+    switch card.ref {
+    case .character:
       return "설정화가 지워지고 되돌릴 수 없습니다. 장면 스케치와 교환 폴더에 추출한 파일은 남습니다."
+    case .world(let id) where !app.placedObjects(in: id).isEmpty:
+      return "그린 그림도 함께 지워지고 되돌릴 수 없습니다. 이 장소에 놓인 물건은 그대로 남고 연결만 빠집니다."
+    default:
+      return "그린 그림도 함께 지워지고 되돌릴 수 없습니다."
     }
-    return "그린 그림도 함께 지워지고 되돌릴 수 없습니다."
   }
 
   // MARK: 빈 탭
@@ -269,8 +328,8 @@ struct BookView: View {
     switch tab {
     case .characters: "정면·옆·뒤 설정화 틀(기초선)을 깔고 그 위에 그립니다."
     case .worlds: "기본 세계를 걷거나 돌며 구도를 찾고, 그 시점의 선을 깔아 건물·거리·방·자연 같은 장소를 그립니다."
-    case .mecha: "열차·증기선·드론 같은 탈것과 기계를 정면·옆·위 3면도에 그립니다. 모눈과 크기 비교 사람을 깔아 줍니다."
-    case .props: "손에 들거나 건물 옆·옥상에 놓이는 물건을 정면·옆·위 3면도에 그립니다. 모눈과 크기 비교 사람(작은 것은 손)을 깔아 줍니다."
+    case .objects:
+      "탈것·메카, 손에 드는 무기·도구, 장소에 놓이는 소품을 정면·옆·위 3면도에 그립니다. 모눈과 크기 비교 사람(작은 것은 손)을 깔아 줍니다."
     case .story: ""
     }
   }
@@ -315,7 +374,7 @@ struct MasonryLayout: Layout {
   }
 }
 
-/// 「새로 만들기」 창. 캐릭터는 이름, 미술 설정은 이름·화면 비율·기본 세계, 메카·소품 설정은 이름·크기.
+/// 「새로 만들기」 창. 캐릭터는 이름, 미술 설정은 이름·화면 비율·기본 세계, 물건 설정은 이름·분류·크기.
 /// 장면은 스토리의 포인트 상세에서 화면 비율만 골라 만든다(명세 7단계 「포인트 상세」).
 struct NewSketchSheet: View {
   @Bindable var app: AppModel
@@ -323,11 +382,19 @@ struct NewSketchSheet: View {
   @State private var name = ""
   @State private var aspect: FrameAspect = .wide
   @State private var worldID = World.builtIn[0].id
-  /// 메카·소품 설정의 크기(가장 긴 변, m).
+  /// 물건 설정의 분류와 크기(가장 긴 변, m). 크기를 고르기 전에는 분류의 처음 크기다.
+  @State private var category: ObjectCategory
   @State private var size: Double?
   @State private var error: String?
   @State private var working = false
   @Environment(\.dismiss) private var dismiss
+
+  /// `category`: 처음 골라 둘 분류(물건 설정 탭의 칩).
+  init(app: AppModel, tab: BookTab, category: ObjectCategory = .vehicle) {
+    self.app = app
+    self.tab = tab
+    _category = State(initialValue: category)
+  }
 
   var body: some View {
     // 미술 설정은 기본 세계 그림까지 있어 11인치 세로에서 창보다 길 수 있다 — 넘치면 스크롤한다.
@@ -342,8 +409,8 @@ struct NewSketchSheet: View {
     VStack(alignment: .leading, spacing: 22) {
       Text("새 \(tab.title)").font(.title2.weight(.bold)).foregroundStyle(Theme.text)
       field
-      if let kind = tab.designKind {
-        sizePicker(kind)
+      if tab == .objects {
+        ObjectFields(category: $category, size: $size)
       } else if tab != .characters {
         aspectPicker
       }
@@ -429,31 +496,18 @@ struct NewSketchSheet: View {
     }
   }
 
-  /// 가장 긴 변. 처음 값은 메카 10 m, 소품 1 m(명세 8단계).
-  private func sizePicker(_ kind: DesignKind) -> some View {
-    let current = size ?? kind.defaultSize
-    return VStack(alignment: .leading, spacing: 10) {
-      Text("크기 (가장 긴 변)").font(.subheadline).foregroundStyle(Theme.secondaryText)
-      DesignSizeCapsules(selection: Binding(get: { current }, set: { size = $0 }))
-      Text("고른 크기가 칸 폭의 약 80%를 채우게 모눈과 크기 비교 사람을 깝니다. 만든 뒤 「⋯ › 크기 바꾸기」로 바꿔도 그린 그림은 그대로입니다.")
-        .font(.caption).foregroundStyle(Theme.tertiaryText)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-  }
-
   private func create() {
     guard canCreate, !working else { return }
     working = true
-    let (name, aspect, worldID) = (name, aspect, worldID)
-    let size = size ?? tab.designKind?.defaultSize ?? 1
+    let (name, aspect, worldID, category) = (name, aspect, worldID, category)
+    let size = size ?? category.defaultSize
     Task {
       let failure: String? =
         switch tab {
         case .characters: await app.createCharacter(named: name)
         case .worlds:
           await app.createWorld(named: name, aspect: aspect, world: World.named(worldID))
-        case .mecha: await app.createDesign(named: name, kind: .mecha, size: size)
-        case .props: await app.createDesign(named: name, kind: .prop, size: size)
+        case .objects: await app.createObject(named: name, category: category, size: size)
         case .story: nil
         }
       working = false

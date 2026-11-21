@@ -27,7 +27,7 @@ final class EditorModel {
   private(set) var scene: SceneDocument?
   /// 열린 미술 설정(옛 세계관 스케치).
   private(set) var world: WorldDocument?
-  /// 열린 메카·소품 설정(명세 8단계). 상태 전환 없이 그리기만 한다.
+  /// 열린 물건 설정(명세 8단계). 상태 전환 없이 그리기만 한다.
   private(set) var design: DesignDocument?
   /// 세계관 스케치의 구도 상태(3D 보기와 아래 막대가 쓴다). `WorldEditing.swift`.
   var worldFraming: WorldFramingModel?
@@ -125,7 +125,7 @@ final class EditorModel {
     await updateTip()
   }
 
-  /// 캔버스에 열린 문서 — 장면·미술·메카·소품 설정이 열려 있으면 그것, 아니면 설정화.
+  /// 캔버스에 열린 문서 — 장면·미술·물건 설정이 열려 있으면 그것, 아니면 설정화.
   var page: any LayeredDocument {
     get {
       if let scene { return scene }
@@ -265,7 +265,7 @@ final class EditorModel {
   @discardableResult
   private func showDesign(_ id: String) async -> Bool {
     guard let loaded = await store.loadDesign(id) else {
-      message = "메카·소품 설정을 열지 못했습니다"
+      message = "물건 설정을 열지 못했습니다"
       return false
     }
     guard resetCanvas(width: Format.canvasWidth, height: Format.canvasHeight) else { return false }
@@ -578,6 +578,22 @@ final class EditorModel {
     document.size = size
     design = document
     refreshGuide()
+    documentChanged()
+  }
+
+  /// 「⋯ › 분류 바꾸기」(명세 8단계). 기초선·그림은 그대로다.
+  func setDesignCategory(_ category: ObjectCategory) {
+    guard design != nil, design?.category != category else { return }
+    design?.category = category
+    documentChanged()
+  }
+
+  /// 「⋯ › 놓이는 곳」에서 미술 설정 하나를 켜고 끈다(명세 8단계).
+  func setDesignPlaced(_ placed: Bool, in worldID: String, bookWorldIDs: [String]) {
+    guard var document = design else { return }
+    document.setPlaced(placed, in: worldID, bookWorldIDs: bookWorldIDs)
+    guard document != design else { return }
+    design = document
     documentChanged()
   }
 
@@ -1385,7 +1401,7 @@ final class EditorModel {
     }
   }
 
-  /// 메카·소품 설정: 칸별 투명 PNG 세 장(`front.png` · `side.png` · `top.png`)을 공유 시트로 내보낸다(명세 8단계).
+  /// 물건 설정: 칸별 투명 PNG 세 장(`front.png` · `side.png` · `top.png`)을 공유 시트로 내보낸다(명세 8단계).
   /// 교환 폴더(fantasia와의 약속)에는 쓰지 않는다. 기초선은 넣지 않는다.
   private func shareDesign() async {
     guard let design else { return }
