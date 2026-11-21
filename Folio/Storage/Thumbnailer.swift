@@ -17,6 +17,8 @@ nonisolated enum Thumbnailer {
   enum Guide: Sendable {
     case sheet(ProportionSet)
     case scene(SceneSettings, ProportionSet)
+    /// 따라 그리기 장면(명세 9단계): 구도선만.
+    case tracingScene(SceneSettings)
     case world(WorldDocument)
     case design(DesignDocument)
 
@@ -24,14 +26,14 @@ nonisolated enum Thumbnailer {
     var isSheet: Bool {
       switch self {
       case .sheet, .design: true
-      case .scene, .world: false
+      case .scene, .tracingScene, .world: false
       }
     }
 
     var canvasSize: (width: Int, height: Int) {
       switch self {
       case .sheet, .design: (Format.canvasWidth, Format.canvasHeight)
-      case .scene(let settings, _): settings.aspect.canvasSize
+      case .scene(let settings, _), .tracingScene(let settings): settings.aspect.canvasSize
       case .world(let world): world.canvasSize
       }
     }
@@ -75,6 +77,8 @@ nonisolated enum Thumbnailer {
         image.rgba, image.width, image.height, crop: scaled(rect, scale),
         size: Thumbnail.fittedSize(width: rect.width, height: rect.height),
         opacity: Thumbnail.guideOpacity)
+    case .tracingScene(let settings):
+      image = SceneGuideImage.render(tracingSceneGuide(settings), scale: scale)
     case .scene(let settings, let proportions):
       var guideImage = SceneGuideImage.render(
         sceneGuide(settings, proportions: proportions), scale: scale)

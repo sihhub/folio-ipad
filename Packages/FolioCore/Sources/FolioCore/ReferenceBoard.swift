@@ -609,9 +609,10 @@ extension WorldDocument {
     reference = guide
   }
 
-  /// 깔 원근 격자: 3D 세계로 구도를 잡은 문서는 없고(3D 선이 원근을 그린다), 아니면 저장한 격자나 처음 격자.
+  /// 깔 원근 격자: 3D 세계로 구도를 잡은 문서와 따라 그리기 문서는 없고(3D 선이 원근을 그리거나, 따라 그릴 그림이 구도다),
+  /// 아니면 저장한 격자나 처음 격자.
   public var resolvedPerspective: PerspectiveGrid? {
-    blockWorld == nil ? perspective ?? .standard : nil
+    blockWorld == nil && !isTracing ? perspective ?? .standard : nil
   }
 }
 

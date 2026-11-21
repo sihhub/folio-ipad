@@ -130,6 +130,7 @@ public struct DesignDocument: Codable, Equatable, Identifiable, LayeredDocument 
   public var activeLayerID: UUID
   public var guideVisible: Bool
   public var guideOpacity: Double
+  public var pictureView: PictureView?
 
   public init(
     id: String, name: String, category: ObjectCategory, size: Double, placeIDs: [String] = [],
@@ -159,7 +160,7 @@ public struct DesignDocument: Codable, Equatable, Identifiable, LayeredDocument 
   private enum CodingKeys: String, CodingKey {
     case id, name
     case category = "kind"
-    case size, placeIDs, layers, activeLayerID, guideVisible, guideOpacity
+    case size, placeIDs, layers, activeLayerID, guideVisible, guideOpacity, pictureView
   }
 
   /// 옛 메카·소품 문서(`placeIDs` 없음)도 읽는다. 분류 값을 모르면(앞으로 생길 값) 배치 소품으로 읽는다 — 분류 하나 때문에
@@ -175,6 +176,7 @@ public struct DesignDocument: Codable, Equatable, Identifiable, LayeredDocument 
     activeLayerID = try c.decode(UUID.self, forKey: .activeLayerID)
     guideVisible = try c.decodeIfPresent(Bool.self, forKey: .guideVisible) ?? true
     guideOpacity = try c.decodeIfPresent(Double.self, forKey: .guideOpacity) ?? 1
+    pictureView = try? c.decodeIfPresent(PictureView.self, forKey: .pictureView)
   }
 
   public var canvasSize: (width: Int, height: Int) { (Format.canvasWidth, Format.canvasHeight) }

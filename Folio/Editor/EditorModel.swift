@@ -78,6 +78,8 @@ final class EditorModel {
   @ObservationIgnored private var live: LiveStroke?
   @ObservationIgnored private var settleTask: Task<Void, Never>?
   @ObservationIgnored private var dirtyLayers: Set<UUID> = []
+  /// 원본 파일을 (다시) 써야 하는 그림 레이어 — 넣을 때와, 지운 그림 레이어를 되살릴 때. 원본은 바뀌지 않으므로 그때만 쓴다.
+  @ObservationIgnored private var dirtyOriginals: Set<UUID> = []
   @ObservationIgnored private var documentDirty = false
   @ObservationIgnored private var saveTask: Task<Void, Never>?
   @ObservationIgnored private var brushSaveTask: Task<Void, Never>?
@@ -158,7 +160,16 @@ final class EditorModel {
   var content: Renderer.Content {
     Renderer.Content(
       layers: page.layers, guideVisible: page.guideVisible, guideOpacity: page.guideOpacity,
-      underlayVisible: underlay?.isVisible ?? false, underlayOpacity: underlay?.opacity ?? 1)
+      underlayVisible: underlay?.isVisible ?? false, underlayOpacity: underlay?.opacity ?? 1,
+      view: pictureView)
+  }
+
+  /// 열린 문서를 저장소에서 가리키는 값.
+  var pageRef: SketchRef {
+    if let scene { return .scene(scene.id) }
+    if let world { return .world(world.id) }
+    if let design { return .design(design.id) }
+    return .character(character.id)
   }
 
   var activeLayer: LayerInfo? { page.layers.first { $0.id == page.activeLayerID } }
@@ -170,6 +181,7 @@ final class EditorModel {
   /// 이전 문서의 텍스처와 되돌리기 기록을 먼저 놓고 새 크기로 바꾼다.
   private func resetCanvas(width: Int, height: Int) -> Bool {
     dirtyLayers.removeAll()
+    dirtyOriginals.removeAll()
     history.removeAll()
     settleTask?.cancel()
     live = nil
@@ -216,6 +228,7 @@ final class EditorModel {
       try? renderer.setLayer(layer.id, image: loaded?.1[layer.id].flatMap(PNG.decode))
     }
     documentDirty = loaded == nil
+    await showPictures(for: .character(id))
     didOpenPage()
   }
 
@@ -226,7 +239,8 @@ final class EditorModel {
       return false
     }
     // 처음 여는 새 장면과 카메라 값이 들어오기 전 장면은 빠른 구도로 카메라를 잡아 둔다 — 손동작이 그 값에서 시작한다.
-    let filledCamera = loaded.0.fillCamera()
+    // 따라 그리기 장면은 카메라를 두지 않는다(명세 9단계).
+    let filledCamera = !loaded.0.isTracing && loaded.0.fillCamera()
     let size = loaded.0.canvasSize
     guard resetCanvas(width: size.width, height: size.height) else { return false }
     scene = loaded.0
@@ -237,6 +251,7 @@ final class EditorModel {
     }
     await showUnderlay(loaded.0.underlay, for: .scene(id))
     documentDirty = filledCamera
+    await showPictures(for: .scene(id))
     didOpenPage()
     return true
   }
@@ -258,6 +273,7 @@ final class EditorModel {
     }
     await showUnderlay(loaded.0.underlay, for: .world(id))
     documentDirty = false
+    await showPictures(for: .world(id))
     didOpenPage()
     return true
   }
@@ -276,8 +292,36 @@ final class EditorModel {
       try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
     }
     documentDirty = false
+    await showPictures(for: .design(id))
     didOpenPage()
     return true
+  }
+
+  /// 그림 레이어의 원본·펜슬 자리를 올린다(명세 9단계). 파일이 없거나 맞지 않는 레이어는 보통 레이어로 연다 — 레이어 그림은
+  /// 그대로 보이고, 세 가지 보기에만 들지 않는다.
+  private func showPictures(for ref: SketchRef) async {
+    let layers = page.layers
+    guard layers.contains(where: \.isPicture) else { return }
+    let files = await store.loadPictures(ref, layers: layers)
+    let decoded = await Task.detached(priority: .userInitiated) {
+      layers.compactMap { layer -> (UUID, PictureOriginal, [UInt8], [UInt8])? in
+        guard let rect = layer.original, let file = files[layer.id],
+          let original = PNG.rgba(file.original, width: rect.width, height: rect.height),
+          let pencil = file.pencil.flatMap({ PNG.gray($0, width: rect.width, height: rect.height) })
+        else { return nil }
+        return (layer.id, rect, original, pencil)
+      }
+    }.value
+    var shown = Set<UUID>()
+    for (id, rect, original, pencil) in decoded
+    where (try? renderer.setPicture(id, rect: rect, original: original, pencil: pencil)) != nil {
+      shown.insert(id)
+    }
+    for i in page.layers.indices
+    where page.layers[i].isPicture && !shown.contains(page.layers[i].id) {
+      page.layers[i].original = nil
+      documentDirty = true
+    }
   }
 
   /// 문서를 바꾸는 동안에는 그리기를 막는다 — 저장한 뒤에 찍힌 획이 텍스처와 함께 사라지지 않게.
@@ -351,7 +395,7 @@ final class EditorModel {
   // MARK: 장면 카메라 (명세 「구도 잡기와 그리기」)
 
   /// 구도 잡기 상태의 장면이 열려 있는지. 이때 캔버스 위 손동작은 카메라를 움직이고 그림은 그려지지 않는다.
-  var isFramingScene: Bool { scene?.mode == .framing }
+  var isFramingScene: Bool { scene?.mode == .framing && scene?.isTracing != true }
 
   /// 지금 카메라 — 끄는 중이면 끄는 값.
   var sceneCamera: SceneCameraState? {
@@ -553,7 +597,9 @@ final class EditorModel {
   }
 
   func refreshGuide() {
-    if let scene {
+    if let scene, scene.isTracing {
+      requestGuide(.tracingScene(scene.settings))
+    } else if let scene {
       var settings = scene.settings
       if let liveCamera { settings.camera = liveCamera }
       requestGuide(.scene(settings, scene.proportions, preview: false))
@@ -610,6 +656,8 @@ final class EditorModel {
     /// `preview`면 끄는 동안 깔 작은 그림.
     case sheet(ProportionSet, preview: Bool)
     case scene(SceneSettings, ProportionSet, preview: Bool)
+    /// 따라 그리기 장면(명세 9단계): 구도선만.
+    case tracingScene(SceneSettings)
     case world(WorldDocument)
     case design(DesignDocument)
 
@@ -619,7 +667,7 @@ final class EditorModel {
     nonisolated var isPreview: Bool {
       switch self {
       case .sheet(_, let preview), .scene(_, _, let preview): preview
-      case .world, .design: false
+      case .tracingScene, .world, .design: false
       }
     }
 
@@ -635,6 +683,8 @@ final class EditorModel {
         ReferenceGuideImage.overlay(
           settings.reference, canvas: settings.aspect.canvasSize, on: &image)
         return image
+      case .tracingScene(let settings):
+        return SceneGuideImage.render(tracingSceneGuide(settings))
       case .world(let world):
         var image = WorldGuideImage.render(world)
         PerspectiveGridImage.overlay(
@@ -1033,6 +1083,7 @@ final class EditorModel {
     page.layers.remove(at: index)
     if taken.wasActive { page.activeLayerID = page.layers[max(0, index - 1)].id }
     dirtyLayers.remove(id)
+    dirtyOriginals.remove(id)
     documentDirty = true
     return taken
   }
@@ -1043,10 +1094,14 @@ final class EditorModel {
     guard !page.layers.contains(where: { $0.id == id }) else { return slot }
     let attached = slot.pixels.map { renderer.attachLayer(id, $0) } ?? false
     if !attached { try? renderer.setLayer(id, image: nil) }
-    page.layers.insert(slot.info, at: min(max(slot.index, 0), page.layers.count))
+    var info = slot.info
+    // 원본을 되살리지 못했으면 보통 레이어로 넣는다 — 원본 없는 그림 레이어가 남지 않게.
+    if info.isPicture, !renderer.isPicture(id) { info.original = nil }
+    page.layers.insert(info, at: min(max(slot.index, 0), page.layers.count))
     if slot.wasActive { page.activeLayerID = id }
-    // 지운 뒤 저장했다면 그 PNG 파일도 지워졌으므로 다시 쓴다.
+    // 지운 뒤 저장했다면 그 PNG 파일(그림 레이어면 원본·펜슬 자리까지)도 지워졌으므로 다시 쓴다.
     dirtyLayers.insert(id)
+    if info.isPicture { dirtyOriginals.insert(id) }
     documentDirty = true
     var placed = slot
     placed.pixels = nil
@@ -1096,9 +1151,12 @@ final class EditorModel {
   }
 
   /// 그림을 구운 레이어(캔버스 크기 RGBA)를 지금 레이어 바로 위에 `name`으로 넣고 고른다(명세 9단계 「놓기」).
+  /// `original`(그림이 놓인 사각형만 잘라 낸 것)을 주면 그림 레이어로 넣는다 — 원본과 펜슬 자리를 함께 기억한다.
   /// 되돌리기 한 칸 — 레이어 추가와 같은 칸이라 되돌리면 텍스처째 빼 두었다가 다시 하기에 그대로 넣는다. 넣지 못하면 false.
   @discardableResult
-  func insertLayer(named name: String, rgba: [UInt8]) -> Bool {
+  func insertLayer(
+    named name: String, rgba: [UInt8], original: (rect: PictureOriginal, rgba: [UInt8])? = nil
+  ) -> Bool {
     settleStroke()
     var layer = page.addLayer()
     guard let index = page.layers.firstIndex(where: { $0.id == layer.id }) else { return false }
@@ -1107,6 +1165,13 @@ final class EditorModel {
     } catch {
       page.removeLayer(layer.id)
       return false
+    }
+    if let original,
+      (try? renderer.setPicture(
+        layer.id, rect: original.rect, original: original.rgba, pencil: nil)) != nil
+    {
+      layer.original = original.rect
+      dirtyOriginals.insert(layer.id)
     }
     layer.name = name
     page.layers[index] = layer
@@ -1274,18 +1339,33 @@ final class EditorModel {
     let characterSnapshot = character
     var layers: [UUID: [UInt8]] = [:]
     for id in dirtyLayers { layers[id] = renderer.layerBytes(id) }
+    // 그림 레이어는 펜슬 자리를 레이어와 함께, 원본은 처음 한 번만 쓴다(명세 9단계).
+    var pictures: [UUID: PictureFiles] = [:]
+    for layer in page.layers where dirtyLayers.contains(layer.id) {
+      guard let rect = layer.original, renderer.isPicture(layer.id) else { continue }
+      pictures[layer.id] = PictureFiles(
+        rect: rect,
+        original: dirtyOriginals.contains(layer.id) ? renderer.originalBytes(layer.id) : nil,
+        pencil: renderer.pencilBytes(layer.id))
+    }
+    let originals = dirtyOriginals
     let thumbnail = thumbnailInput()
     dirtyLayers.removeAll()
+    dirtyOriginals.removeAll()
     documentDirty = false
     do {
       if let sceneSnapshot {
-        try await store.saveScene(sceneSnapshot, layers: layers, thumbnail: thumbnail)
+        try await store.saveScene(
+          sceneSnapshot, layers: layers, pictures: pictures, thumbnail: thumbnail)
       } else if let worldSnapshot {
-        try await store.saveWorld(worldSnapshot, layers: layers, thumbnail: thumbnail)
+        try await store.saveWorld(
+          worldSnapshot, layers: layers, pictures: pictures, thumbnail: thumbnail)
       } else if let designSnapshot {
-        try await store.saveDesign(designSnapshot, layers: layers, thumbnail: thumbnail)
+        try await store.saveDesign(
+          designSnapshot, layers: layers, pictures: pictures, thumbnail: thumbnail)
       } else {
-        try await store.save(characterSnapshot, layers: layers, thumbnail: thumbnail)
+        try await store.save(
+          characterSnapshot, layers: layers, pictures: pictures, thumbnail: thumbnail)
       }
     } catch {
       message = "저장하지 못했습니다: \(error.localizedDescription)"
@@ -1296,6 +1376,7 @@ final class EditorModel {
         designSnapshot?.id == design?.id, characterSnapshot.id == character.id
       {
         dirtyLayers.formUnion(layers.keys)
+        dirtyOriginals.formUnion(originals)
         documentDirty = true
       }
     }
@@ -1304,7 +1385,9 @@ final class EditorModel {
   /// 갤러리 썸네일 재료: 보이는 그림 레이어를 줄여 합친 것과, 그림이 없을 때 옅게 깔 가이드.
   private func thumbnailInput() -> Thumbnailer.Input {
     let guide: Thumbnailer.Guide
-    if let scene {
+    if let scene, scene.isTracing {
+      guide = .tracingScene(scene.settings)
+    } else if let scene {
       guide = .scene(scene.settings, scene.proportions)
     } else if let world {
       guide = .world(world)
@@ -1358,7 +1441,9 @@ final class EditorModel {
   /// 칸별 PNG와 `proportions.json`(명세 3단계)을 `<교환 폴더>/<id>/`에 쓴다.
   func exportPanels(to folder: URL) async throws -> [String] {
     await saveNow()
-    guard isSheet, let flat = renderer.flattenedBytes(layers: character.layers) else {
+    // ②·③ 보기면 그림 레이어는 펜슬 자리만 넣는다(명세 9단계 「추출」). 파일 크기·형식은 그대로다.
+    guard isSheet, let flat = renderer.flattenedBytes(layers: character.layers, view: pictureView)
+    else {
       throw CocoaError(.fileWriteUnknown)
     }
     let id = character.id
@@ -1408,7 +1493,7 @@ final class EditorModel {
     settleStroke()
     isExporting = true
     defer { isExporting = false }
-    guard let flat = renderer.flattenedBytes(layers: design.layers),
+    guard let flat = renderer.flattenedBytes(layers: design.layers, view: pictureView),
       flat.count == Format.canvasWidth * Format.canvasHeight * 4
     else {
       message = "추출하지 못했습니다"
@@ -1448,7 +1533,10 @@ final class EditorModel {
 
   /// 보이는 그림 레이어만 합친다. 구도 가이드·구도선은 넣지 않는다.
   private func scenePNG() async -> Data? {
-    guard !isSheet, let flat = renderer.flattenedBytes(layers: page.layers) else { return nil }
+    guard !isSheet, let flat = renderer.flattenedBytes(layers: page.layers, view: pictureView)
+    else {
+      return nil
+    }
     let (width, height) = (Int(renderer.canvasSize.width), Int(renderer.canvasSize.height))
     guard flat.count == width * height * 4 else { return nil }
     return await Task.detached(priority: .userInitiated) {

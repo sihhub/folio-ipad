@@ -61,6 +61,11 @@
 #                                          move · duplicate(그림 가운데를 둘러 떼어 옆으로 옮긴 놓기 상태) · moved · duplicated(그리고 「놓기」).
 #   -demoHelperCheck                       -demoHelper 뒤에 되돌리기 한 번·다시 하기 한 번으로 맞게 돌아가는지 확인해 준비 신호에 적는다.
 #   -demoRemoveSketch <스케치 이름>          -demoTab 탭에서 그 이름의 스케치를 지운다(시연이 만든 스케치 정리, 캐릭터면 서재 밖 폴더도).
+#   그림 레이어와 세 가지 보기(명세 9단계). -demoDraw(-demoPlace)나 -demoSketch로 연 스케치에서:
+#   -demoPictureMarks                      골라진 그림 레이어에 붓 · 지우개 · 지운 자리 붓 · 대칭 획을 긋고, 새 레이어에도 긋는다.
+#   -demoPictureView edited|pencil|original  보기를 고친 그림 · 내 펜슬만 · 원본+내 펜슬로 바꾼다(문서에 저장된다).
+#   -demoPictureCheck                      되돌리기 · 다시 하기에 펜슬 자리가 같이 도는지, ② 추출이 CPU 합성과 같은지, 저장하고 다시 열어도
+#                                          같은지 준비 신호에 적는다. 추출 PNG는 Documents/DemoExport/PictureExport/.
 #   물건 설정(명세 8단계). 분류는 vehicle|tool|placed(옛 mecha·prop, 「탈것·메카」 같은 한국어 이름도 받는다):
 #   -demoObjectFilter <분류>               물건 설정 탭의 칩으로 그 분류만 거른다.
 #   -demoNewSheet                          지금 탭의 「새로 만들기」 창을 띄운다(물건 설정은 칩의 분류가 처음 값).

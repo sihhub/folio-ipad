@@ -29,6 +29,7 @@ let shaderSource = """
     int predicted;   // 1이면 예측 버퍼도 얹는다
     float4 clipRect;  // 칠할 영역 마스크가 놓인 캔버스 px(x, y, 폭, 높이). 폭이 0이면 자르지 않는다.
     float4 holeRect;  // 떼어 낸 자리 마스크(옮기기). 폭이 0이면 없다.
+    float4 pencilRect;  // 보기 ②·③: 그림 레이어의 펜슬 자리(원본 사각형) 캔버스 px. 폭이 0이면 레이어 그대로.
   };
 
   struct QuadOut {
@@ -65,11 +66,24 @@ let shaderSource = """
                                 texture2d<float> prediction [[texture(2)]],
                                 texture2d<float> clip [[texture(3)]],
                                 texture2d<float> hole [[texture(4)]],
+                                texture2d<float> pencil [[texture(5)]],
+                                texture2d<float> original [[texture(6)]],
                                 sampler s [[sampler(0)]], sampler m [[sampler(1)]],
                                 constant LayerStyle &style [[buffer(0)]]) {
     float4 c = layer.sample(s, in.uv);
+    // 보기 ②·③(명세 9단계): 원본 사각형 안에서는 펜슬 자리(펜슬이 놓은 알파)와 원본을 함께 읽는다. 사각형 밖은 모두 펜슬이다.
+    bool pencilOnly = style.pencilRect.z > 0;
+    float2 q = (in.canvas - style.pencilRect.xy) / max(style.pencilRect.zw, float2(1));
+    bool marked = pencilOnly && all(q >= 0) && all(q <= 1);
+    // 밉맵을 고르는 미분이 갈림길 안에서 틀어지지 않게 늘 읽고 나서 고른다.
+    float p = pencil.sample(s, q).r;
+    float4 o = original.sample(s, q);
     // 옮기는 동안 떼어 낸 자리는 화면에서만 비운다 — 레이어는 「놓기」 때 한 번에 고친다.
-    if (style.holeRect.z > 0) c *= 1 - maskAt(hole, m, style.holeRect, in.canvas);
+    if (style.holeRect.z > 0) {
+      float keep = 1 - maskAt(hole, m, style.holeRect, in.canvas);
+      c *= keep;
+      p *= keep;
+    }
     if (style.strokeMode != 0) {
       float a = stroke.sample(s, in.uv).r;
       // 점이 획 버퍼에 쌓이는 식(1 - (1 - a)(1 - b))과 같게 겹친다 — 예측분이 진짜 입력으로 바뀔 때 모양이 튀지 않게.
@@ -78,6 +92,15 @@ let shaderSource = """
       // 칠할 영역(명세 10단계): 그리는 중에도 합칠 때와 같은 모양으로 잘려 보인다.
       if (style.clipRect.z > 0) a *= maskAt(clip, m, style.clipRect, in.canvas);
       c = style.strokeMode == 1 ? float4(style.strokeColor.rgb * a, a) + c * (1 - a) : c * (1 - a);
+      // 펜슬 자리도 합칠 때(`pencilCommitFragment`)와 같은 식으로 — 그리는 중에도 ②에 그대로 보인다.
+      p = style.strokeMode == 1 ? a + p * (1 - a) : p * (1 - a);
+    }
+    // 그림 레이어 픽셀은 늘 「펜슬이 놓은 것 + 원본 × 남은 비율」이다. 펜슬 알파로 남은 비율을 알아 원본을 빼면 펜슬 색만 남는다
+    // (FolioCore `PencilMarks.pencilOnly`와 같은 식).
+    if (marked) {
+      float remaining = o.a > 0.002 ? clamp((c.a - p) / o.a, 0.0, 1.0) : 0.0;
+      c = max(c - o * remaining, float4(0));
+      c.rgb = min(c.rgb, float3(c.a));
     }
     return c * style.opacity;
   }
@@ -94,6 +117,34 @@ let shaderSource = """
       a *= inside ? clip.read(uint2(q)).r : 0;
     }
     return float4(style.strokeColor.rgb * a, a);
+  }
+
+  // 펜슬 자리(한 채널, 원본 사각형 크기)에 획을 합칠 때. 레이어와 같은 알파를 쌓거나(칠하기) 줄인다(지우기) — 블렌딩이 식을 맡는다.
+  // 대상 픽셀이 펜슬 자리 좌표라, 획 버퍼·칠할 영역은 캔버스 px(`in.canvas`)로 읽는다.
+  fragment float4 pencilCommitFragment(QuadOut in [[stage_in]], texture2d<float> stroke [[texture(0)]],
+                                       texture2d<float> clip [[texture(1)]],
+                                       constant LayerStyle &style [[buffer(0)]]) {
+    uint2 p = uint2(in.canvas);
+    float a = stroke.read(p).r * style.strokeOpacity;
+    if (style.clipRect.z > 0) {
+      int2 q = int2(p) - int2(style.clipRect.xy);
+      bool inside = q.x >= 0 && q.y >= 0 && q.x < int(style.clipRect.z) && q.y < int(style.clipRect.w);
+      a *= inside ? clip.read(uint2(q)).r : 0;
+    }
+    return float4(a);
+  }
+
+  // 옮기기·복제로 붙인 그림의 알파를 펜슬 자리에 쌓는다(붙인 자리는 펜슬이 놓은 것이다).
+  fragment float4 pencilPasteFragment(QuadOut in [[stage_in]], texture2d<float> picture [[texture(0)]],
+                                      constant float2 &origin [[buffer(0)]]) {
+    return float4(picture.read(uint2(in.canvas - origin)).a);
+  }
+
+  // 보기 ③의 옅은 원본. 원본은 `rect`(캔버스 px) 크기로만 들고 있다.
+  fragment float4 originalFragment(QuadOut in [[stage_in]], texture2d<float> original [[texture(0)]],
+                                   sampler s [[sampler(0)]], constant float4 &rect [[buffer(0)]],
+                                   constant float &opacity [[buffer(1)]]) {
+    return original.sample(s, (in.canvas - rect.xy) / rect.zw) * opacity;
   }
 
   // 떼어 낸 그림을 구운 것(미리 곱한 RGBA)을 그 자리에 그대로 얹는다. `origin`은 그 그림의 캔버스 px 왼쪽 위.

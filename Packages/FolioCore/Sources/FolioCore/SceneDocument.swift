@@ -7,6 +7,8 @@ public protocol LayeredDocument: Sendable {
   var activeLayerID: UUID { get set }
   var guideVisible: Bool { get set }
   var guideOpacity: Double { get set }
+  /// 마지막 세 가지 보기(명세 9단계 「그림 레이어와 세 가지 보기」). nil이면 고친 그림.
+  var pictureView: PictureView? { get set }
 
   var activeIndex: Int? { get }
   @discardableResult mutating func addLayer() -> LayerInfo
@@ -67,6 +69,10 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var underlay: ReferenceUnderlay?
   /// 좌우 대칭 축의 x(캔버스 px, 명세 10단계 「좌우 대칭」). 없던 문서는 nil — 캔버스 가운데다.
   public var mirrorX: Double?
+  /// 「이 그림으로 그리기」로 만든 따라 그리기 문서(명세 9단계)면 true — 구도(카메라·마네킹) 없이 그리기만 한다.
+  /// 없던 문서는 nil(구도가 있다).
+  public var tracing: Bool?
+  public var pictureView: PictureView?
 
   public init(
     id: String, name: String, proportions: ProportionSet = .defaults(heads: Format.headsDefault),
@@ -86,7 +92,7 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
 
   enum CodingKeys: String, CodingKey {
     case id, name, proportions, settings, mode, layers, activeLayerID, guideVisible, guideOpacity
-    case underlay, mirrorX
+    case underlay, mirrorX, tracing, pictureView
   }
 
   /// 캐릭터에 딸려 있던 옛 장면에는 `proportions`가 없다(대신 `characterID`가 있었다) — 0단계 기본값으로 읽는다.
@@ -108,7 +114,12 @@ public struct SceneDocument: Codable, Equatable, Identifiable, LayeredDocument {
     guideOpacity = try c.decode(Double.self, forKey: .guideOpacity)
     underlay = try c.decodeIfPresent(ReferenceUnderlay.self, forKey: .underlay)
     mirrorX = try c.decodeIfPresent(Double.self, forKey: .mirrorX)
+    tracing = try c.decodeIfPresent(Bool.self, forKey: .tracing)
+    pictureView = try? c.decodeIfPresent(PictureView.self, forKey: .pictureView)
   }
+
+  /// 구도 없이 그리기만 하는 따라 그리기 문서인지.
+  public var isTracing: Bool { tracing == true }
 
   /// 새 장면은 구도 잡기로 열린다. 비율은 주지 않으면 0단계 기본값이다.
   public static func new(

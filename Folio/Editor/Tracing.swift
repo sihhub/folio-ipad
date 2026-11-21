@@ -4,7 +4,8 @@ import Foundation
 import UIKit
 import UniformTypeIdentifiers
 
-/// 넣어서 자리를 잡는 그림 하나(명세 9단계 「놓기」). 원본 그림은 문서에 두지 않는다 — 「놓기」로 구운 뒤 버린다.
+/// 넣어서 자리를 잡는 그림 하나(명세 9단계 「놓기」). 넣은 그림 파일 자체는 문서에 두지 않는다 — 「놓기」로 구운 것만
+/// 그림 레이어의 원본으로 남는다.
 struct PlacingPicture: Identifiable {
   let id = UUID()
   let image: CGImage
@@ -28,7 +29,7 @@ enum PictureSource: Hashable {
   case reference, photos, files, paste
 }
 
-/// 따라 그리기(명세 9단계): 그림을 넣어 자리를 잡고(놓기) 보통 레이어로 굽기, 올가미로 지우기.
+/// 따라 그리기(명세 9단계): 그림을 넣어 자리를 잡고(놓기) 그림 레이어로 굽기, 올가미로 지우기.
 /// 기초선·모눈·구도 가이드와 밑깔림은 그대로 둔다.
 extension EditorModel {
   /// 넣을 그림 긴 변의 한도(px). 캔버스 긴 변(설정화 6000)을 넘는 그림은 굽기만 무겁고, 캔버스에 맞춰 넣으면 더 선명해지지도 않는다.
@@ -145,7 +146,7 @@ extension EditorModel {
     endPlacing()
   }
 
-  /// 「놓기」: 그림을 캔버스 px로 구워 지금 레이어 바로 위에 「그림 · <이름>」 보통 레이어로 넣고 고른다.
+  /// 「놓기」: 그림을 캔버스 px로 구워 지금 레이어 바로 위에 「그림 · <이름>」 그림 레이어로 넣고 고른다.
   /// 떼어 낸 그림이면 그 레이어의 새 자리에 붙인다.
   func commitPlacing() async {
     guard let picture = placing, let placement, !isBaking else { return }
@@ -157,13 +158,22 @@ extension EditorModel {
     defer { isBaking = false }
     let (width, height) = (Int(renderer.canvasSize.width), Int(renderer.canvasSize.height))
     let transform = placement.bitmapTransform(canvasHeight: Double(height))
+    // 원본은 그림이 덮는 곳만 잘라 둔다(명세 9단계 「그림 레이어」) — 비지 않은 픽셀만 찾으면 되므로 그 둘레만 본다.
+    let covered = placement.coveredRect(in: CGRect(x: 0, y: 0, width: width, height: height))
+      .insetBy(dx: -2, dy: -2)
     let image = picture.image
-    let rgba = await Task.detached(priority: .userInitiated) {
-      PictureBaker.rgba(image, transform: transform, width: width, height: height)
+    let baked = await Task.detached(priority: .userInitiated) {
+      () -> (rgba: [UInt8], original: (rect: PictureOriginal, rgba: [UInt8])?)? in
+      guard let rgba = PictureBaker.rgba(image, transform: transform, width: width, height: height)
+      else { return nil }
+      let bounds = opaqueBounds(rgba: rgba, width: width, height: height, within: covered)
+      return (rgba, bounds.map { ($0, cropRGBA(rgba, width: width, rect: $0.rect)) })
     }.value
     // 굽는 사이에 다른 문서를 열었으면(놓던 그림이 사라졌으면) 버린다.
     guard placing?.id == picture.id else { return }
-    guard let rgba, insertLayer(named: "그림 · \(picture.name)", rgba: rgba) else {
+    guard let baked,
+      insertLayer(named: "그림 · \(picture.name)", rgba: baked.rgba, original: baked.original)
+    else {
       message = "그림을 넣지 못했습니다"
       return
     }

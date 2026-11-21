@@ -34,6 +34,38 @@ private struct LayerStyle {
   var clipRect: SIMD4<Float> = .zero
   /// 떼어 낸 자리 마스크(옮기기). 폭 0이면 없다.
   var holeRect: SIMD4<Float> = .zero
+  /// 보기 ②·③(명세 9단계)에서 그림 레이어를 펜슬 자리만 보일 때, 펜슬 자리(원본 사각형)의 캔버스 px. 폭 0이면 레이어 그대로.
+  var pencilRect: SIMD4<Float> = .zero
+}
+
+/// 그림 레이어(명세 9단계 「그림 레이어와 세 가지 보기」)가 레이어 밖에 더 지니는 것. 둘 다 원본 사각형 크기라 캔버스 전체보다 작다.
+struct PictureTextures {
+  /// 놓을 때 구운 그림 그대로(미리 곱한 RGBA, 밉맵). 고쳐도 바뀌지 않는다.
+  let original: MTLTexture
+  /// 펜슬 자리: 그 픽셀에 펜슬이 놓은 알파(r8, 밉맵). 사각형 밖은 모두 펜슬이다(`PencilMarks`).
+  let pencil: MTLTexture
+  let rect: PictureOriginal
+
+  var rectVector: SIMD4<Float> {
+    SIMD4(Float(rect.x), Float(rect.y), Float(rect.width), Float(rect.height))
+  }
+
+  /// 캔버스 px 사각형이 펜슬 자리에서 차지하는 곳(펜슬 자리 좌표). 겹치지 않으면 nil.
+  func local(_ r: MTLRegion) -> MTLRegion? {
+    let canvasRect = CGRect(
+      x: r.origin.x, y: r.origin.y, width: r.size.width, height: r.size.height)
+    guard let l = rect.local(canvasRect) else { return nil }
+    return MTLRegionMake2D(Int(l.minX), Int(l.minY), Int(l.width), Int(l.height))
+  }
+
+  /// 밉맵까지 센다(`Renderer.DetachedLayer.bytes`와 같은 까닭).
+  var bytes: Int { Self.bytes(original, 4) + Self.bytes(pencil, 1) }
+
+  static func bytes(_ texture: MTLTexture, _ perPixel: Int) -> Int {
+    (0..<texture.mipmapLevelCount).reduce(0) { sum, level in
+      sum + max(1, texture.width >> level) * max(1, texture.height >> level) * perPixel
+    }
+  }
 }
 
 /// 캔버스 px 사각형에 놓인 r8 마스크(칠할 영역·떼어 낸 자리). 사각형 밖은 0이다.
@@ -87,6 +119,12 @@ final class Renderer {
   private let commitPaintPipeline: MTLRenderPipelineState
   private let commitErasePipeline: MTLRenderPipelineState
   private let pastePipeline: MTLRenderPipelineState
+  /// 펜슬 자리(r8)를 레이어와 같은 식으로 쌓고(칠하기·붙이기) 줄인다(지우기). 획을 합칠 때 같은 명령 버퍼에 넣는다.
+  private let pencilPaintPipeline: MTLRenderPipelineState
+  private let pencilErasePipeline: MTLRenderPipelineState
+  private let pencilPastePipeline: MTLRenderPipelineState
+  /// 보기 ③의 옅은 원본.
+  private let originalPipeline: MTLRenderPipelineState
   private let linearSampler: MTLSamplerState
   /// 마스크는 사각형 밖을 0으로 읽는다.
   private let maskSampler: MTLSamplerState
@@ -102,6 +140,8 @@ final class Renderer {
   private(set) var height = Format.canvasHeight
   var canvasSize: CGSize { CGSize(width: width, height: height) }
   private var layers: [UUID: MTLTexture] = [:]
+  /// 그림 레이어의 원본·펜슬 자리. 보통 레이어는 여기 없다.
+  private var pictures: [UUID: PictureTextures] = [:]
   private var guideTexture: MTLTexture?
   /// 비율 손잡이를 끄는 동안 기초선 대신 보이는 작은 그림. 캔버스 전체에 늘려 그린다.
   private var guidePreviewTexture: MTLTexture?
@@ -145,19 +185,21 @@ final class Renderer {
     }
     let layerID: UUID
     fileprivate let regions: [Region]
-    var bytes: Int { regions.reduce(0) { $0 + $1.before.length + $1.after.length } }
+    /// 그림 레이어면 같은 획이 바꾼 펜슬 자리(펜슬 자리 좌표, 1바이트/픽셀) — 되돌리면 펜슬 자리도 함께 돌아간다.
+    fileprivate var pencilRegions: [Region] = []
+    var bytes: Int {
+      (regions + pencilRegions).reduce(0) { $0 + $1.before.length + $1.after.length }
+    }
   }
 
   /// 문서에서 빠진 레이어의 텍스처. 되돌리기 기록이 들고 있다가 그대로 다시 넣는다 —
   /// 픽셀을 복사하지 않으니 레이어가 커도 지우기·되돌리기가 바로 끝나고, 밉맵까지 그대로다.
   struct DetachedLayer {
     fileprivate let texture: MTLTexture
+    /// 그림 레이어면 원본·펜슬 자리도 함께 빼 둔다.
+    fileprivate let picture: PictureTextures?
     /// 밉맵까지 RGBA 8비트로 센다. `allocatedSize`는 기기·시뮬레이터마다 달라(시뮬레이터는 0) 한도 계산에 쓰지 않는다.
-    var bytes: Int {
-      (0..<texture.mipmapLevelCount).reduce(0) { sum, level in
-        sum + max(1, texture.width >> level) * max(1, texture.height >> level) * 4
-      }
-    }
+    var bytes: Int { PictureTextures.bytes(texture, 4) + (picture?.bytes ?? 0) }
   }
 
   init() throws {
@@ -202,6 +244,21 @@ final class Renderer {
     }
     exportPipeline = try pipeline("quadVertex", "layerFragment", format: .rgba8Unorm, blend: over)
     pastePipeline = try pipeline("quadVertex", "pasteFragment", format: .rgba8Unorm, blend: over)
+    // 한 채널이라 점 찍기와 같은 식(a + 아래 × (1 - a))으로 쌓고, 지울 때는 아래 × (1 - a)로 줄인다.
+    let pencilOver: (MTLRenderPipelineColorAttachmentDescriptor) -> Void = {
+      $0.sourceRGBBlendFactor = .one
+      $0.destinationRGBBlendFactor = .oneMinusSourceColor
+    }
+    pencilPaintPipeline = try pipeline(
+      "quadVertex", "pencilCommitFragment", format: .r8Unorm, blend: pencilOver)
+    pencilErasePipeline = try pipeline("quadVertex", "pencilCommitFragment", format: .r8Unorm) {
+      $0.sourceRGBBlendFactor = .zero
+      $0.destinationRGBBlendFactor = .oneMinusSourceColor
+    }
+    pencilPastePipeline = try pipeline(
+      "quadVertex", "pencilPasteFragment", format: .r8Unorm, blend: pencilOver)
+    originalPipeline = try pipeline(
+      "quadVertex", "originalFragment", format: .bgra8Unorm, blend: over)
 
     let s = MTLSamplerDescriptor()
     s.minFilter = .linear
@@ -261,6 +318,7 @@ final class Renderer {
   func reset(width: Int, height: Int) throws {
     cancelStroke()
     layers.removeAll()
+    pictures.removeAll()
     guideTexture = nil
     guidePreviewTexture = nil
     underlayTexture = nil
@@ -315,10 +373,10 @@ final class Renderer {
     generateMipmaps(texture)
   }
 
-  /// 레이어를 캔버스에서 빼서 돌려준다(없으면 nil).
+  /// 레이어를 캔버스에서 빼서 돌려준다(없으면 nil). 그림 레이어면 원본·펜슬 자리도 함께.
   func detachLayer(_ id: UUID) -> DetachedLayer? {
     guard let texture = layers.removeValue(forKey: id) else { return nil }
-    return DetachedLayer(texture: texture)
+    return DetachedLayer(texture: texture, picture: pictures.removeValue(forKey: id))
   }
 
   /// 크기가 지금 캔버스와 다르면 넣지 않는다 — 다른 문서의 기록이 섞여 들어오지 않게.
@@ -326,7 +384,61 @@ final class Renderer {
   func attachLayer(_ id: UUID, _ layer: DetachedLayer) -> Bool {
     guard layer.texture.width == width, layer.texture.height == height else { return false }
     layers[id] = layer.texture
+    pictures[id] = layer.picture
     return true
+  }
+
+  // MARK: 그림 레이어 (명세 9단계 「그림 레이어와 세 가지 보기」)
+
+  /// 레이어를 그림 레이어로 삼는다: 원본(그 사각형 크기의 미리 곱한 RGBA)과 펜슬 자리(같은 크기 한 채널, nil이면 아직 그은 곳 없음).
+  /// 그 레이어가 없거나, 사각형이 캔버스를 벗어나거나, 크기가 맞지 않으면 넣지 않는다.
+  func setPicture(_ id: UUID, rect: PictureOriginal, original: [UInt8], pencil: [UInt8]?) throws {
+    guard layers[id] != nil, rect.fits(canvasWidth: width, canvasHeight: height),
+      original.count == rect.pixelCount * 4, pencil.map({ $0.count == rect.pixelCount }) ?? true
+    else { throw RendererError.textureCreation }
+    let o = try Self.makeTexture(
+      device, format: .rgba8Unorm, mipmapped: true, width: rect.width, height: rect.height)
+    let p = try Self.makeTexture(
+      device, format: .r8Unorm, mipmapped: true, width: rect.width, height: rect.height)
+    let region = MTLRegionMake2D(0, 0, rect.width, rect.height)
+    original.withUnsafeBytes {
+      o.replace(
+        region: region, mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: rect.width * 4)
+    }
+    let marks = pencil ?? [UInt8](repeating: 0, count: rect.pixelCount)
+    marks.withUnsafeBytes {
+      p.replace(region: region, mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: rect.width)
+    }
+    generateMipmaps(o)
+    generateMipmaps(p)
+    pictures[id] = PictureTextures(original: o, pencil: p, rect: rect)
+  }
+
+  func isPicture(_ id: UUID) -> Bool { pictures[id] != nil }
+
+  /// 원본(그 사각형 크기 RGBA). 저장할 때 읽는다.
+  func originalBytes(_ id: UUID) -> [UInt8]? {
+    guard let picture = pictures[id] else { return nil }
+    lastCommandBuffer?.waitUntilCompleted()
+    return Self.read(picture.original, bytesPerPixel: 4)
+  }
+
+  /// 펜슬 자리(그 사각형 크기 한 채널).
+  func pencilBytes(_ id: UUID) -> [UInt8]? {
+    guard let picture = pictures[id] else { return nil }
+    lastCommandBuffer?.waitUntilCompleted()
+    return Self.read(picture.pencil, bytesPerPixel: 1)
+  }
+
+  private static func read(_ texture: MTLTexture, bytesPerPixel: Int) -> [UInt8] {
+    let (w, h) = (texture.width, texture.height)
+    var bytes = [UInt8](repeating: 0, count: w * h * bytesPerPixel)
+    bytes.withUnsafeMutableBytes {
+      texture.getBytes(
+        $0.baseAddress!, bytesPerRow: w * bytesPerPixel, from: MTLRegionMake2D(0, 0, w, h),
+        mipmapLevel: 0)
+    }
+    return bytes
   }
 
   /// 미리 곱한 RGBA, 위에서 아래 행 순서.
@@ -557,6 +669,22 @@ final class Renderer {
     clip: PlacedMask?, cb: MTLCommandBuffer
   ) -> StrokeSnapshot? {
     let before = rects.map { copyRegion(layer, origin: $0.origin, size: $0.size, cb: cb) }
+    // 그림 레이어면 같은 획을 펜슬 자리에도 쌓는다(지우개는 같은 비율로 줄이기만 한다). 합칠 때의 GPU 일이라 펜슬 입력 쪽 일은
+    // 늘지 않는다.
+    let marked = pictures[layerID]
+    let marks = marked.map { p in rects.compactMap(p.local) } ?? []
+    let marksBefore = marked.map { p in marks.map { copyRegion(p.pencil, $0, cb: cb) } } ?? []
+    if let marked, !marks.isEmpty {
+      encodePencil(marked, regions: marks, cb: cb) { enc in
+        enc.setRenderPipelineState(strokeStyle.erase ? pencilErasePipeline : pencilPaintPipeline)
+        var style = LayerStyle(
+          strokeOpacity: strokeStyle.opacity, strokeMode: strokeStyle.erase ? 2 : 1,
+          clipRect: clip?.rect ?? .zero)
+        enc.setFragmentTexture(strokeTexture, index: 0)
+        enc.setFragmentTexture(clip?.texture ?? noMask, index: 1)
+        enc.setFragmentBytes(&style, length: MemoryLayout<LayerStyle>.stride, index: 0)
+      }
+    }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = layer
     pass.colorAttachments[0].loadAction = .load
@@ -580,17 +708,54 @@ final class Renderer {
       }
       enc.endEncoding()
     }
-    return finishCommit(layer, layerID: layerID, rects: rects, before: before, cb: cb)
+    return finishCommit(
+      layer, layerID: layerID, rects: rects, before: before,
+      pencil: marked.map { ($0.pencil, marks, marksBefore) }, cb: cb)
   }
 
-  /// 바꾼 뒤의 픽셀을 떠 두고 밉맵을 다시 만들어 넘긴다.
+  /// 펜슬 자리에 그리는 패스 하나. `setup`이 파이프라인·텍스처를 고르고, `quad`(캔버스 px, 없으면 캔버스 전체)를
+  /// `regions`(펜슬 자리 좌표)로 잘라 그린다.
+  private func encodePencil(
+    _ picture: PictureTextures, regions: [MTLRegion], quad: CGRect? = nil, cb: MTLCommandBuffer,
+    setup: (MTLRenderCommandEncoder) -> Void
+  ) {
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = picture.pencil
+    pass.colorAttachments[0].loadAction = .load
+    pass.colorAttachments[0].storeAction = .store
+    guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
+    // 캔버스 px를 펜슬 자리(원본 사각형)의 픽셀로 옮긴다 — 셰이더는 캔버스 px(`in.canvas`)로 획 버퍼를 읽는다.
+    let r = picture.rect
+    var view = ViewUniforms(
+      scale: SIMD2(2 / Float(r.width), -2 / Float(r.height)),
+      offset: SIMD2(-1 - 2 * Float(r.x) / Float(r.width), 1 + 2 * Float(r.y) / Float(r.height)),
+      canvasSize: SIMD2(Float(canvasSize.width), Float(canvasSize.height)))
+    let q = quad ?? CGRect(origin: .zero, size: canvasSize)
+    var corners = SIMD4<Float>(Float(q.minX), Float(q.minY), Float(q.maxX), Float(q.maxY))
+    enc.setVertexBytes(&view, length: MemoryLayout<ViewUniforms>.stride, index: 0)
+    enc.setVertexBytes(&corners, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+    setup(enc)
+    for region in regions {
+      enc.setScissorRect(
+        MTLScissorRect(
+          x: region.origin.x, y: region.origin.y, width: region.size.width,
+          height: region.size.height))
+      enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+    enc.endEncoding()
+  }
+
+  /// 바꾼 뒤의 픽셀을 떠 두고 밉맵을 다시 만들어 넘긴다. 그림 레이어면 펜슬 자리도.
   private func finishCommit(
     _ layer: MTLTexture, layerID: UUID, rects: [MTLRegion], before: [MTLBuffer?],
+    pencil: (texture: MTLTexture, regions: [MTLRegion], before: [MTLBuffer?])? = nil,
     cb: MTLCommandBuffer
   ) -> StrokeSnapshot? {
     let after = rects.map { copyRegion(layer, origin: $0.origin, size: $0.size, cb: cb) }
+    let pencilAfter = pencil.map { p in p.regions.map { copyRegion(p.texture, $0, cb: cb) } }
     if let blit = cb.makeBlitCommandEncoder() {
       blit.generateMipmaps(for: layer)
+      if let pencil, !pencil.regions.isEmpty { blit.generateMipmaps(for: pencil.texture) }
       blit.endEncoding()
     }
     cb.commit()
@@ -600,7 +765,14 @@ final class Renderer {
       guard let b = before[i], let a = after[i] else { return nil }
       regions.append(.init(origin: r.origin, size: r.size, before: b, after: a))
     }
-    return StrokeSnapshot(layerID: layerID, regions: regions)
+    var snapshot = StrokeSnapshot(layerID: layerID, regions: regions)
+    if let pencil, let pencilAfter {
+      for (i, r) in pencil.regions.enumerated() {
+        guard let b = pencil.before[i], let a = pencilAfter[i] else { return nil }
+        snapshot.pencilRegions.append(.init(origin: r.origin, size: r.size, before: b, after: a))
+      }
+    }
+    return snapshot
   }
 
   /// 떼어 낸 그림을 새 자리에 붙인다(명세 10단계 「골라서 옮기기·복제」): `erase`가 있으면 그 마스크만큼 먼저 지우고(옮기기),
@@ -649,6 +821,27 @@ final class Renderer {
     }
     guard let cb = queue.makeCommandBuffer() else { return nil }
     let before = regions.map { copyRegion(layer, origin: $0.origin, size: $0.size, cb: cb) }
+    // 그림 레이어면 떼어 낸 자리는 펜슬 자리에서도 같은 비율로 줄이고, 붙인 자리는 펜슬로 쌓는다(명세: 옮기기·복제로 놓은 자리).
+    let marked = pictures[layerID]
+    let marks = marked.map { p in regions.compactMap(p.local) } ?? []
+    let marksBefore = marked.map { p in marks.map { copyRegion(p.pencil, $0, cb: cb) } } ?? []
+    if let marked, let r = eraseRect, let local = marked.local(Self.region(r)) {
+      encodePencil(marked, regions: [local], cb: cb) { enc in
+        enc.setRenderPipelineState(pencilErasePipeline)
+        var style = LayerStyle(strokeOpacity: 1, strokeMode: 2)
+        enc.setFragmentTexture(strokeTexture, index: 0)
+        enc.setFragmentTexture(noMask, index: 1)
+        enc.setFragmentBytes(&style, length: MemoryLayout<LayerStyle>.stride, index: 0)
+      }
+    }
+    if let marked, let picture, let r = paste?.rect, let local = marked.local(Self.region(r)) {
+      var origin = SIMD2<Float>(Float(r.minX), Float(r.minY))
+      encodePencil(marked, regions: [local], quad: r, cb: cb) { enc in
+        enc.setRenderPipelineState(pencilPastePipeline)
+        enc.setFragmentTexture(picture, index: 0)
+        enc.setFragmentBytes(&origin, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
+      }
+    }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = layer
     pass.colorAttachments[0].loadAction = .load
@@ -679,7 +872,9 @@ final class Renderer {
       }
       enc.endEncoding()
     }
-    return finishCommit(layer, layerID: layerID, rects: regions, before: before, cb: cb)
+    return finishCommit(
+      layer, layerID: layerID, rects: regions, before: before,
+      pencil: marked.map { ($0.pencil, marks, marksBefore) }, cb: cb)
   }
 
   func cancelStroke() {
@@ -687,12 +882,22 @@ final class Renderer {
     prediction = []
   }
 
+  private func copyRegion(_ texture: MTLTexture, _ region: MTLRegion, cb: MTLCommandBuffer)
+    -> MTLBuffer?
+  {
+    copyRegion(texture, origin: region.origin, size: region.size, cb: cb)
+  }
+
+  private static func bytesPerPixel(_ texture: MTLTexture) -> Int {
+    texture.pixelFormat == .r8Unorm ? 1 : 4
+  }
+
   private func copyRegion(
     _ texture: MTLTexture, origin: MTLOrigin, size: MTLSize, cb: MTLCommandBuffer
   )
     -> MTLBuffer?
   {
-    let bytesPerRow = size.width * 4
+    let bytesPerRow = size.width * Self.bytesPerPixel(texture)
     guard
       let buffer = device.makeBuffer(
         length: bytesPerRow * size.height, options: .storageModeShared),
@@ -706,19 +911,26 @@ final class Renderer {
     return buffer
   }
 
-  /// 획 전(`before`) 또는 후의 픽셀로 되돌린다. 그 레이어가 없으면 false.
+  /// 획 전(`before`) 또는 후의 픽셀로 되돌린다. 그림 레이어면 펜슬 자리도 함께. 그 레이어가 없으면 false.
   func restore(_ snap: StrokeSnapshot, before: Bool) -> Bool {
     guard let layer = layers[snap.layerID], let cb = queue.makeCommandBuffer(),
       let blit = cb.makeBlitCommandEncoder()
     else { return false }
-    for r in snap.regions {
-      let bytesPerRow = r.size.width * 4
-      blit.copy(
-        from: before ? r.before : r.after, sourceOffset: 0, sourceBytesPerRow: bytesPerRow,
-        sourceBytesPerImage: bytesPerRow * r.size.height, sourceSize: r.size, to: layer,
-        destinationSlice: 0, destinationLevel: 0, destinationOrigin: r.origin)
+    func put(_ regions: [StrokeSnapshot.Region], into texture: MTLTexture) {
+      for r in regions {
+        let bytesPerRow = r.size.width * Self.bytesPerPixel(texture)
+        blit.copy(
+          from: before ? r.before : r.after, sourceOffset: 0, sourceBytesPerRow: bytesPerRow,
+          sourceBytesPerImage: bytesPerRow * r.size.height, sourceSize: r.size, to: texture,
+          destinationSlice: 0, destinationLevel: 0, destinationOrigin: r.origin)
+      }
     }
+    put(snap.regions, into: layer)
     blit.generateMipmaps(for: layer)
+    if let pencil = pictures[snap.layerID]?.pencil, !snap.pencilRegions.isEmpty {
+      put(snap.pencilRegions, into: pencil)
+      blit.generateMipmaps(for: pencil)
+    }
     blit.endEncoding()
     cb.commit()
     lastCommandBuffer = cb
@@ -781,6 +993,8 @@ final class Renderer {
     var guideOpacity: Double
     var underlayVisible = false
     var underlayOpacity = 1.0
+    /// 세 가지 보기(명세 9단계). 그림 레이어가 없으면 늘 ①이다.
+    var view = PictureView.edited
   }
 
   /// `beforeCommit`는 이 프레임을 GPU에 넘기기 직전에 한 번 불린다(드로어블 present용).
@@ -829,7 +1043,13 @@ final class Renderer {
     if content.guideVisible, let guide = guidePreviewTexture ?? guideTexture {
       drawLayer(enc, guide, style: LayerStyle(opacity: Float(content.guideOpacity)))
     }
-    drawLayers(enc, content.layers, liveStroke: true)
+    // 보기 ③: 원본을 옅게 깔고 그 위에 ②를 겹친다. 원본 텍스처는 고쳐도 바뀌지 않으므로 지운 곳도 원본 그대로 비친다.
+    if content.view.showsOriginal {
+      drawOriginals(enc, content.layers)
+      enc.setRenderPipelineState(layerPipeline)
+      enc.setVertexBytes(&quad, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+    }
+    drawLayers(enc, content.layers, liveStroke: true, pencilOnly: content.view.pencilOnly)
     enc.endEncoding()
     beforeCommit(cb)
     cb.commit()
@@ -837,9 +1057,30 @@ final class Renderer {
     return true
   }
 
-  /// 획 버퍼(1)·예측 버퍼(2)·마스크(3·4)는 셰이더가 늘 받으므로 쓰지 않는 레이어에도 묶어 둔다.
+  /// 보이는 그림 레이어의 원본을 레이어 순서대로 옅게(`PictureView.originalOpacity` × 레이어 불투명도) 깐다.
+  private func drawOriginals(_ enc: MTLRenderCommandEncoder, _ infos: [LayerInfo]) {
+    enc.setRenderPipelineState(originalPipeline)
+    for info in infos where info.isVisible {
+      guard let picture = pictures[info.id] else { continue }
+      let r = picture.rect
+      var quad = SIMD4<Float>(
+        Float(r.x), Float(r.y), Float(r.x + r.width), Float(r.y + r.height))
+      var rect = picture.rectVector
+      var opacity = Float(PictureView.originalOpacity * info.opacity)
+      enc.setVertexBytes(&quad, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+      enc.setFragmentTexture(picture.original, index: 0)
+      enc.setFragmentBytes(&rect, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+      enc.setFragmentBytes(&opacity, length: MemoryLayout<Float>.stride, index: 1)
+      enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+  }
+
+  /// 획 버퍼(1)·예측 버퍼(2)·마스크(3·4)·펜슬 자리(5)·원본(6)은 셰이더가 늘 받으므로 쓰지 않는 레이어에도 묶어 둔다.
   /// `liveStroke`이면 화면처럼 그리는 중인 획과 옮기는 동안 떼어 낸 자리까지 보인다.
-  private func drawLayers(_ enc: MTLRenderCommandEncoder, _ infos: [LayerInfo], liveStroke: Bool) {
+  /// `pencilOnly`면(보기 ②·③) 그림 레이어는 펜슬 자리만 보인다.
+  private func drawLayers(
+    _ enc: MTLRenderCommandEncoder, _ infos: [LayerInfo], liveStroke: Bool, pencilOnly: Bool = false
+  ) {
     enc.setFragmentTexture(strokeTexture, index: 1)
     enc.setFragmentTexture(predictionTexture, index: 2)
     let clip = activeStroke?.clipped == true ? region : nil
@@ -858,6 +1099,10 @@ final class Renderer {
         style.clipRect = clip?.rect ?? .zero
       }
       if let hole, hole.layerID == info.id { style.holeRect = hole.mask.rect }
+      let picture = pencilOnly ? pictures[info.id] : nil
+      style.pencilRect = picture?.rectVector ?? .zero
+      enc.setFragmentTexture(picture?.pencil ?? noMask, index: 5)
+      enc.setFragmentTexture(picture?.original ?? noMask, index: 6)
       drawLayer(enc, texture, style: style)
     }
   }
@@ -872,8 +1117,11 @@ final class Renderer {
   // MARK: 추출
 
   /// 보이는 그림 레이어만 합친 캔버스(기초선 제외). 미리 곱한 RGBA, 위에서 아래 행 순서.
+  /// `view`가 ②·③이면 그림 레이어는 펜슬 자리만 넣는다(옅은 원본은 넣지 않는다, 명세 9단계 「추출」).
   /// `liveStroke`이면 그리는 중인 획과 예측분까지 화면처럼 얹는다(시연에서 확인용).
-  func flattenedBytes(layers infos: [LayerInfo], liveStroke: Bool = false) -> [UInt8]? {
+  func flattenedBytes(
+    layers infos: [LayerInfo], view pictureView: PictureView = .edited, liveStroke: Bool = false
+  ) -> [UInt8]? {
     guard let target = try? makeCanvasTexture(.rgba8Unorm, mipmapped: false),
       let cb = queue.makeCommandBuffer()
     else { return nil }
@@ -895,7 +1143,7 @@ final class Renderer {
     // 추출은 원본 해상도 그대로여야 하므로 밉맵 없이 가장 가까운 픽셀을 읽는다.
     let nearest = MTLSamplerDescriptor()
     enc.setFragmentSamplerState(device.makeSamplerState(descriptor: nearest), index: 0)
-    drawLayers(enc, infos, liveStroke: liveStroke)
+    drawLayers(enc, infos, liveStroke: liveStroke, pencilOnly: pictureView.export.pencilOnly)
     enc.endEncoding()
     cb.commit()
     cb.waitUntilCompleted()
