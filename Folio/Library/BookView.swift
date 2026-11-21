@@ -434,27 +434,7 @@ struct NewSketchSheet: View {
     let current = size ?? kind.defaultSize
     return VStack(alignment: .leading, spacing: 10) {
       Text("크기 (가장 긴 변)").font(.subheadline).foregroundStyle(Theme.secondaryText)
-      HStack(spacing: 8) {
-        ForEach(DesignSize.options, id: \.self) { option in
-          let selected = current == option
-          Button {
-            size = option
-          } label: {
-            Text(DesignSize.label(option))
-              .font(.callout.monospacedDigit().weight(selected ? .semibold : .regular))
-              .foregroundStyle(selected ? Color.black : Theme.secondaryText)
-              .lineLimit(1)
-              .fixedSize()
-              .frame(maxWidth: .infinity)
-              .frame(height: 40)
-              .background(Capsule().fill(selected ? Color.white : Theme.raised))
-              .contentShape(Capsule())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("크기 \(DesignSize.label(option))")
-          .accessibilityAddTraits(selected ? .isSelected : [])
-        }
-      }
+      DesignSizeCapsules(selection: Binding(get: { current }, set: { size = $0 }))
       Text("고른 크기가 칸 폭의 약 80%를 채우게 모눈과 크기 비교 사람을 깝니다. 만든 뒤 「⋯ › 크기 바꾸기」로 바꿔도 그린 그림은 그대로입니다.")
         .font(.caption).foregroundStyle(Theme.tertiaryText)
         .fixedSize(horizontal: false, vertical: true)

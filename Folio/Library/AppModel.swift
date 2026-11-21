@@ -362,15 +362,18 @@ final class AppModel {
   /// `motion`·`direction`은 참고 그림 속 자세로 시작할 때(명세 6단계 「이 자세로 시작하기」).
   /// `startingPose`는 포즈에서 시작할 때 — 그 자세와 시작 카메라로 열고, 카메라는 이 비율에 맞춘다.
   /// `point`를 주면 스토리의 그 포인트 끝에 붙인다. 주지 않으면 「포인트 없는 장면」이다(명세 6단계 「이 구도로 시작하기」).
+  /// `drawing`이면 구도 잡기 대신 그리기 상태로 연다(명세 9단계 「이 그림으로 그리기」 — 따라 그릴 그림이 구도다).
   func createStory(
     named name: String, aspect: FrameAspect,
     proportions: ProportionSet = .defaults(heads: Format.headsDefault),
     reference: ReferenceGuide? = nil, underlay: UnderlayFile? = nil, motion: Motion? = nil,
-    direction: Double? = nil, startingPose: Motion? = nil, point: String? = nil
+    direction: Double? = nil, startingPose: Motion? = nil, point: String? = nil,
+    drawing: Bool = false
   ) async -> String? {
     guard let book = currentBook else { return nil }
     guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
     var scene = SceneDocument.new(name: name, aspect: aspect, proportions: proportions)
+    if drawing { scene.mode = .drawing }
     if let motion { scene.settings.motion = motion }
     if let direction { scene.settings.direction = normalizedDegrees(direction) }
     if let startingPose {
@@ -603,6 +606,36 @@ final class AppModel {
     case .sketch(let request): await startSketch(request)
     case .character(let name, let proportions):
       await createCharacter(named: name, proportions: proportions)
+    case .draw(let request): await drawFromReference(request)
     }
+  }
+
+  /// 「이 그림으로 그리기」(명세 9단계): 그 탭의 새 스케치를 만들어 열고, 참고 그림 원본 전체를 넣는 「놓기」로 간다.
+  /// 캐릭터는 0단계 기본 비율, 미술은 기본 세계 없는 빈 땅, 장면은 「포인트 없는 장면」 — 미술·장면은 그리기 상태로 연다.
+  /// 실패하면 그 까닭을 돌려준다.
+  func drawFromReference(_ request: DrawFromReferenceRequest) async -> String? {
+    guard let editor else { return nil }
+    guard
+      let url = await references.store.originalURL(
+        bookID: request.bookID, id: request.referenceID)
+    else { return "참고 그림 파일을 찾지 못했습니다" }
+    let side = EditorModel.pictureMaxPixel
+    let image = await Task.detached(priority: .userInitiated) {
+      ReferenceImageIO.image(url: url, maxPixel: side)
+    }.value
+    guard let image else { return "참고 그림을 읽지 못했습니다" }
+    let failure: String? =
+      switch request.kind {
+      case .character: await createCharacter(named: request.name)
+      case .world: await createWorld(named: request.name, aspect: request.aspect)
+      case .mecha: await createDesign(named: request.name, kind: .mecha, size: request.size)
+      case .prop: await createDesign(named: request.name, kind: .prop, size: request.size)
+      case .story: await createStory(named: request.name, aspect: request.aspect, drawing: true)
+      }
+    if let failure { return failure }
+    // 만들었어도 열지 못했으면(편집 화면이 아니면) 넣지 않는다 — 열지 못한 까닭은 편집 모델이 알린다.
+    guard isEditing else { return nil }
+    editor.beginPlacing(image, name: request.pictureName)
+    return nil
   }
 }

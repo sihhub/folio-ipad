@@ -1,15 +1,18 @@
 import FolioCore
+import PhotosUI
 import SwiftUI
 
 /// 편집 화면의 상태(명세 「화면 구성」). 설정화는 그리기 | 비율, 장면·미술 설정은 구도 | 그리기, 메카·소품 설정은 그리기만.
 /// 상태마다 펜슬이 하는 일과 보이는 조절이 다르다.
 enum EditorMode: Hashable {
   /// `perspective`: 세계관 스케치의 원근 격자 고치기(명세 5단계 「원근 격자」).
-  case drawing, proportions, framing, perspective
+  /// `placing`: 넣은 그림의 자리를 잡는 동안(명세 9단계 「놓기」) — 어느 문서든 그 동안만.
+  case drawing, proportions, framing, perspective, placing
 }
 
 extension EditorModel {
   var mode: EditorMode {
+    if isPlacing { return .placing }
     if isScene { return isFramingScene ? .framing : .drawing }
     if isWorld {
       if isFramingWorld { return .framing }
@@ -22,6 +25,8 @@ extension EditorModel {
 /// 편집 화면. 왼쪽 위 「‹ 책 이름」으로 책으로 돌아간다(돌아갈 때 저장을 마친다).
 struct EditorScreen: View {
   @Bindable var model: EditorModel
+  /// 「그림 넣기 ▾ › 참고 스케치에서」가 보이는 지금 책의 참고 그림.
+  let references: ReferenceLibraryModel
   let backTitle: String
   let onBack: () async -> Void
   @Environment(\.scenePhase) private var scenePhase
@@ -33,9 +38,21 @@ struct EditorScreen: View {
   /// 고친 비율을 버리게 되는 등신 바꾸기 — 확인을 받을 때까지 들고 있는다.
   @State private var pendingHeads: Double?
   @State private var confirmingReframe = false
+  @State private var pickingReference = false
+  @State private var pickingPhoto = false
+  @State private var photoItem: PhotosPickerItem?
 
   private enum PickTarget {
-    case exchangeFolder, proportions
+    /// `picture`: 「그림 넣기 ▾ › 파일 앱에서」.
+    case exchangeFolder, proportions, picture
+
+    var contentTypes: [UTType] {
+      switch self {
+      case .proportions: [.json]
+      case .exchangeFolder: [.folder]
+      case .picture: [.image]
+      }
+    }
   }
 
   var body: some View {
@@ -49,15 +66,34 @@ struct EditorScreen: View {
     }
     .background(Theme.background)
     .overlay(alignment: .bottom) { toast }
-    .fileImporter(
-      isPresented: $picking,
-      allowedContentTypes: pickTarget == .proportions ? [.json] : [.folder]
-    ) { result in
+    .fileImporter(isPresented: $picking, allowedContentTypes: pickTarget.contentTypes) { result in
       guard case .success(let url) = result else { return }
       switch pickTarget {
       case .proportions: importError = model.importProportions(from: url)
       case .exchangeFolder: Task { await model.setExchangeFolder(url) }
+      case .picture: Task { await model.insertPicture(fileAt: url) }
       }
+    }
+    .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .images)
+    .onChange(of: photoItem) {
+      guard let item = photoItem else { return }
+      photoItem = nil
+      Task {
+        guard let data = try? await item.loadTransferable(type: Data.self) else {
+          model.message = "사진을 읽지 못했습니다"
+          return
+        }
+        await model.insertPicture(data: data, name: "사진")
+      }
+    }
+    .sheet(isPresented: $pickingReference) {
+      ReferencePickSheet(library: references, kind: model.referenceKind) { image in
+        insertReference(image)
+      }
+    }
+    // 다른 상태로 가면 두른 올가미는 사라진다 — 막대가 없는 상태에 보이지 않는 올가미가 남지 않게.
+    .onChange(of: model.mode) {
+      if model.mode != .drawing { model.cancelLasso() }
     }
     .alert(
       "비율을 불러오지 못했습니다",
@@ -106,7 +142,9 @@ struct EditorScreen: View {
       } else {
         ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
       }
-      TopBarTools(model: model, compact: compact) { pick(.exchangeFolder) }
+      TopBarTools(
+        model: model, compact: compact, pickExchangeFolder: { pick(.exchangeFolder) },
+        insertPicture: insertPicture)
     }
     .padding(.horizontal, EditorLayout.edge)
     .padding(.vertical, 8)
@@ -165,12 +203,24 @@ struct EditorScreen: View {
             ProportionBar(model: model, requestHeads: requestHeads) { pick(.proportions) }
           case .perspective:
             PerspectiveBar(model: model)
+          case .placing:
+            PlacementBar(model: model)
           case .drawing:
             EmptyView()
           }
         }
         .padding(.bottom, EditorLayout.edge)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+      }
+      // 닫힌 올가미 옆의 작은 막대(명세 9단계 「올가미 지우기」).
+      .overlay {
+        if mode == .drawing, model.lasso != nil, let frame = model.lassoFrame {
+          GeometryReader { geo in
+            LassoBar(model: model)
+              .position(LassoBar.center(beside: frame, in: geo.size))
+          }
+          .transition(.opacity)
+        }
       }
       .overlay(alignment: .bottomTrailing) {
         if mode == .drawing, model.canEditPerspective {
@@ -186,6 +236,32 @@ struct EditorScreen: View {
   private func pick(_ target: PickTarget) {
     pickTarget = target
     picking = true
+  }
+
+  /// 「그림 넣기 ▾」. 레이어 팝오버가 다 닫힌 뒤에 고르기를 띄운다 — 닫히는 팝오버 위에 띄우면 뜨지 않는 일이 있어서.
+  private func insertPicture(_ source: PictureSource) {
+    Task {
+      try? await Task.sleep(for: .milliseconds(350))
+      switch source {
+      case .reference: pickingReference = true
+      case .photos: pickingPhoto = true
+      case .files: pick(.picture)
+      case .paste: await model.pastePicture()
+      }
+    }
+  }
+
+  /// 「참고 스케치에서」 고른 그림 — 원본 그림 전체를 넣는다.
+  private func insertReference(_ image: ReferenceImage) {
+    Task {
+      guard let bookID = references.bookID,
+        let url = await references.store.originalURL(bookID: bookID, id: image.id)
+      else {
+        model.message = "참고 그림 파일을 찾지 못했습니다"
+        return
+      }
+      await model.insertPicture(fileAt: url, name: image.name)
+    }
   }
 
   /// 설정화의 등신 ▾와 장면의 몸 ▾가 함께 쓴다 — 고친 비율을 버리게 되면 먼저 묻는다.
@@ -228,7 +304,7 @@ struct EditorScreen: View {
   }
 }
 
-/// 상태 전환 하나. 설정화는 「그리기 | 비율」, 장면·세계관은 「구도 | 그리기」.
+/// 상태 전환 하나. 설정화는 「그리기 | 비율」, 장면·세계관은 「구도 | 그리기」. 놓기 동안은 흐리게 두고 누르지 못한다.
 private struct ModeSwitch: View {
   @Bindable var model: EditorModel
   let compact: Bool
@@ -273,11 +349,13 @@ private struct ModeSwitch: View {
     .fixedSize()
     .padding(3)
     .background(Capsule().fill(Theme.raised))
+    .opacity(model.isPlacing ? 0.35 : 1)
+    .disabled(model.isPlacing)
     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: current)
   }
 
   private func choose(_ mode: EditorMode) {
-    guard mode != model.mode else { return }
+    guard mode != model.mode, !model.isPlacing else { return }
     // 원근 격자를 고치다 상태를 바꾸면 고치기를 먼저 마친다.
     if model.isEditingPerspective { model.setEditingPerspective(false) }
     guard mode != model.mode else { return }
@@ -296,6 +374,8 @@ private struct ModeSwitch: View {
       requestFraming()
     case .perspective:
       model.setEditingPerspective(true)
+    case .placing:
+      break
     }
   }
 }
@@ -316,17 +396,25 @@ private struct PencilLine: View {
         return (framing.navigation.line, framing.navigation.icon)
       }
       return ("끌어서 카메라를 돌립니다", "rotate.3d")
+    case .placing:
+      return ("그림을 끌어 자리를 잡습니다", "arrow.up.and.down.and.arrow.left.and.right")
     case .drawing:
-      let erasing = model.tool == .eraser
       let who = model.fingerDrawing ? "펜슬·손가락으로" : "펜슬로"
+      let (action, icon) =
+        switch model.tool {
+        case .brush: ("그립니다", "pencil.tip")
+        case .eraser: ("지웁니다", "eraser")
+        case .lasso: ("지울 곳을 둘러 그립니다", "lasso")
+        }
       let text =
-        "\(who) \(erasing ? "지웁니다" : "그립니다")"
+        "\(who) \(action)"
         + (model.isScene || model.world?.blockWorld != nil ? " · 카메라 고정" : "")
-      return (text, erasing ? "eraser" : "pencil.tip")
+      return (text, icon)
     }
   }
 
   private var gestureHint: String {
+    if model.isPlacing { return "두 손가락으로 키우고 돌립니다" }
     if let framing = model.worldFraming, model.isWorld { return framing.navigation.gestureHint }
     return "두 손가락으로 가까이·옮기기·기울이기"
   }
@@ -342,7 +430,7 @@ private struct PencilLine: View {
         .frame(height: 30)
         .background(Capsule().fill(drawing ? Theme.surface.opacity(0.92) : Theme.signal))
         .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
-      if mode == .framing, showsGestureHint {
+      if mode == .framing || mode == .placing, showsGestureHint {
         Text(gestureHint)
           .font(.caption.weight(.medium))
           .foregroundStyle(Theme.text)
@@ -355,7 +443,7 @@ private struct PencilLine: View {
     .allowsHitTesting(false)
     .animation(.easeInOut(duration: 0.25), value: line.text)
     .task(id: mode) {
-      guard mode == .framing else {
+      guard mode == .framing || mode == .placing else {
         showsGestureHint = false
         return
       }
@@ -371,21 +459,30 @@ private struct TopBarTools: View {
   @Bindable var model: EditorModel
   let compact: Bool
   let pickExchangeFolder: () -> Void
+  /// 레이어 팝오버의 「그림 넣기 ▾」. 팝오버를 닫은 뒤 편집 화면이 고르기를 띄운다.
+  let insertPicture: (PictureSource) -> Void
   @State private var showingLayers = demoPopover("layers")
   @State private var showingBrushes = demoPopover("brushes") || demoPopover("brushEditor")
 
   var body: some View {
+    // 놓는 동안 되돌리면 놓을 자리(지금 레이어 위)가 바뀌어 헷갈리므로, 놓기를 마치거나 취소한 뒤에 되돌린다.
+    let placing = model.isPlacing
     HStack(spacing: compact ? 4 : 8) {
       Button("되돌리기", systemImage: "arrow.uturn.backward") { model.undo() }
         .buttonStyle(IconButtonStyle())
-        .disabled(!model.canUndo)
+        .disabled(!model.canUndo || placing)
       Button("다시 하기", systemImage: "arrow.uturn.forward") { model.redo() }
         .buttonStyle(IconButtonStyle())
-        .disabled(!model.canRedo)
+        .disabled(!model.canRedo || placing)
       gap
       Button("레이어", systemImage: "square.3.layers.3d") { showingLayers = true }
         .buttonStyle(IconButtonStyle(selected: showingLayers))
-        .popover(isPresented: $showingLayers) { LayerPopover(model: model) }
+        .popover(isPresented: $showingLayers) {
+          LayerPopover(model: model) { source in
+            showingLayers = false
+            insertPicture(source)
+          }
+        }
       Button("브러시", systemImage: "paintbrush.pointed") { showingBrushes = true }
         .buttonStyle(IconButtonStyle(selected: showingBrushes))
         .popover(isPresented: $showingBrushes) { BrushPopover(model: model) }

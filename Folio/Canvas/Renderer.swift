@@ -240,6 +240,19 @@ final class Renderer {
     generateMipmaps(texture)
   }
 
+  /// 캔버스 크기의 미리 곱한 RGBA(위에서 아래 행 순서)로 레이어를 채운다 — 이미 구운 그림을 다시 그리지 않고 올린다.
+  func setLayer(_ id: UUID, rgba bytes: [UInt8]) throws {
+    guard bytes.count == width * height * 4 else { throw RendererError.textureCreation }
+    let texture = try layers[id] ?? makeCanvasTexture(.rgba8Unorm, mipmapped: true)
+    layers[id] = texture
+    bytes.withUnsafeBytes {
+      texture.replace(
+        region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+        withBytes: $0.baseAddress!, bytesPerRow: width * 4)
+    }
+    generateMipmaps(texture)
+  }
+
   /// 레이어를 캔버스에서 빼서 돌려준다(없으면 nil).
   func detachLayer(_ id: UUID) -> DetachedLayer? {
     guard let texture = layers.removeValue(forKey: id) else { return nil }
@@ -398,23 +411,54 @@ final class Renderer {
       lastCommandBuffer = cb
       return (stroke.layerID, nil)
     }
-    let origin = MTLOrigin(x: Int(rect.minX), y: Int(rect.minY), z: 0)
-    let size = MTLSize(width: Int(rect.width), height: Int(rect.height), depth: 1)
-    let before = copyRegion(layer, origin: origin, size: size, cb: cb)
+    let snapshot = commit(
+      stroke.style, into: layer, layerID: stroke.layerID,
+      origin: MTLOrigin(x: Int(rect.minX), y: Int(rect.minY), z: 0),
+      size: MTLSize(width: Int(rect.width), height: Int(rect.height), depth: 1), cb: cb)
+    return (stroke.layerID, snapshot)
+  }
 
+  /// 올가미 지우기(명세 9단계): 지울 양(`mask`)을 획 버퍼에 그대로 올리고 지우개 획처럼 레이어에 합친다 —
+  /// 되돌리기 기록도 획과 같은 전후 픽셀이다. 그 레이어가 없거나 지울 자리가 캔버스 밖이면 nil.
+  func erase(layerID: UUID, mask: LassoMask) -> StrokeSnapshot? {
+    cancelStroke()
+    guard let layer = layers[layerID], mask.width > 0, mask.height > 0, mask.x >= 0, mask.y >= 0,
+      mask.x + mask.width <= width, mask.y + mask.height <= height,
+      mask.alpha.count == mask.width * mask.height
+    else { return nil }
+    // 획 버퍼는 CPU에서 바로 고쳐 쓰므로, 앞 획을 합치는 GPU 일이 아직 그 버퍼를 읽고 있으면 기다린다.
+    lastCommandBuffer?.waitUntilCompleted()
+    mask.alpha.withUnsafeBytes {
+      strokeTexture.replace(
+        region: MTLRegionMake2D(mask.x, mask.y, mask.width, mask.height), mipmapLevel: 0,
+        withBytes: $0.baseAddress!, bytesPerRow: mask.width)
+    }
+    guard let cb = queue.makeCommandBuffer() else { return nil }
+    return commit(
+      StrokeStyle(color: .zero, opacity: 1, erase: true), into: layer, layerID: layerID,
+      origin: MTLOrigin(x: mask.x, y: mask.y, z: 0),
+      size: MTLSize(width: mask.width, height: mask.height, depth: 1), cb: cb)
+  }
+
+  /// 획 버퍼의 그 자리를 레이어에 합치고 전후 픽셀을 떠 둔다. `cb`는 여기서 넘긴다.
+  private func commit(
+    _ strokeStyle: StrokeStyle, into layer: MTLTexture, layerID: UUID, origin: MTLOrigin,
+    size: MTLSize, cb: MTLCommandBuffer
+  ) -> StrokeSnapshot? {
+    let before = copyRegion(layer, origin: origin, size: size, cb: cb)
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = layer
     pass.colorAttachments[0].loadAction = .load
     pass.colorAttachments[0].storeAction = .store
     if let enc = cb.makeRenderCommandEncoder(descriptor: pass) {
-      enc.setRenderPipelineState(stroke.style.erase ? commitErasePipeline : commitPaintPipeline)
+      enc.setRenderPipelineState(strokeStyle.erase ? commitErasePipeline : commitPaintPipeline)
       enc.setScissorRect(
         MTLScissorRect(x: origin.x, y: origin.y, width: size.width, height: size.height))
       var view = canvasTargetView()
       var quad = SIMD4<Float>(0, 0, Float(canvasSize.width), Float(canvasSize.height))
       var style = LayerStyle(
-        strokeColor: stroke.style.color, strokeOpacity: stroke.style.opacity,
-        strokeMode: stroke.style.erase ? 2 : 1)
+        strokeColor: strokeStyle.color, strokeOpacity: strokeStyle.opacity,
+        strokeMode: strokeStyle.erase ? 2 : 1)
       enc.setVertexBytes(&view, length: MemoryLayout<ViewUniforms>.stride, index: 0)
       enc.setVertexBytes(&quad, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
       enc.setFragmentTexture(strokeTexture, index: 0)
@@ -429,13 +473,9 @@ final class Renderer {
     }
     cb.commit()
     lastCommandBuffer = cb
-
-    guard let before, let after else { return (stroke.layerID, nil) }
-    return (
-      stroke.layerID,
-      StrokeSnapshot(
-        layerID: stroke.layerID, origin: origin, size: size, before: before, after: after)
-    )
+    guard let before, let after else { return nil }
+    return StrokeSnapshot(
+      layerID: layerID, origin: origin, size: size, before: before, after: after)
   }
 
   func cancelStroke() {

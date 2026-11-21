@@ -1,7 +1,7 @@
 import FolioCore
 import SwiftUI
 
-/// 그리기 상태에서 왼쪽 가장자리에 붙는 막대: 브러시·지우개, 크기·불투명도 세로 슬라이더, 지금 브러시 이름.
+/// 그리기 상태에서 왼쪽 가장자리에 붙는 막대: 브러시·지우개·올가미 지우기, 크기·불투명도 세로 슬라이더, 지금 브러시 이름.
 struct DrawingRail: View {
   @Bindable var model: EditorModel
 
@@ -9,6 +9,7 @@ struct DrawingRail: View {
     VStack(spacing: 10) {
       toolButton(.brush, systemImage: "paintbrush.pointed.fill")
       toolButton(.eraser, systemImage: "eraser.fill")
+      toolButton(.lasso, systemImage: "lasso")
       Capsule().fill(Theme.hairline).frame(width: 28, height: 1)
       // 작은 크기를 자주 쓰므로 아래쪽을 촘촘하게(제곱) 둔다 — 1~500 px를 고르게 펴면 몇 px짜리를 고르기 어렵다.
       VerticalSlider(

@@ -58,6 +58,26 @@
       to: folder.appending(path: "cleared.txt"), atomically: true, encoding: .utf8)
   }
 
+  extension AppModel {
+    /// 따라 그리기 시연(`-demoDraw`)이 앞서 만든 같은 이름의 스케치를 지운다(지운 수). 캐릭터 id는 앱 전체에서 하나라,
+    /// 서재 밖에 남은 같은 이름의 캐릭터 폴더도 지운다 — 남아 있으면 이름이 겹쳐 새로 만들지 못한다.
+    func removeSketchesForDemo(named name: String, kind: ReferenceKind) async -> Int {
+      await refreshContents()
+      let cards: [SketchCard] =
+        switch kind {
+        case .character: contents.characters
+        case .world: contents.worlds
+        case .mecha: contents.mecha
+        case .prop: contents.props
+        case .story: contents.scenes
+        }
+      let matches = cards.filter { $0.name == name }
+      for card in matches { await delete(card) }
+      if kind == .character { try? await store.deleteCharacter(name) }
+      return matches.count
+    }
+  }
+
   private func runEditorDemo(_ m: EditorModel, _ args: [String]) async {
     let demoFolder = URL.documentsDirectory.appending(path: "DemoExport")
     if args.contains("-demoProportions") {

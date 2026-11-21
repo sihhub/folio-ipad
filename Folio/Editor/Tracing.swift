@@ -1,0 +1,346 @@
+import CoreGraphics
+import FolioCore
+import Foundation
+import UIKit
+import UniformTypeIdentifiers
+
+/// 넣어서 자리를 잡는 그림 하나(명세 9단계 「놓기」). 원본 그림은 문서에 두지 않는다 — 「놓기」로 구운 뒤 버린다.
+struct PlacingPicture: Identifiable {
+  let id = UUID()
+  let image: CGImage
+  /// 레이어 이름 「그림 · <이름>」의 이름.
+  let name: String
+  /// 「처음 자리로」가 돌아갈 자리.
+  let start: PicturePlacement
+}
+
+/// 「그림 넣기 ▾」의 길(명세 9단계).
+enum PictureSource: Hashable {
+  case reference, photos, files, paste
+}
+
+/// 따라 그리기(명세 9단계): 그림을 넣어 자리를 잡고(놓기) 보통 레이어로 굽기, 올가미로 지우기.
+/// 기초선·모눈·구도 가이드와 밑깔림은 그대로 둔다.
+extension EditorModel {
+  /// 넣을 그림 긴 변의 한도(px). 캔버스 긴 변(설정화 6000)을 넘는 그림은 굽기만 무겁고, 캔버스에 맞춰 넣으면 더 선명해지지도 않는다.
+  nonisolated static let pictureMaxPixel = 4096
+
+  /// 「참고 스케치에서」가 보이는 참고 그림 — 이 문서와 같은 탭의 참고.
+  var referenceKind: ReferenceKind {
+    if isScene { return .story }
+    if isWorld { return .world }
+    if let design { return design.kind == .mecha ? .mecha : .prop }
+    return .character
+  }
+
+  var isPlacing: Bool { placing != nil }
+
+  // MARK: 그림 넣기
+
+  /// 그림 파일 바이트(방향 정보 포함)를 풀어 놓기로 간다.
+  func insertPicture(data: Data, name: String) async {
+    let side = Self.pictureMaxPixel
+    let image = await Task.detached(priority: .userInitiated) {
+      ReferenceImageIO.image(data: data, maxPixel: side)
+    }.value
+    guard let image else {
+      message = "그림을 읽지 못했습니다"
+      return
+    }
+    beginPlacing(image, name: name)
+  }
+
+  /// 파일 앱에서 고른 파일이나 참고 그림 원본. 이름을 주지 않으면 파일 이름(확장자 뺌)이다.
+  func insertPicture(fileAt url: URL, name: String? = nil) async {
+    let access = url.startAccessingSecurityScopedResource()
+    let data = try? Data(contentsOf: url)
+    if access { url.stopAccessingSecurityScopedResource() }
+    guard let data else {
+      message = "그림을 읽지 못했습니다"
+      return
+    }
+    await insertPicture(data: data, name: name ?? url.deletingPathExtension().lastPathComponent)
+  }
+
+  /// 「붙여넣기」 — 클립보드의 첫 그림.
+  func pastePicture() async {
+    let board = UIPasteboard.general
+    guard board.hasImages,
+      let provider = board.itemProviders.first(where: {
+        $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+      })
+    else {
+      message = "붙여넣을 그림이 없습니다"
+      return
+    }
+    let name = provider.suggestedName ?? "붙여넣은 그림"
+    let data = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
+      _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+        continuation.resume(returning: data)
+      }
+    }
+    guard let data else {
+      message = "붙여넣을 그림을 읽지 못했습니다"
+      return
+    }
+    await insertPicture(data: data, name: name)
+  }
+
+  // MARK: 놓기
+
+  /// 그림을 캔버스 위에 띄운다. 구도 상태(장면·미술)나 비율 상태(설정화)면 그리기 상태로 바꾼 뒤 놓는다.
+  func beginPlacing(_ image: CGImage, name: String) {
+    guard !isSwitching, image.width > 0, image.height > 0 else { return }
+    settleStroke()
+    cancelLasso()
+    if isEditingPerspective { setEditingPerspective(false) }
+    if isFramingScene { startDrawingScene() }
+    if isFramingWorld { startDrawingWorld() }
+    if isEditingProportions { setEditingProportions(false) }
+    let area = PicturePlacement.startArea(
+      canvas: renderer.canvasSize, panelled: isSheet || isDesign)
+    let start = PicturePlacement.fitting(
+      pictureSize: CGSize(width: image.width, height: image.height), in: area)
+    placement = start
+    placing = PlacingPicture(image: image, name: name, start: start)
+    canvasView?.updateInputMode()
+    // 확대해 둔 곳과 상관없이 처음 자리(정면 칸·캔버스 전체)가 다 보이게.
+    canvasView?.fit()
+    canvasView?.updatePlacement()
+  }
+
+  func movePlacement(by delta: CGVector) {
+    placement?.move(by: delta)
+  }
+
+  func followPlacement(from: (CGPoint, CGPoint), to: (CGPoint, CGPoint)) {
+    placement?.follow(from: from, to: to)
+  }
+
+  /// 「좌우 뒤집기」.
+  func flipPlacement() {
+    placement?.flipHorizontally()
+    canvasView?.updatePlacement()
+  }
+
+  /// 「처음 자리로」.
+  func resetPlacement() {
+    guard let placing else { return }
+    placement = placing.start
+    canvasView?.updatePlacement()
+  }
+
+  /// 「취소」 — 아무것도 넣지 않는다.
+  func cancelPlacing() {
+    guard placing != nil, !isBaking else { return }
+    endPlacing()
+  }
+
+  /// 「놓기」: 그림을 캔버스 px로 구워 지금 레이어 바로 위에 「그림 · <이름>」 보통 레이어로 넣고 고른다.
+  func commitPlacing() async {
+    guard let picture = placing, let placement, !isBaking else { return }
+    isBaking = true
+    defer { isBaking = false }
+    let (width, height) = (Int(renderer.canvasSize.width), Int(renderer.canvasSize.height))
+    let transform = placement.bitmapTransform(canvasHeight: Double(height))
+    let image = picture.image
+    let rgba = await Task.detached(priority: .userInitiated) {
+      PictureBaker.rgba(image, transform: transform, width: width, height: height)
+    }.value
+    // 굽는 사이에 다른 문서를 열었으면(놓던 그림이 사라졌으면) 버린다.
+    guard placing?.id == picture.id else { return }
+    guard let rgba, insertLayer(named: "그림 · \(picture.name)", rgba: rgba) else {
+      message = "그림을 넣지 못했습니다"
+      return
+    }
+    endPlacing()
+  }
+
+  private func endPlacing() {
+    placing = nil
+    placement = nil
+    canvasView?.updateInputMode()
+    canvasView?.updatePlacement()
+  }
+
+  // MARK: 올가미 지우기
+
+  /// 손을 뗐을 때 — 닫힌 모양이 되면 두고 작은 막대를 띄운다. 넓이가 없으면(점·선) 버린다.
+  func closeLasso(_ shape: Lasso) {
+    lasso = shape.canClose ? shape : nil
+    if lasso == nil { lassoFrame = nil }
+    canvasView?.updateLasso()
+  }
+
+  /// 「취소」나 다른 도구·상태로 바꿀 때.
+  func cancelLasso() {
+    guard lasso != nil || lassoFrame != nil else { return }
+    lasso = nil
+    lassoFrame = nil
+    canvasView?.updateLasso()
+  }
+
+  /// 「안쪽 지우기」 · 「바깥 지우기」 — 지금 레이어에서만, 가장자리는 살짝 부드럽게. 되돌리기 한 칸.
+  func eraseLasso(_ side: LassoSide) async {
+    guard let shape = lasso, !isErasing, let layer = activeLayer else { return }
+    guard layer.isVisible else {
+      message = "숨긴 레이어에서는 지울 수 없습니다"
+      return
+    }
+    isErasing = true
+    defer { isErasing = false }
+    let (width, height) = (Int(renderer.canvasSize.width), Int(renderer.canvasSize.height))
+    let mask = await Task.detached(priority: .userInitiated) {
+      shape.eraseMask(canvasWidth: width, canvasHeight: height, side: side)
+    }.value
+    // 기다리는 사이에 올가미를 다시 둘렀거나 문서를 바꿨으면 지우지 않는다.
+    guard lasso == shape, Int(renderer.canvasSize.width) == width,
+      Int(renderer.canvasSize.height) == height
+    else { return }
+    // 캔버스 밖에만 두른 올가미의 안쪽은 지울 곳이 없다.
+    if let mask { erase(layer.id, mask: mask) }
+    cancelLasso()
+  }
+}
+
+#if DEBUG
+  /// 시뮬레이터에는 펜슬이 없어, 놓기·올가미를 실행 인자로 손대지 않고 해 보인다(`scripts/sim-shots.sh`).
+  extension EditorModel {
+    /// 놓기 상태에서: `adjust`면 두 손가락으로 줄이고 돌린 것처럼 옮긴 뒤 좌우로 뒤집고, `place`면 「놓기」를 누른다.
+    /// `lasso`가 있으면 정해 둔 모양으로 올가미를 두르고(`open`), 안쪽·바깥을 지운다. `check`면 되돌리기·다시 하기를 확인한다.
+    /// 준비 신호에 적을 줄을 돌려준다.
+    func runTracingDemo(adjust: Bool, place: Bool, lasso: String?, check: Bool) async -> [String] {
+      var lines: [String] = []
+      if let placing, let placement {
+        lines.append(
+          "놓기: 「\(placing.name)」 \(placing.image.width)×\(placing.image.height) px · 처음 자리 가운데 (\(Int(placement.center.x)), \(Int(placement.center.y))) · 배율 \(String(format: "%.3f", placement.scale))"
+        )
+      }
+      if adjust, let placement {
+        let c = placement.center
+        let turn = 12.0 * .pi / 180
+        let a1 = CGPoint(x: c.x - 300 * 0.8 * cos(turn) + 40, y: c.y - 300 * 0.8 * sin(turn) + 30)
+        let b1 = CGPoint(x: c.x + 300 * 0.8 * cos(turn) + 40, y: c.y + 300 * 0.8 * sin(turn) + 30)
+        followPlacement(
+          from: (CGPoint(x: c.x - 300, y: c.y), CGPoint(x: c.x + 300, y: c.y)), to: (a1, b1))
+        flipPlacement()
+        canvasView?.updatePlacement()
+        if let p = self.placement {
+          lines.append(
+            "옮김: 배율 \(String(format: "%.3f", p.scale)) · 돌림 \(String(format: "%.1f", p.rotation * 180 / .pi))° · 뒤집음 \(p.flipped)"
+          )
+        }
+      }
+      let layerID = place || lasso != nil ? await placeForDemo() : activeLayer?.id
+      if place || lasso != nil {
+        lines.append(layerID == nil ? "놓기 실패" : "놓음: \(layersForDemo)")
+      }
+      guard let lasso, let layerID else {
+        lines.append("레이어(위부터): \(layersForDemo)")
+        return lines
+      }
+      showLassoForDemo()
+      let side: LassoSide? =
+        switch lasso {
+        case "inside", "안쪽": .inside
+        case "outside", "바깥": .outside
+        default: nil
+        }
+      guard let side else {
+        lines.append("올가미: 둘렀음(막대) · \(self.lasso?.points.count ?? 0)점")
+        lines.append("레이어(위부터): \(layersForDemo)")
+        return lines
+      }
+      let before = opaquePixelsForDemo(layerID)
+      await eraseLasso(side)
+      let after = opaquePixelsForDemo(layerID)
+      lines.append("올가미 \(side == .inside ? "안쪽" : "바깥") 지우기: 불투명 픽셀 \(before) → \(after)")
+      if check {
+        lines += await undoCheckForDemo(layerID: layerID, placed: before, erased: after)
+      }
+      lines.append("레이어(위부터): \(layersForDemo)")
+      return lines
+    }
+
+    /// 「놓기」를 누르고 넣은 레이어를 돌려준다.
+    private func placeForDemo() async -> UUID? {
+      guard placing != nil else { return nil }
+      let count = page.layers.count
+      await commitPlacing()
+      guard page.layers.count == count + 1 else { return nil }
+      return activeLayer?.id
+    }
+
+    /// 놓은 자리(칸이 있는 문서는 정면 칸, 아니면 캔버스) 가운데의 물결진 달걀 모양. 점은 캔버스 px 실수 그대로다.
+    func showLassoForDemo() {
+      let area = PicturePlacement.startArea(
+        canvas: renderer.canvasSize, panelled: isSheet || isDesign)
+      let (rx, ry) = (area.width * 0.3, area.height * 0.36)
+      let points = (0..<240).map { i -> CGPoint in
+        let t = Double(i) / 240 * 2 * .pi
+        let wobble = 1 + 0.06 * sin(5 * t)
+        return CGPoint(
+          x: area.midX + 0.37 + rx * wobble * cos(t),
+          y: area.midY - 0.21 + ry * wobble * sin(t) * (sin(t) < 0 ? 0.9 : 1))
+      }
+      tool = .lasso
+      closeLasso(Lasso(points: points))
+    }
+
+    var layersForDemo: String {
+      page.layers.reversed().map { layer in
+        (layer.id == page.activeLayerID ? "▶" : "") + layer.name
+      }.joined(separator: " · ")
+    }
+
+    func opaquePixelsForDemo(_ id: UUID) -> Int {
+      guard let bytes = renderer.layerBytes(id) else { return -1 }
+      return bytes.withUnsafeBytes { raw in
+        raw.bindMemory(to: UInt32.self).reduce(0) { $0 + ($1 >> 24 != 0 ? 1 : 0) }
+      }
+    }
+
+    /// 되돌리기 한 번에 올가미 지우기가, 한 번 더에 그림 넣기 전체가 돌아가고, 다시 하기로 그대로 돌아오는지.
+    private func undoCheckForDemo(layerID: UUID, placed: Int, erased: Int) async -> [String] {
+      let layerCount = page.layers.count
+      undo()
+      let undoErase = opaquePixelsForDemo(layerID)
+      undo()
+      let removed =
+        !page.layers.contains { $0.id == layerID } && page.layers.count == layerCount - 1
+      redo()
+      let back = opaquePixelsForDemo(layerID)
+      let reselected = page.activeLayerID == layerID
+      redo()
+      let redoErase = opaquePixelsForDemo(layerID)
+      let ok =
+        undoErase == placed && removed && back == placed && reselected && redoErase == erased
+      return [
+        "되돌리기 확인 \(ok ? "통과" : "실패"): 올가미 되돌림 \(undoErase)(넣은 직후 \(placed)) · 그림 넣기 되돌림 레이어 빠짐 \(removed) · 다시 하기 \(back)·고름 \(reselected) · 다시 지움 \(redoErase)(지운 뒤 \(erased))"
+      ]
+    }
+  }
+#endif
+
+/// 넣은 그림을 캔버스 px로 굽는다. 메인 스레드에 묶지 않는다.
+nonisolated enum PictureBaker {
+  /// 캔버스 크기 미리 곱한 RGBA(위에서 아래 행 순서). `transform`은 `PicturePlacement.bitmapTransform`.
+  static func rgba(_ image: CGImage, transform: CGAffineTransform, width: Int, height: Int)
+    -> [UInt8]?
+  {
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+      guard
+        let ctx = CGContext(
+          data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+          bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      ctx.interpolationQuality = .high
+      ctx.concatenate(transform)
+      ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+      return true
+    }
+    return drawn ? bytes : nil
+  }
+}
