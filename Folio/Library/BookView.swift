@@ -1,9 +1,8 @@
 import FolioCore
 import SwiftUI
 
-/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 설정 · 미술 설정 · 물건 설정 · 스토리」, 설정 탭마다 그 아래 작은 전환
-/// 「내 스케치 | 참고 스케치」(명세 6단계), 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다. 스토리 탭은 스토리를 짜고, 포인트를
-/// 누르면 화면 전체로 상세가 덮인다(명세 7단계).
+/// 책 안(명세 「서재와 책」): 위쪽 탭 「캐릭터 설정 · 미술 설정 · 물건 설정 · 장면」, 탭마다 그 아래 작은 전환
+/// 「내 스케치 | 참고 스케치」(명세 6단계), 그 아래 높이가 다른 썸네일 카드가 엇갈려 쌓인다.
 struct BookView: View {
   @Bindable var app: AppModel
   @State private var creating: BookTab?
@@ -16,34 +15,18 @@ struct BookView: View {
 
   private var showingReferences: Bool { showsReferences.contains(app.tab) }
 
-  private var showsPointDetail: Bool { app.tab == .story && app.story.detailPointID != nil }
-
   var body: some View {
     VStack(spacing: 0) {
       topBar
-      if app.tab == .story {
-        StoryScreen(app: app, story: app.story)
+      shelfPicker
+      if showingReferences {
+        ReferenceSketchesView(app: app, kind: app.tab.kind)
+          .id(app.tab)
       } else {
-        shelfPicker
-        if showingReferences {
-          ReferenceSketchesView(app: app, kind: app.tab.kind)
-            .id(app.tab)
-        } else {
-          gallery
-        }
+        gallery
       }
     }
     .background(Theme.background)
-    // 상세 아래의 보기는 그대로 두어, 돌아가면 보던 자리에서 그 포인트로 옮겨 간다.
-    .accessibilityHidden(showsPointDetail)
-    .overlay {
-      if app.tab == .story, let id = app.story.detailPointID {
-        StoryPointDetail(app: app, story: app.story, pointID: id)
-          .transition(.opacity.combined(with: .scale(scale: 0.985)))
-      }
-    }
-    .animation(.easeOut(duration: 0.22), value: app.story.detailPointID)
-    .modifier(StoryPrompts(app: app, story: app.story))
     .sheet(item: $creating) { tab in
       NewPictureSheet(kind: tab.kind) { aspect in
         Task {
@@ -86,7 +69,7 @@ struct BookView: View {
     }
   }
 
-  /// 설정 탭의 「내 스케치」.
+  /// 「내 스케치」.
   private var gallery: some View {
     GeometryReader { geo in
       ScrollView {
@@ -134,9 +117,7 @@ struct BookView: View {
           .lineLimit(1)
       }
       tabs
-      if app.tab == .story {
-        StoryToolbar(app: app, story: app.story)
-      } else if showingReferences {
+      if showingReferences {
         ReferenceAddMenu(app: app, kind: app.tab.kind)
       } else {
         Button("새로 만들기", systemImage: "plus") { creating = app.tab }
@@ -215,7 +196,8 @@ struct BookView: View {
         .overlay(alignment: .topLeading) {
           if card.isStudy { StudyBadge().padding(6) }
         }
-      Text(card.name).font(.footnote).foregroundStyle(Theme.secondaryText).lineLimit(1)
+      Text(card.name).font(.footnote).foregroundStyle(Theme.secondaryText)
+        .lineLimit(app.tab.kind.cardNameLines)
     }
     .contentShape(Rectangle())
     .onTapGesture { open(card) }
@@ -317,8 +299,8 @@ struct MasonryLayout: Layout {
   }
 }
 
-/// 빈 그림(명세 11단계)의 화면 비율 하나만 고르는 작은 창. 「새로 만들기」와 포인트 상세의 「＋ 장면 그리기」가 함께 쓴다.
-/// 이름은 「캐릭터 N」처럼 정해지고, 만든 뒤 카드를 길게 눌러 바꾼다.
+/// 빈 그림(명세 11단계)의 화면 비율 하나만 고르는 작은 창(「새로 만들기」). 이름은 「캐릭터 N」처럼 정해지고, 만든 뒤 카드를
+/// 길게 눌러 바꾼다.
 struct NewPictureSheet: View {
   let kind: ReferenceKind
   let choose: (PictureAspect) -> Void

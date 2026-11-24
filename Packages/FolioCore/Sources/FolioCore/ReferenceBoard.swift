@@ -3,7 +3,7 @@ import Foundation
 
 // 명세 6단계 「참고 스케치」 · 「담기」. 형식은 앱 내부용이다.
 
-/// 참고 그림의 종류 — 어느 탭(캐릭터·미술·물건 설정, 스토리의 장면)의 참고 스케치에 놓이는지. 저장된 파일과 맞추려고
+/// 참고 그림의 종류 — 어느 탭(캐릭터·미술·물건 설정, 장면)의 참고 스케치에 놓이는지. 저장된 파일과 맞추려고
 /// 탭 이름이 바뀌기 전의 값을 그대로 둔다: `world`는 미술 설정(옛 세계관 스케치), `story`는 장면(옛 장면 스케치)이다.
 /// 물건(`object`)은 옛 메카·소품 두 탭을 합친 것이라, 저장된 `mecha` · `prop`도 물건으로 읽는다(`init(stored:)`).
 public enum ReferenceKind: String, Codable, CaseIterable, Sendable, Identifiable {
@@ -165,6 +165,17 @@ extension LibraryFolder {
   public func referenceDir(bookID: String, id: String) -> URL? {
     guard SketchName.isValidID(id) else { return nil }
     return referencesDir(bookID: bookID)?.appending(path: id, directoryHint: .isDirectory)
+  }
+
+  /// 책을 지울 때 그 책 폴더에서 참고 그림만 지운다. 책 폴더의 다른 것(예전 스토리 파일 `Story/`)은 앱이 읽지도 쓰지도
+  /// 않는 사용자의 글이라 남기고, 책 폴더는 비었을 때만 치운다(명세 「장면 탭」).
+  public func deleteBookReferences(_ bookID: String) throws {
+    let fm = FileManager.default
+    guard let book = bookDir(bookID), let references = referencesDir(bookID: bookID) else { return }
+    if fm.fileExists(atPath: Self.fsPath(references)) { try fm.removeItem(at: references) }
+    if let left = try? fm.contentsOfDirectory(atPath: Self.fsPath(book)), left.isEmpty {
+      try? fm.removeItem(at: book)
+    }
   }
 }
 

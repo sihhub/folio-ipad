@@ -17,22 +17,12 @@ import Vision
     var reference: String?
     var sketch: String?
     var visionCheck = false
-    /// 스토리 탭(명세 7단계): `example`이면 예시 파일을, `empty`면 빈 스토리로 바꾼다(확인 없이).
-    var storyExample = false
-    var storyEmpty = false
-    /// 앱 Documents 안의 이 글 파일을 가져온다(실제 「글 파일 가져오기」 길을 시험한다).
-    var storyLink: String?
-    var storyView: StoryViewKind?
-    /// 이 제목의 포인트 상세를 연다.
-    var storySelect: String?
     /// 빈 그림(명세 11단계)을 지금 탭에 만들어 연다. 값은 화면 비율(없으면 그 탭의 처음 값).
     var newPicture: PictureAspect?
     /// 원본이 있는 그림: 이 참고 그림으로 「트레이싱」·「모작하기」를 누른 것처럼 만들어 연다.
     var study: String?
     /// 만들 때 고른 상태(`trace` · `copy`). 주지 않으면 트레이싱. -demoSketch로 연 그림이면 그 상태로 바꾼다.
     var studyMode: StudyMode?
-    /// 만든 장면 그림을 이 제목의 포인트로 옮긴다(장면 참고에서 만든 것은 「포인트 없는 장면」에 들어간다).
-    var studyPoint: String?
     /// 연 그림에 정해 둔 획 몇 개를 긋고 저장한다.
     var strokes = false
     /// 트레이싱의 「원본」을 끄거나(`off`) 켠다(`on`).
@@ -64,9 +54,8 @@ import Vision
 
     static let flags: Set<String> = [
       "-demoReady", "-demoLandscape", "-demoBook", "-demoTab", "-demoReferences",
-      "-demoScrollTo", "-demoReference", "-demoSketch", "-demoVisionCheck", "-demoStory",
-      "-demoStoryLink", "-demoStoryView", "-demoStorySelect", "-demoNew", "-demoStudy",
-      "-demoStudyMode", "-demoStudyPoint", "-demoStrokes", "-demoStudyOriginal",
+      "-demoScrollTo", "-demoReference", "-demoSketch", "-demoVisionCheck", "-demoNew",
+      "-demoStudy", "-demoStudyMode", "-demoStrokes", "-demoStudyOriginal",
       "-demoInsertReference", "-demoPlaceAdjust", "-demoPlace", "-demoLasso", "-demoTracingCheck",
       "-demoHelper", "-demoHelperCheck", "-demoRemoveSketch", "-demoNewSheet",
       "-demoPictureMarks", "-demoPictureView", "-demoPictureCheck",
@@ -111,20 +100,6 @@ import Vision
       reference = value("-demoReference")
       sketch = value("-demoSketch")
       visionCheck = args.contains("-demoVisionCheck")
-      if let text = value("-demoStory") {
-        switch text {
-        case "example": storyExample = true
-        case "empty": storyEmpty = true
-        default: problems.append("-demoStory 값을 읽지 못함: \(text)")
-        }
-      }
-      storyLink = value("-demoStoryLink")
-      if let text = value("-demoStoryView") {
-        storyView =
-          ["flow", "흐름", "스토리 흐름"].contains(text)
-          ? .flow : ["scenes", "장면", "장면 모음"].contains(text) ? .scenes : .mindMap
-      }
-      storySelect = value("-demoStorySelect")
       if let i = args.firstIndex(of: "-demoNew") {
         let next = i + 1 < args.count ? args[i + 1] : ""
         let aspect = PictureAspect.allCases.first { $0.label == next || $0.rawValue == next }
@@ -140,7 +115,6 @@ import Vision
           }
         if studyMode == nil { problems.append("-demoStudyMode 값을 읽지 못함: \(text)") }
       }
-      studyPoint = value("-demoStudyPoint")
       strokes = args.contains("-demoStrokes")
       if let text = value("-demoStudyOriginal") {
         studyOriginal =
@@ -167,27 +141,16 @@ import Vision
         if pictureView == nil { problems.append("-demoPictureView 값을 읽지 못함: \(text)") }
       }
       pictureCheck = args.contains("-demoPictureCheck")
-      if storyExample || storyEmpty || storyLink != nil || storyView != nil || storySelect != nil,
-        tab == nil
-      {
-        tab = .story
-      }
-      // 장면은 스토리 탭의 「장면 모음」에 있다.
-      if let text = value("-demoTab"), ["scene", "scenes", "stories", "장면"].contains(text),
-        storyView == nil
-      {
-        storyView = .scenes
-      }
       references = args.contains("-demoReferences") || reference != nil || scrollTo != nil
     }
 
-    /// 옛 메카·소품·세계관 탭 이름도 받는다.
+    /// 옛 메카·소품·세계관 탭 이름과, 장면의 저장 값(`story`)도 받는다.
     private static func tab(_ text: String) -> BookTab? {
       switch text {
       case "character", "characters", "캐릭터": .characters
       case "world", "worlds", "art", "세계관", "미술": .worlds
       case "object", "objects", "물건", "mecha", "메카", "prop", "props", "소품": .objects
-      case "story", "스토리", "scene", "scenes", "stories", "장면": .story
+      case "scene", "scenes", "장면", "story": .scenes
       default: nil
       }
     }
@@ -242,12 +205,6 @@ import Vision
       } else if let newPicture {
         lines += await makeBlank(app, newPicture)
       } else if let sketch {
-        if app.tab == .story, let storySelect,
-          let point = app.story.story.points.first(where: { $0.title == storySelect })
-        {
-          // 그 포인트 상세에서 연 것처럼 — 「‹ 포인트 제목」으로 돌아온다.
-          app.story.openDetail(point.id)
-        }
         let cards = app.contents.cards(app.tab.kind)
         if let card = cards.first(where: { $0.name == sketch }) {
           await app.open(card.ref)
@@ -263,10 +220,6 @@ import Vision
         )
         await settle(seconds: 1)
         signalReady(lines, since: started)
-        return
-      }
-      if app.tab == .story {
-        await showStory(app, lines: lines, book: book, started: started)
         return
       }
       // 참고 스케치는 그 화면이 다 나누고 내린 뒤에 알린다(`ReferenceScreenDemo`).
@@ -297,28 +250,14 @@ import Vision
           + (removed > 0 ? " (앞 시연 \(removed)개 지움)" : "")
       ]
       if let error = await app.createStudy(request) { lines.append("실패: \(error)") }
-      if let studyPoint, kind == .story, let id = app.editor?.study?.id {
-        if let point = app.story.story.points.first(where: { $0.title == studyPoint }) {
-          app.story.moveScene(id, to: point.id)
-          await app.story.flush()
-          lines.append("포인트 「\(studyPoint)」로 옮김")
-        } else {
-          lines.append("포인트 「\(studyPoint)」이 없음")
-        }
-      }
       return lines
     }
 
-    /// 「새로 만들기」(스토리면 그 포인트의 「＋ 장면 그리기」)와 같은 길로 빈 그림을 만들어 연다.
+    /// 「새로 만들기」와 같은 길로 빈 그림을 만들어 연다.
     private func makeBlank(_ app: AppModel, _ aspect: PictureAspect) async -> [String] {
       let kind = app.tab.kind
-      var point: String?
-      if kind == .story, let storySelect {
-        point = app.story.story.points.first(where: { $0.title == storySelect })?.id
-        if let point { app.story.openDetail(point) }
-      }
-      var lines = ["빈 그림: \(kind.label) \(aspect.label)" + (point != nil ? " · 포인트에" : "")]
-      if let error = await app.createBlank(kind: kind, aspect: aspect, point: point) {
+      var lines = ["빈 그림: \(kind.label) \(aspect.label)"]
+      if let error = await app.createBlank(kind: kind, aspect: aspect) {
         lines.append("실패: \(error)")
       }
       return lines
@@ -365,44 +304,6 @@ import Vision
           "예전 문서: \(legacy.kind.rawValue) · 키 \(legacy.raw.keys.sorted().joined(separator: ","))")
       }
       return lines
-    }
-
-    /// 스토리 탭 시연: 예시나 Documents 안의 글 파일을 가져오고, 보기와 상세를 맞춘 뒤 알린다.
-    private func showStory(_ app: AppModel, lines: [String], book: Book, started: Date) async {
-      var lines = lines + ["화면: 책 「\(book.title)」 · 스토리"]
-      let story = app.story
-      if storyEmpty { story.replaceForDemo(nil) }
-      if storyExample { story.replaceForDemo(StoryOutline.exampleText) }
-      if let storyLink {
-        let url = URL.documentsDirectory.appending(path: storyLink)
-        if let text = try? String(contentsOf: url, encoding: .utf8) {
-          // 「글 파일 가져오기」와 같은 길 — 포인트가 있으면 바꾸기 전에 확인 창이 뜬다.
-          story.prepareImport(text, fileName: url.lastPathComponent)
-        } else {
-          lines.append("가져오기: 「\(storyLink)」을 읽지 못함")
-        }
-      }
-      if let storyView { story.view = storyView }
-      await story.flush()
-      // 장면 참고는 그 화면이 다 나눈 뒤에 알린다(`ReferenceScreenDemo`).
-      if references { return }
-      await settle()
-      if let storySelect {
-        if let point = story.story.points.first(where: { $0.title == storySelect }) {
-          story.openDetail(point.id)
-          lines.append("상세의 장면: \(app.sceneCards(of: point).map(\.name).joined(separator: ", "))")
-        } else {
-          lines.append("포인트 「\(storySelect)」이 없음")
-        }
-      }
-      await settle(seconds: 1)
-      let all = story.story
-      lines.append(
-        "장 \(all.chapters.count) · 포인트 \(all.points.count) · 화살표 \(all.links.count) · 장면 \(all.points.flatMap(\.sceneIDs).count) · 포인트 없는 장면 \(app.looseScenes.count) · 형식 점검 \(story.problems.count)"
-      )
-      lines.append(
-        "보기: \(story.view.title)" + (story.detailPoint.map { " · 상세 「\($0.title)」" } ?? ""))
-      signalReady(lines, since: started)
     }
 
     /// 화면이 바뀐 뒤 한두 프레임과 전환 효과를 기다린다.

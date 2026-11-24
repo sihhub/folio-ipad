@@ -162,10 +162,9 @@ actor ReferenceStore {
     return count
   }
 
-  /// 책을 지울 때 그 책의 참고 그림도 지운다.
+  /// 책을 지울 때 그 책의 참고 그림도 지운다. 예전 스토리 파일은 남긴다(`LibraryFolder.deleteBookReferences`).
   func deleteBook(_ bookID: String) throws {
-    guard let base = folder.bookDir(bookID), exists(base) else { return }
-    try fm.removeItem(at: base)
+    try folder.deleteBookReferences(bookID)
   }
 
   func originalURL(bookID: String, id: String) -> URL? {

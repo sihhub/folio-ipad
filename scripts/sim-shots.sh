@@ -25,33 +25,25 @@
 #                                          앱이 창을 90° 돌려 가로 크기로 놓고, shot이 찍은 그림을 바로 세운다(기기는 세로라
 #                                          시스템 상태 막대가 그림 왼쪽 가장자리에 세로로 남는다).
 #   -demoBook <책 이름>                     그 책을 연다(없으면 첫 책).
-#   -demoTab character|world|object|scene|story  탭을 고른다(world는 미술 설정, object는 물건 설정 — 옛 mecha·prop도 같다,
-#                                          scene은 스토리 탭의 장면 모음).
+#   -demoTab character|world|object|scene  탭을 고른다(world는 미술 설정, object는 물건 설정 — 옛 mecha·prop도 같다,
+#                                          scene은 장면 탭).
 #   -demoReferences                        「참고 스케치」 쪽을 보인다.
 #   -demoScrollTo <n>                      화면 순서(담은 순서)로 n번째 카드(0부터)가 맨 위에 오게 내린다.
 #   -demoReference <참고 그림 이름>           그 그림의 큰 그림 보기를 연다. -demoTab이 없으면 그 그림의 탭으로 간다.
 #   -demoVisionCheck                       준비 신호에 Vision 검사 결과를 적는다: 자동으로 나누기가 쓰는 요청마다 시뮬레이터에서
 #                                          되는지, CPU로는 되는지, Mac에서 읽어 둔 결과가 있는지(-demoReference 그림, 없으면 첫 그림).
-#   -demoClearReferences <탭,…|all>        모든 책에서 그 탭들(character,world,object,story — 옛 mecha·prop은 object)의 참고 그림을
+#   -demoClearReferences <탭,…|all>        모든 책에서 그 탭들(character,world,object,story — story는 장면, 옛 mecha·prop은 object)의 참고 그림을
 #                                          「모두 지우기」처럼 지운다. 지운 수는 Documents/DemoExport/cleared.txt. 실제 기기 정리에도 쓴다(devicectl process launch).
 #   그림 문서(명세 11단계):
 #   -demoNewSheet                          지금 탭의 「새로 만들기」(빈 그림의 화면 비율) 창을 띄운다.
 #   -demoNew [16:9|4:3|1:1|9:16|2.39:1]     지금 탭에 빈 그림을 「새로 만들기」처럼 만들어 연다(비율을 주지 않으면 그 탭의 처음 값).
-#                                          스토리 탭에서 -demoStorySelect와 주면 그 포인트의 「＋ 장면 그리기」와 같다.
 #   -demoStudy <참고 그림 이름>              그 그림으로 「트레이싱」·「모작하기」를 누른 것처럼 원본이 있는 그림을 만들어 연다. 같은 이름의
-#                                          앞 시연 그림은 먼저 지운다. 장면 참고에서 만든 것은 「포인트 없는 장면」에 들어간다.
+#                                          앞 시연 그림은 먼저 지운다. 그 참고 그림의 탭 「내 스케치」에 들어간다.
 #   -demoStudyMode trace|copy              -demoStudy로 만들 상태(기본 trace). -demoSketch로 연 그림이면 그 상태로 바꾼다.
-#   -demoStudyPoint <포인트 제목>            -demoStudy로 만든 장면 그림을 그 포인트로 옮긴다.
 #   -demoStudyOriginal on|off              트레이싱의 「원본」을 켜고 끈다(문서에 저장된다).
 #   -demoSketch <그림 이름>                  지금 탭의 내 스케치(예전 문서 포함)를 편집 화면으로 연다.
 #   -demoStrokes                           연 그림에 정해 둔 획(머리 둘레·몸통·팔)을 긋고 저장한다.
 #   -demoRemoveSketch <그림 이름>            -demoTab 탭에서 그 이름의 그림을 지운다(시연이 만든 그림 정리).
-#   스토리(명세 7단계):
-#   -demoStory example|empty               스토리를 예시 파일로(또는 빈 스토리로) 확인 없이 바꾼다. 저장된다.
-#   -demoStoryLink <파일 이름>               앱 Documents 안의 그 글 파일을 「글 파일 가져오기」처럼 가져온다(포인트가 있으면 확인 창).
-#   -demoStoryView mindmap|flow|scenes     스토리 보기를 고른다.
-#   -demoStorySelect <포인트 제목>            그 포인트의 상세를 화면 전체로 연다. -demoSketch와 함께 주면 그 상세에서 장면을 연 것처럼
-#                                          편집 화면의 「‹」가 그 포인트로 돌아간다.
 #   따라 그리기(명세 9·10단계). -demoNew · -demoStudy · -demoSketch로 연 그림에서:
 #   -demoInsertReference <참고 그림 이름>    「그림 넣기 ▾ › 참고 스케치에서」처럼 그 그림을 넣는다(놓기 상태).
 #   -demoPlaceAdjust                       놓기에서 두 손가락으로 줄이고 돌린 것처럼 옮긴 뒤 좌우로 뒤집는다.
