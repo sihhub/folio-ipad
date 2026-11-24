@@ -3,12 +3,10 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 책 안의 탭(명세 「서재와 책」). 참고 그림은 따로 탭을 두지 않고 탭마다 「참고 스케치」로 본다(명세 6단계). 스토리 탭은 그림
-/// 갤러리가 아니라 앱 안의 스토리를 짜고, 장면은 그 포인트 안에서 그린다(명세 7단계).
-/// `worlds`는 미술 설정, `objects`는 물건 설정이다.
+/// 책 안의 탭(명세 「서재와 책」). 참고 그림은 따로 탭을 두지 않고 탭마다 「참고 스케치」로 본다(명세 6단계).
+/// `worlds`는 미술 설정, `objects`는 물건 설정, `scenes`는 장면(옛 스토리 탭 자리, 명세 「장면 탭」)이다.
 enum BookTab: String, CaseIterable, Identifiable {
-  case characters, worlds, objects
-  case story
+  case characters, worlds, objects, scenes
   var id: Self { self }
 
   var title: String {
@@ -16,17 +14,17 @@ enum BookTab: String, CaseIterable, Identifiable {
     case .characters: "캐릭터 설정"
     case .worlds: "미술 설정"
     case .objects: "물건 설정"
-    case .story: "스토리"
+    case .scenes: "장면"
     }
   }
 
-  /// 이 탭의 그림과 참고 그림의 종류. 스토리 탭은 장면이다.
+  /// 이 탭의 그림과 참고 그림의 종류. 장면은 저장된 값과 맞추려고 옛 이름(`story`)을 그대로 쓴다.
   var kind: ReferenceKind {
     switch self {
     case .characters: .character
     case .worlds: .world
     case .objects: .object
-    case .story: .story
+    case .scenes: .story
     }
   }
 
@@ -35,7 +33,7 @@ enum BookTab: String, CaseIterable, Identifiable {
     case .character: self = .characters
     case .world: self = .worlds
     case .object: self = .objects
-    case .story: self = .story
+    case .story: self = .scenes
     }
   }
 }
@@ -60,24 +58,16 @@ final class AppModel {
   /// 지금 책의 그림들.
   private(set) var contents = BookContents()
   /// 책마다 담긴 그림 수(서재 화면의 작은 글씨).
-  private(set) var counts: [String: (characters: Int, worlds: Int, objects: Int, stories: Int)] =
+  private(set) var counts: [String: (characters: Int, worlds: Int, objects: Int, scenes: Int)] =
     [:]
   private(set) var thumbnails: [SketchRef: (modified: Date, image: UIImage)] = [:]
   var message: String?
   /// 지금 책의 참고 그림(명세 6단계 「참고 스케치」). 가져온 그림 나누기를 쥐고 있어 화면을 옮겨도 이어서 나눈다.
   let references = ReferenceLibraryModel()
-  /// 지금 책의 스토리(명세 7단계).
-  let story = StoryModel()
-  /// 여는 중인 장면 — 두 번 눌러 두 번 열지 않게.
-  private(set) var opening: SketchRef?
   /// 「가져오기」 폴더를 비우는 중인지 — 앱이 앞으로 올 때마다 부르므로 겹치지 않게.
   @ObservationIgnored private var isImporting = false
   /// 준비되기 전에 들어온 「Folio로 열기」.
   @ObservationIgnored private var pendingOpens: [URL] = []
-
-  init() {
-    story.notify = { [weak self] text in self?.notify(text) }
-  }
 
   // MARK: 시작
 
@@ -128,13 +118,10 @@ final class AppModel {
     // 「가져오기」 폴더·「Folio로 열기」로 들어온 그림이 이 책으로 온다(명세 6단계).
     UserDefaults.standard.set(id, forKey: Self.lastBookKey)
     await refreshContents()
-    await story.load(bookID: id)
-    if let book = library.book(id) { story.keepScenes(Set(book.storyIDs + book.studyIDs)) }
     await references.load(bookID: id)
   }
 
   func showLibrary() async {
-    await story.leaveBook()
     route = .library
     await refreshCounts()
   }
@@ -157,7 +144,8 @@ final class AppModel {
     return await saveLibrary(next) ? nil : "책을 고치지 못했습니다"
   }
 
-  /// 책과 그 안의 그림(예전 문서 포함)과 스토리를 모두 지운다. 예전에 교환 폴더에 추출한 파일은 건드리지 않는다.
+  /// 책과 그 안의 그림(예전 문서 포함)과 참고 그림을 지운다. 예전에 교환 폴더에 추출한 파일은 건드리지 않는다.
+  /// 예전 스토리 파일은 앱이 더는 읽지 않는 사용자의 글이라 책 폴더에 그대로 둔다(명세 「장면 탭」).
   func deleteBook(_ id: String) async {
     guard let book = library.book(id) else { return }
     var next = library
@@ -193,7 +181,7 @@ final class AppModel {
         found.characters.count, found.worlds.count, found.objects.count, found.scenes.count
       )
     }
-    counts = result.mapValues { (characters: $0.0, worlds: $0.1, objects: $0.2, stories: $0.3) }
+    counts = result.mapValues { (characters: $0.0, worlds: $0.1, objects: $0.2, scenes: $0.3) }
   }
 
   // MARK: 책 안
@@ -206,49 +194,10 @@ final class AppModel {
     await loadThumbnails(found.characters + found.worlds + found.scenes + found.objects)
   }
 
-  func cards(_ tab: BookTab) -> [SketchCard] {
-    tab == .story ? [] : contents.cards(tab.kind)
-  }
+  func cards(_ tab: BookTab) -> [SketchCard] { contents.cards(tab.kind) }
 
-  // MARK: 스토리의 장면 (명세 7단계)
-
-  /// 그 포인트의 장면 카드, 포인트 안 순서. 문서를 찾지 못한 장면은 빼고 보인다.
-  func sceneCards(of point: Story.Point) -> [SketchCard] {
-    let byID = sceneCardsByID
-    return point.sceneIDs.compactMap { byID[$0] }
-  }
-
-  /// 「포인트 없는 장면」 — 책에 담긴 순서대로(예전 장면 다음에 장면 그림). 「장면 스케치」 탭 시절의 장면도 여기 있다.
-  var looseScenes: [SketchCard] {
-    guard let book = currentBook else { return [] }
-    let byID = sceneCardsByID
-    let studies = book.studyIDs.filter { byID[$0] != nil }
-    return story.story.looseSceneIDs(in: book.storyIDs + studies).compactMap { byID[$0] }
-  }
-
-  /// 마인드맵 점과 흐름 카드의 첫 장면 썸네일.
-  func firstSceneThumbnail(_ pointID: String) -> UIImage? {
-    guard let point = story.story.point(pointID) else { return nil }
-    return sceneCards(of: point).first.flatMap { thumbnail($0.ref) }
-  }
-
-  private var sceneCardsByID: [String: SketchCard] {
-    Dictionary(
-      contents.scenes.compactMap { card in card.sceneID.map { ($0, card) } },
-      uniquingKeysWith: { first, _ in first })
-  }
-
-  func openScene(_ ref: SketchRef) async {
-    guard opening == nil else { return }
-    opening = ref
-    await open(ref)
-    opening = nil
-  }
-
-  /// 편집 화면 왼쪽 위 「‹ 」의 이름: 포인트 상세에서 열었으면 그 포인트 제목, 아니면 책 이름.
-  var editorBackTitle: String {
-    story.detailPoint?.title ?? currentBook?.title ?? "서재"
-  }
+  /// 편집 화면 왼쪽 위 「‹ 책 이름」.
+  var editorBackTitle: String { currentBook?.title ?? "서재" }
 
   /// 썸네일 파일만 읽는다. 썸네일이 생기기 전에 저장한 문서는 저장된 그림으로 한 번 만든다.
   private func loadThumbnails(_ cards: [SketchCard]) async {
@@ -268,11 +217,8 @@ final class AppModel {
 
   // MARK: 새로 만들기 (명세 11단계 「그림 문서」)
 
-  /// 빈 그림: 고른 화면 비율로 「캐릭터 N」 같은 이름의 그림 문서를 만들고 바로 연다. 장면은 `point`를 주면 그 포인트 끝에
-  /// 붙인다(「＋ 장면 그리기」). 실패하면 그 까닭을 돌려준다.
-  func createBlank(kind: ReferenceKind, aspect: PictureAspect, point: String? = nil) async
-    -> String?
-  {
+  /// 빈 그림: 고른 화면 비율로 「캐릭터 N」 같은 이름의 그림 문서를 만들고 바로 연다. 실패하면 그 까닭을 돌려준다.
+  func createBlank(kind: ReferenceKind, aspect: PictureAspect) async -> String? {
     guard let book = currentBook else { return nil }
     let name = StudyDocument.defaultName(kind: kind, existing: contents.cards(kind).map(\.name))
     let study = StudyDocument.blank(name: name, kind: kind, aspect: aspect)
@@ -284,16 +230,12 @@ final class AppModel {
     } catch {
       return "그림을 만들지 못했습니다: \(error.localizedDescription)"
     }
-    if let point {
-      story.moveScene(study.id, to: point)
-      await story.flush()
-    }
     await open(.study(study.id))
     return nil
   }
 
   /// 「트레이싱」 · 「모작하기」(명세 11단계): 창 없이 원본이 있는 그림을 만들어 그 상태로 연다. 원본은 담은 파일 바이트 그대로
-  /// 문서 폴더에 복사한다 — 참고 그림을 지워도 그림 문서는 그대로다. 장면 참고에서 만든 것은 「포인트 없는 장면」이다.
+  /// 문서 폴더에 복사한다 — 참고 그림을 지워도 그림 문서는 그대로다. 그 참고 그림의 탭 「내 스케치」에 들어간다.
   /// 실패하면 그 까닭을 돌려준다.
   func createStudy(_ request: StudyRequest) async -> String? {
     guard let book = currentBook, book.id == request.bookID else { return nil }
@@ -370,7 +312,6 @@ final class AppModel {
       case .scene(let id):
         try await store.deleteLegacy(card.ref)
         next.removeStory(id)
-        story.detachScene(id)
       case .world(let id):
         try await store.deleteLegacy(card.ref)
         next.removeWorld(id)
@@ -380,7 +321,6 @@ final class AppModel {
       case .study(let id):
         try await store.deleteStudy(id)
         next.removeStudy(id)
-        story.detachScene(id)
       }
       await saveLibrary(next)
     } catch {
@@ -493,15 +433,5 @@ final class AppModel {
   /// 편집 화면은 제 알림을 따로 띄우므로 그쪽으로 보낸다.
   func notify(_ text: String) {
     if isEditing { editor?.message = text } else { message = text }
-  }
-}
-
-extension SketchCard {
-  /// 스토리 포인트가 가리키는 장면 id — 예전 장면과 장면 그림(그림 문서).
-  var sceneID: String? {
-    switch ref {
-    case .scene(let id), .study(let id): id
-    default: nil
-    }
   }
 }

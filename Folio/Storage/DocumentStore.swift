@@ -58,7 +58,7 @@ nonisolated struct BookContents: Sendable, Equatable {
   var scenes: [SketchCard] = []
   var objects: [SketchCard] = []
 
-  /// 그 탭의 「내 스케치」 카드(장면은 스토리의 장면).
+  /// 그 탭의 「내 스케치」 카드.
   func cards(_ kind: ReferenceKind) -> [SketchCard] {
     switch kind {
     case .character: characters

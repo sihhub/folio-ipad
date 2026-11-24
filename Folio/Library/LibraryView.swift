@@ -59,8 +59,8 @@ struct LibraryView: View {
       Button("취소", role: .cancel) {}
     } message: {
       Text(
-        "책 안의 그림(캐릭터·미술·물건)과 장면, 스토리, 참고 그림이 모두 지워지고 되돌릴 수 없습니다."
-          + " 내보낸 파일과 스토리 파일 원본은 남습니다.")
+        "책 안의 그림(캐릭터·미술·물건·장면)과 참고 그림이 모두 지워지고 되돌릴 수 없습니다."
+          + " 내보낸 파일은 남습니다.")
     }
   }
 
@@ -80,7 +80,7 @@ struct LibraryView: View {
   private var empty: some View {
     VStack(spacing: 14) {
       Text("책 하나가 작품(세계) 하나입니다").font(.headline).foregroundStyle(Theme.text)
-      Text("새 책을 만들고, 그 안에 캐릭터·미술·물건 설정과 장면을 그리고 스토리를 정리해 봅니다.")
+      Text("새 책을 만들고, 그 안에 캐릭터·미술·물건 설정과 장면을 모아 따라 그려 봅니다.")
         .font(.subheadline).foregroundStyle(Theme.secondaryText)
       Button("새 책") { editing = BookDraft() }
         .buttonStyle(PillButtonStyle(prominent: true))
@@ -132,7 +132,7 @@ struct LibraryView: View {
     guard let c = app.counts[book.id] else { return " " }
     // 네 가지를 다 적으면 책 폭(11인치 세로 약 190pt)을 넘어 잘릴 수 있다 — 담긴 것만 적는다.
     let parts = [
-      ("캐릭터", c.characters), ("미술", c.worlds), ("물건", c.objects), ("장면", c.stories),
+      ("캐릭터", c.characters), ("미술", c.worlds), ("물건", c.objects), ("장면", c.scenes),
     ].filter { $0.1 > 0 }.map { "\($0.0) \($0.1)" }
     return parts.isEmpty ? "빈 책" : parts.joined(separator: " · ")
   }
