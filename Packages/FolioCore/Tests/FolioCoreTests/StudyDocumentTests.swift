@@ -59,6 +59,30 @@ struct StudyDocumentTests {
     #expect(study.canvasSize == (2400, 1600))
   }
 
+  /// 앞 빌드가 쓴 모작 문서(그림 레이어를 넣은 것)에 처음 값이 아닌 원본 켜기·불투명도와 처음 그림 문서 시절의 기초선 값을 얹었다.
+  private let copyStudy = #"""
+    {"layers":[{"opacity":1,"id":"E2D9991C-A19C-4B0A-B567-08E5F1E90976","isVisible":true,"name":"레이어 1"},{"opacity":1,"original":{"y":32,"x":146,"height":1829,"width":2188},"id":"8647E7C9-A358-40A6-A1BF-913C2EE71E5B","isVisible":true,"name":"그림 · school-of-athens"}],"mode":"copy","activeLayerID":"8647E7C9-A358-40A6-A1BF-913C2EE71E5B","originalOpacity":0.65,"height":1861,"name":"school-of-athens","kind":"story","id":"bbef97a0-2f61-4fe5-a528-aa8100803ea9","originalFileName":"original.jpeg","originalVisible":false,"width":2400,"guideVisible":true,"guideOpacity":0.55,"guide":{"heads":7,"lines":[1,2.5]}}
+    """#
+
+  @Test func 트레이싱_모작_시절_문서는_모든_키를_그대로_다시_쓴다() throws {
+    var study = try JSONDecoder().decode(StudyDocument.self, from: Data(copyStudy.utf8))
+    #expect(study.hasOriginal && study.mode == .copy)
+    #expect(!study.originalVisible && study.originalOpacity == 0.65)
+    #expect(study.otherKeys.keys.sorted() == ["guide", "guideOpacity", "guideVisible"])
+    // 편집 화면이 고치는 값만 바뀌고, 나머지 키와 값은 그대로다.
+    study.pictureView = .originalAndPencil
+    study.mirrorX = 900
+    let written = try JSONEncoder().encode(study)
+    let before = try #require(
+      try JSONSerialization.jsonObject(with: Data(copyStudy.utf8)) as? NSDictionary)
+    let after = try #require(try JSONSerialization.jsonObject(with: written) as? NSDictionary)
+    let expected = NSMutableDictionary(dictionary: before)
+    expected["pictureView"] = "originalAndPencil"
+    expected["mirrorX"] = 900
+    #expect(after == expected)
+    #expect(try JSONDecoder().decode(StudyDocument.self, from: written) == study)
+  }
+
   @Test func 빈_그림은_고른_비율의_캔버스이고_원본이_없다() throws {
     #expect(PictureAspect.allCases.map(\.label) == ["16:9", "4:3", "1:1", "9:16", "2.39:1"])
     #expect(PictureAspect.wide.canvasSize == (2400, 1350))

@@ -77,6 +77,8 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
   public var activeLayerID: UUID
   public var mirrorX: Double?
   public var pictureView: PictureView?
+  /// 이 형식이 모르는 키(처음 그림 문서의 기초선 값 등). 읽은 그대로 두었다가 다시 쓴다.
+  public private(set) var otherKeys: [String: JSONValue] = [:]
 
   public init(
     id: String, name: String, kind: ReferenceKind, width: Int, height: Int,
@@ -190,5 +192,41 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
     activeLayerID = try c.decode(UUID.self, forKey: .activeLayerID)
     mirrorX = try c.decodeIfPresent(Double.self, forKey: .mirrorX)
     pictureView = try? c.decodeIfPresent(PictureView.self, forKey: .pictureView)
+    let all = try decoder.container(keyedBy: JSONKey.self)
+    for key in all.allKeys where CodingKeys(stringValue: key.stringValue) == nil {
+      otherKeys[key.stringValue] = try? all.decode(JSONValue.self, forKey: key)
+    }
   }
+
+  public func encode(to encoder: Encoder) throws {
+    // 모르는 키와 아는 키를 한 그릇에 쓴다 — 같은 인코더에서 그릇을 두 번 열지 않게.
+    var c = encoder.container(keyedBy: JSONKey.self)
+    for (key, value) in otherKeys { try c.encode(value, forKey: JSONKey(key)) }
+    func put(_ value: (some Encodable)?, _ key: CodingKeys) throws {
+      if let value { try c.encode(value, forKey: JSONKey(key.stringValue)) }
+    }
+    try put(id, .id)
+    try put(name, .name)
+    try put(kind, .kind)
+    try put(width, .width)
+    try put(height, .height)
+    try put(originalFileName, .originalFileName)
+    try put(mode, .mode)
+    try put(originalVisible, .originalVisible)
+    try put(originalOpacity, .originalOpacity)
+    try put(layers, .layers)
+    try put(activeLayerID, .activeLayerID)
+    try put(mirrorX, .mirrorX)
+    try put(pictureView, .pictureView)
+  }
+}
+
+/// 이름을 미리 정하지 않은 JSON 키.
+private struct JSONKey: CodingKey {
+  let stringValue: String
+  var intValue: Int? { nil }
+
+  init(_ string: String) { stringValue = string }
+  init?(stringValue: String) { self.init(stringValue) }
+  init?(intValue: Int) { nil }
 }
