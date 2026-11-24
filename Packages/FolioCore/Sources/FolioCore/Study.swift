@@ -111,6 +111,23 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
       originalFileName: originalFileName, mode: mode, layers: [first], activeLayerID: first.id)
   }
 
+  /// 「이 그림 고치기」(명세 9단계): 그림 비율(가로 ÷ 세로)의 캔버스에 그림 레이어 「그림 · <그림 이름>」 하나를 골라 둔다.
+  /// 그림은 캔버스를 꼭 채운다. `original`은 구운 그림에서 비지 않은 사각형이고, 없거나 캔버스를 벗어나면 캔버스 전체다.
+  /// 레이어 밖에는 원본을 두지 않는다.
+  public static func picture(
+    name: String, pictureName: String, kind: ReferenceKind, aspect: Double,
+    original: PictureOriginal? = nil
+  ) -> StudyDocument {
+    let size = canvasSize(aspect: aspect)
+    let rect =
+      original.flatMap { $0.fits(canvasWidth: size.width, canvasHeight: size.height) ? $0 : nil }
+      ?? PictureOriginal(x: 0, y: 0, width: size.width, height: size.height)
+    let layer = LayerInfo(name: LayerInfo.pictureName(pictureName), original: rect)
+    return StudyDocument(
+      id: SketchName.makeID(), name: name, kind: kind, width: size.width, height: size.height,
+      originalFileName: nil, layers: [layer], activeLayerID: layer.id)
+  }
+
   /// 빈 그림: 고른 화면 비율의 캔버스에 「레이어 1」 하나.
   public static func blank(name: String, kind: ReferenceKind, aspect: PictureAspect)
     -> StudyDocument

@@ -204,7 +204,7 @@ struct ReferenceSketchesView: View {
         }
         Button("취소", role: .cancel) {}
       } message: {
-        Text("이 책의 참고 그림에서 지워지고 되돌릴 수 없습니다. 이 그림으로 따라 그린 그림은 그대로 남습니다.")
+        Text("이 책의 참고 그림에서 지워지고 되돌릴 수 없습니다. 이 그림으로 고친 그림은 그대로 남습니다.")
       }
   }
 
@@ -234,12 +234,12 @@ struct ReferenceSketchesView: View {
   private var emptyLine: String {
     let what =
       switch kind {
-      case .character: "따라 그릴 캐릭터 그림을 모읍니다."
-      case .world: "따라 그릴 건물·거리·방·자연 같은 장소 그림을 모읍니다."
-      case .object: "따라 그릴 탈것·메카, 무기·도구, 소품 그림을 모읍니다."
-      case .story: "따라 그릴 한 장면(게임 컷씬·영화·애니메이션의 한 순간) 그림을 모읍니다."
+      case .character: "고칠 캐릭터 그림을 모읍니다."
+      case .world: "고칠 건물·거리·방·자연 같은 장소 그림을 모읍니다."
+      case .object: "고칠 탈것·메카, 무기·도구, 소품 그림을 모읍니다."
+      case .story: "고쳐 볼 한 장면(게임 컷씬·영화·애니메이션의 한 순간) 그림을 모읍니다."
       }
-    return what + " 큰 그림의 「트레이싱」 · 「모작하기」로 바로 따라 그립니다."
+    return what + " 큰 그림의 「이 그림 고치기」로 바로 넣어 고칩니다."
       + "\n사진·파일에서 고르거나 붙여넣거나 끌어다 놓으세요. 파일 앱의 「Folio › 가져오기 › \(kind.importFolderName)」 폴더에 넣어도 이 탭으로 들어옵니다."
   }
 }

@@ -235,7 +235,7 @@ struct BookView: View {
     let tab = app.tab
     return VStack(spacing: 12) {
       Text("아직 \(tab.kind.label) 그림이 없습니다").font(.headline).foregroundStyle(Theme.text)
-      Text("「참고 스케치」의 그림을 「트레이싱」 · 「모작하기」로 따라 그리거나, 빈 그림에 그립니다.")
+      Text("「참고 스케치」의 그림을 「이 그림 고치기」로 넣어 고치거나, 빈 그림에 그립니다.")
         .font(.subheadline).foregroundStyle(Theme.secondaryText)
         .multilineTextAlignment(.center)
       Button("새로 만들기") { creating = tab }

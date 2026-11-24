@@ -220,7 +220,7 @@ final class AppModel {
 
   func thumbnail(_ ref: SketchRef) -> UIImage? { thumbnails[ref]?.image }
 
-  // MARK: 새로 만들기 (명세 11단계 「그림 문서」)
+  // MARK: 새로 만들기 (명세 「그림 문서」)
 
   /// 빈 그림: 고른 화면 비율로 「캐릭터 N」 같은 이름의 그림 문서를 만들고 바로 연다. 실패하면 그 까닭을 돌려준다.
   func createBlank(kind: ReferenceKind, aspect: PictureAspect) async -> String? {
@@ -239,29 +239,39 @@ final class AppModel {
     return nil
   }
 
-  /// 「트레이싱」 · 「모작하기」(명세 11단계): 창 없이 원본이 있는 그림을 만들어 그 상태로 연다. 원본은 담은 파일 바이트 그대로
-  /// 문서 폴더에 복사한다 — 참고 그림을 지워도 그림 문서는 그대로다. 그 참고 그림의 탭 「내 스케치」에 들어간다.
-  /// 실패하면 그 까닭을 돌려준다.
+  /// 「이 그림 고치기」(명세 9단계): 창 없이 그 그림을 그림 레이어 하나로 넣은 그림 문서를 만들어 연다. 그림은 캔버스(그림 비율,
+  /// 긴 변 2400)를 꼭 채우고, 원본은 그 그림 레이어가 기억한다 — 참고 그림을 지워도 그림 문서는 그대로다. 문서의 처음 상태라
+  /// 그림 넣기 기록이 아니다(되돌리기로 없어지지 않는다). 그 참고 그림의 탭 「내 스케치」에 들어간다. 실패하면 그 까닭을 돌려준다.
   func createStudy(_ request: StudyRequest) async -> String? {
     guard let book = currentBook, book.id == request.bookID else { return nil }
     guard
       let url = await references.store.originalURL(
         bookID: request.bookID, id: request.referenceID)
     else { return "참고 그림 파일을 찾지 못했습니다" }
-    let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
-    guard let data else { return "참고 그림을 읽지 못했습니다" }
-    let fileName = ReferenceImage.originalFileName(extension: url.pathExtension)
+    let size = StudyDocument.canvasSize(aspect: request.aspect)
+    let baked = await Task.detached(priority: .userInitiated) {
+      PictureBaker.filling(url: url, width: size.width, height: size.height)
+    }.value
+    guard let baked else { return "참고 그림을 읽지 못했습니다" }
     // 같은 탭 「내 스케치」의 이름(예전 문서 포함)과 겹치지 않게 번호를 붙인다.
     let taken = contents.cards(request.kind).map(\.name)
-    let study = StudyDocument.new(
-      name: StudyDocument.uniqueName(request.name, existing: taken), kind: request.kind,
-      aspect: request.aspect, originalFileName: fileName, mode: request.mode)
+    let study = StudyDocument.picture(
+      name: StudyDocument.uniqueName(request.name, existing: taken), pictureName: request.name,
+      kind: request.kind, aspect: request.aspect, original: baked.bounds)
+    let layer = study.layers[0]
+    guard let rect = layer.original else { return "그림을 만들지 못했습니다" }
+    let original = await Task.detached(priority: .userInitiated) {
+      cropRGBA(baked.rgba, width: size.width, rect: rect.rect)
+    }.value
+    // 펜슬 자리 파일도 있어야 열 때 그림 레이어로 읽는다. 아직 펜슬로 그린 곳이 없어 비어 있다.
+    let picture = PictureFiles(
+      rect: rect, original: original, pencil: [UInt8](repeating: 0, count: rect.pixelCount))
     var next = library
     next.addStudy(study.id, to: book.id)
     guard await saveLibrary(next) else { return "그림을 만들지 못했습니다" }
     do {
-      try await store.writeStudyOriginal(data, named: fileName, for: study.id)
-      try await store.saveStudy(study, layers: [:])
+      try await store.saveStudy(
+        study, layers: [layer.id: baked.rgba], pictures: [layer.id: picture])
     } catch {
       return "그림을 만들지 못했습니다: \(error.localizedDescription)"
     }

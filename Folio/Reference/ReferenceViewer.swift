@@ -1,19 +1,18 @@
 import FolioCore
 import SwiftUI
 
-/// 참고 그림 하나로 만들 원본이 있는 그림(명세 11단계). 이름은 그림 이름이고, 겹치면 번호를 붙인다.
+/// 「이 그림 고치기」로 만들 그림 문서(명세 9단계). 이름은 그림 이름이고, 겹치면 번호를 붙인다.
 struct StudyRequest: Sendable {
   var bookID: String
   var referenceID: String
   var kind: ReferenceKind
   var name: String
-  /// 원본 가로 ÷ 세로(방향을 바로 세운 크기).
+  /// 그림 가로 ÷ 세로(방향을 바로 세운 크기).
   var aspect: Double
-  var mode: StudyMode
 }
 
-/// 참고 스케치의 큰 그림(명세 6단계 「참고 스케치」). 두 손가락으로 키우고 옮긴다. 위쪽 「트레이싱」 · 「모작하기」로 그 그림을
-/// 원본으로 둔 그림 문서를 창 없이 바로 만든다(명세 11단계). 다른 탭의 그림을 만드는 버튼은 두지 않는다.
+/// 참고 스케치의 큰 그림(명세 6단계 「참고 스케치」). 두 손가락으로 키우고 옮긴다. 위쪽 「이 그림 고치기」로 그 그림을 그림 레이어로
+/// 넣은 그림 문서를 창 없이 바로 만든다(명세 9단계). 다른 탭의 그림을 만드는 버튼은 두지 않는다.
 struct ReferenceViewer: View {
   @Bindable var model: ReferenceViewerModel
   let onClose: () -> Void
@@ -52,15 +51,10 @@ struct ReferenceViewer: View {
         }
         Text("\(model.kind.label) 참고").font(.subheadline.weight(.semibold))
           .foregroundStyle(Theme.secondaryText)
-        HStack(spacing: 8) {
-          Button("트레이싱", systemImage: "square.2.layers.3d.bottom.filled") { start(.trace) }
-            .buttonStyle(PillButtonStyle())
-            .disabled(model.display == nil)
-          Button("모작하기", systemImage: "rectangle.split.2x1") { start(.copy) }
-            .buttonStyle(PillButtonStyle(prominent: true))
-            .disabled(model.display == nil)
-        }
-        .fixedSize()
+        Button("이 그림 고치기", systemImage: "pencil.and.scribble", action: start)
+          .buttonStyle(PillButtonStyle(prominent: true))
+          .disabled(model.display == nil)
+          .fixedSize()
       }
       if showsNameRow {
         Text(model.image.name).font(.headline).foregroundStyle(Theme.text)
@@ -95,11 +89,11 @@ struct ReferenceViewer: View {
   }
 
   /// 그림 문서는 보기 화면이 닫힌 뒤에 만든다(`ReferenceSketchesView`) — 덮개가 열린 채로 화면이 편집으로 바뀌지 않게.
-  private func start(_ mode: StudyMode) {
+  private func start() {
     onStudy(
       StudyRequest(
         bookID: model.bookID, referenceID: model.image.id, kind: model.kind,
-        name: model.image.name, aspect: model.image.aspect, mode: mode))
+        name: model.image.name, aspect: model.image.aspect))
   }
 }
 

@@ -33,6 +33,33 @@ struct StudyDocumentTests {
     #expect(StudyMode.allCases.map(\.label) == ["트레이싱", "모작"])
   }
 
+  @Test func 이_그림_고치기는_캔버스를_채운_그림_레이어_하나로_시작한다() {
+    let study = StudyDocument.picture(
+      name: "주인공 전신 2", pictureName: "주인공 전신", kind: .character, aspect: 0.75)
+    #expect(study.canvasSize == (1800, 2400))
+    #expect(study.name == "주인공 전신 2" && study.kind == .character)
+    #expect(study.layers.map(\.name) == ["그림 · 주인공 전신"])
+    #expect(study.activeLayerID == study.layers[0].id)
+    // 그림이 캔버스를 꼭 채우고, 원본은 그림 레이어가 기억한다 — 레이어 밖 원본은 없다.
+    #expect(study.layers[0].original == PictureOriginal(x: 0, y: 0, width: 1800, height: 2400))
+    #expect(!study.hasOriginal && study.originalFileName == nil)
+    #expect(study.pictureView == nil)
+    #expect(PictureView.resolved(study.pictureView, layers: study.layers) == .edited)
+    #expect(StudyDocument.isValidID(study.id))
+  }
+
+  @Test func 이_그림_고치기의_원본은_비지_않은_곳만_담고_벗어나면_캔버스_전체다() {
+    let trimmed = PictureOriginal(x: 10, y: 0, width: 2380, height: 1350)
+    let study = StudyDocument.picture(
+      name: "바다", pictureName: "바다", kind: .story, aspect: 16.0 / 9, original: trimmed)
+    #expect(study.canvasSize == (2400, 1350))
+    #expect(study.layers[0].original == trimmed)
+    let outside = PictureOriginal(x: 100, y: 0, width: 2400, height: 1350)
+    let fixed = StudyDocument.picture(
+      name: "바다", pictureName: "바다", kind: .story, aspect: 16.0 / 9, original: outside)
+    #expect(fixed.layers[0].original == PictureOriginal(x: 0, y: 0, width: 2400, height: 1350))
+  }
+
   @Test func 저장하고_다시_읽으면_그대로다() throws {
     var study = StudyDocument.new(
       name: "모작", kind: .character, aspect: 1.5, originalFileName: "original.heic", mode: .copy)

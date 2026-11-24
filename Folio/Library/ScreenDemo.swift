@@ -19,9 +19,9 @@ import Vision
     var visionCheck = false
     /// 빈 그림(명세 11단계)을 지금 탭에 만들어 연다. 값은 화면 비율(없으면 그 탭의 처음 값).
     var newPicture: PictureAspect?
-    /// 원본이 있는 그림: 이 참고 그림으로 「트레이싱」·「모작하기」를 누른 것처럼 만들어 연다.
+    /// 이 참고 그림으로 「이 그림 고치기」(명세 9단계)를 누른 것처럼 그림 문서를 만들어 열고, 처음 상태를 확인한다.
     var study: String?
-    /// 만들 때 고른 상태(`trace` · `copy`). 주지 않으면 트레이싱. -demoSketch로 연 그림이면 그 상태로 바꾼다.
+    /// -demoSketch로 연 원본이 있는 그림(트레이싱·모작 시절)의 상태를 바꾼다.
     var studyMode: StudyMode?
     /// 연 그림에 정해 둔 획 몇 개를 긋고 저장한다.
     var strokes = false
@@ -233,24 +233,54 @@ import Vision
       signalReady(lines, since: started)
     }
 
-    /// 「트레이싱」·「모작하기」와 같은 길로 원본이 있는 그림을 만들어 연다. 같은 이름의 앞 시연 그림은 먼저 지운다 — 시연을 늘
-    /// 같은 상태에서 시작하고, 이름에 번호가 붙지 않게.
+    /// 「이 그림 고치기」와 같은 길로 그림 문서를 만들어 연다. 같은 이름의 앞 시연 그림(레이어 밖 원본이 없는 그림 문서)은 먼저
+    /// 지운다 — 시연을 늘 같은 상태에서 시작하고, 이름에 번호가 붙지 않게. 트레이싱·모작 시절 문서는 건드리지 않는다.
     private func makeStudy(_ app: AppModel, _ name: String, book: Book) async -> [String] {
       let images = await app.references.store.references(bookID: book.id)
       guard let image = images.first(where: { $0.name == name }), let kind = image.kind else {
         return ["참고 그림 「\(name)」이 없음"]
       }
       let removed = await app.removeStudiesForDemo(named: name, kind: kind)
-      let mode = studyMode ?? .trace
       let request = StudyRequest(
         bookID: book.id, referenceID: image.id, kind: kind, name: image.name,
-        aspect: image.aspect, mode: mode)
+        aspect: image.aspect)
       var lines = [
-        "\(mode == .trace ? "트레이싱" : "모작하기"): 「\(name)」 → \(kind.label)"
+        "이 그림 고치기: 「\(name)」 → \(kind.label)"
           + (removed > 0 ? " (앞 시연 \(removed)개 지움)" : "")
       ]
-      if let error = await app.createStudy(request) { lines.append("실패: \(error)") }
+      let started = Date()
+      if let error = await app.createStudy(request) {
+        lines.append("실패: \(error)")
+      } else {
+        lines.append(String(format: "만들어 열기까지 %.2f초", Date().timeIntervalSince(started)))
+      }
       return lines
+    }
+
+    /// 「이 그림 고치기」 바로 뒤의 처음 상태(명세 9단계): 캔버스를 꼭 채운 그림 레이어 하나가 골라져 있고, 레이어 밖 원본 ·
+    /// 놓기 상태 · 되돌리기 기록이 없고, 그리기 상태(붓) · 보기 ①이다.
+    private func startCheck(_ editor: EditorModel) -> String {
+      guard let study = editor.study else { return "이 그림 고치기 확인 실패: 그림 문서가 아님" }
+      let size = editor.page.canvasSize
+      let layer = study.layers.first
+      let checks: [(String, Bool)] = [
+        ("레이어 1장", study.layers.count == 1),
+        ("그림 레이어", layer?.isPicture == true && editor.renderer.isPicture(layer!.id)),
+        ("이름 「\(layer?.name ?? "")」", layer?.name == LayerInfo.pictureName(self.study ?? "")),
+        ("골라짐", layer?.id == study.activeLayerID),
+        (
+          "캔버스 채움 \(layer?.original.map { "\($0.width)×\($0.height)" } ?? "-")",
+          layer?.original == PictureOriginal(x: 0, y: 0, width: size.width, height: size.height)
+        ),
+        ("레이어 밖 원본 없음", !study.hasOriginal),
+        ("되돌리기 없음", !editor.canUndo),
+        ("놓기 아님", !editor.isPlacing),
+        ("붓", editor.tool == .brush),
+        ("보기 ①", editor.pictureView == .edited && editor.pictureViewSwitch == .center),
+      ]
+      let failed = checks.filter { !$0.1 }
+      return "이 그림 고치기 확인 \(failed.isEmpty ? "통과" : "실패"): "
+        + checks.map { "\($0.0)\($0.1 ? "" : " ✗")" }.joined(separator: " · ")
     }
 
     /// 「새로 만들기」와 같은 길로 빈 그림을 만들어 연다.
@@ -267,6 +297,7 @@ import Vision
     /// 사람이 누르는 것과 같은 함수를 부른다.
     private func editing(_ editor: EditorModel, app: AppModel, book: Book) async -> [String] {
       var lines: [String] = []
+      if study != nil { lines.append(startCheck(editor)) }
       if let insertReference {
         if let image = app.references.images.first(where: { $0.name == insertReference }),
           let url = await app.references.store.originalURL(bookID: book.id, id: image.id)
