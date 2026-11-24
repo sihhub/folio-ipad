@@ -332,6 +332,15 @@ struct NewPictureSheet: View {
   }
 
   var body: some View {
+    // 창이 내용보다 길어도 위에서부터 놓이게 스크롤 안에 둔다.
+    ScrollView { content }
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(width: 580)
+      .background(Theme.surface)
+      .presentationBackground(Theme.surface)
+  }
+
+  private var content: some View {
     VStack(alignment: .leading, spacing: 22) {
       VStack(alignment: .leading, spacing: 6) {
         Text("새 \(kind.label) 그림").font(.title2.weight(.bold)).foregroundStyle(Theme.text)
@@ -355,9 +364,6 @@ struct NewPictureSheet: View {
       }
     }
     .padding(28)
-    .frame(width: 580)
-    .background(Theme.surface)
-    .presentationBackground(Theme.surface)
   }
 
   private func aspectButton(_ option: PictureAspect) -> some View {

@@ -267,7 +267,9 @@
       guard let a, let b, a.count == b.count else { return (-1, -1) }
       let width = Int(renderer.canvasSize.width)
       var (left, right) = (0, 0)
-      for i in stride(from: 0, to: a.count, by: 4) where a[i + 3] != b[i + 3] {
+      // 색까지 본다 — 불투명한 그림 레이어 위의 획은 알파를 바꾸지 않는다.
+      for i in stride(from: 0, to: a.count, by: 4)
+      where a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] || a[i + 3] != b[i + 3] {
         if Double((i / 4) % width) < axis { left += 1 } else { right += 1 }
       }
       return (left, right)
