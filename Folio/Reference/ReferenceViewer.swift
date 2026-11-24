@@ -29,32 +29,45 @@ struct ReferenceViewer: View {
     .task { await model.load() }
   }
 
+  /// 장면 참고의 이름은 무슨 장면인지 적은 주제라 길다(명세 6단계) — 위쪽 줄에서 잘리지 않게 그 아래 한 줄을 따로 쓴다.
+  private var showsNameRow: Bool { model.kind == .story }
+
   private var topBar: some View {
-    CenteredBarLayout(spacing: 12) {
-      HStack(spacing: 12) {
-        Button(action: onClose) {
-          HStack(spacing: 4) {
-            Image(systemName: "chevron.left").font(.body.weight(.semibold))
-            Text("참고 스케치")
+    VStack(alignment: .leading, spacing: 2) {
+      CenteredBarLayout(spacing: 12) {
+        HStack(spacing: 12) {
+          Button(action: onClose) {
+            HStack(spacing: 4) {
+              Image(systemName: "chevron.left").font(.body.weight(.semibold))
+              Text("참고 스케치")
+            }
+            .foregroundStyle(Theme.secondaryText)
+            .frame(height: 36)
+            .contentShape(Rectangle())
           }
-          .foregroundStyle(Theme.secondaryText)
-          .frame(height: 36)
-          .contentShape(Rectangle())
+          .buttonStyle(.plain)
+          if !showsNameRow {
+            Text(model.image.name).font(.headline).foregroundStyle(Theme.text).lineLimit(1)
+          }
         }
-        .buttonStyle(.plain)
-        Text(model.image.name).font(.headline).foregroundStyle(Theme.text).lineLimit(1)
+        Text("\(model.kind.label) 참고").font(.subheadline.weight(.semibold))
+          .foregroundStyle(Theme.secondaryText)
+        HStack(spacing: 8) {
+          Button("트레이싱", systemImage: "square.2.layers.3d.bottom.filled") { start(.trace) }
+            .buttonStyle(PillButtonStyle())
+            .disabled(model.display == nil)
+          Button("모작하기", systemImage: "rectangle.split.2x1") { start(.copy) }
+            .buttonStyle(PillButtonStyle(prominent: true))
+            .disabled(model.display == nil)
+        }
+        .fixedSize()
       }
-      Text("\(model.kind.label) 참고").font(.subheadline.weight(.semibold))
-        .foregroundStyle(Theme.secondaryText)
-      HStack(spacing: 8) {
-        Button("트레이싱", systemImage: "square.2.layers.3d.bottom.filled") { start(.trace) }
-          .buttonStyle(PillButtonStyle())
-          .disabled(model.display == nil)
-        Button("모작하기", systemImage: "rectangle.split.2x1") { start(.copy) }
-          .buttonStyle(PillButtonStyle(prominent: true))
-          .disabled(model.display == nil)
+      if showsNameRow {
+        Text(model.image.name).font(.headline).foregroundStyle(Theme.text)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.bottom, 2)
       }
-      .fixedSize()
     }
     .padding(.horizontal, 24)
     .padding(.vertical, 12)

@@ -38,6 +38,11 @@ enum BookTab: String, CaseIterable, Identifiable {
   }
 }
 
+extension ReferenceKind {
+  /// 카드 아래 이름 줄 수. 장면은 이름이 「주제 · 출처」라 길어서 두 줄까지 보인다(명세 6단계).
+  var cardNameLines: Int { self == .story ? 2 : 1 }
+}
+
 /// 서재 → 책 → 편집 화면. 앱을 열면 서재가 나온다.
 @Observable
 final class AppModel {

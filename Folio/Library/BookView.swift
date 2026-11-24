@@ -196,7 +196,8 @@ struct BookView: View {
         .overlay(alignment: .topLeading) {
           if card.isStudy { StudyBadge().padding(6) }
         }
-      Text(card.name).font(.footnote).foregroundStyle(Theme.secondaryText).lineLimit(1)
+      Text(card.name).font(.footnote).foregroundStyle(Theme.secondaryText)
+        .lineLimit(app.tab.kind.cardNameLines)
     }
     .contentShape(Rectangle())
     .onTapGesture { open(card) }
