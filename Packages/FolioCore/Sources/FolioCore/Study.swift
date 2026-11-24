@@ -62,7 +62,7 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
   /// 앱 안 폴더 이름. 사용자가 고치는 이름(`name`)과 나눠, 이름을 바꿔도 폴더는 그대로 둔다.
   public var id: String
   public var name: String
-  /// 어느 탭의 그림인지(장면은 스토리).
+  /// 어느 탭의 그림인지(장면은 저장된 값과 맞추려고 옛 이름 `story`).
   public var kind: ReferenceKind
   /// 만들 때 정하고 바꾸지 않는다 — 레이어 크기가 여기에 묶여 있다.
   public var width: Int

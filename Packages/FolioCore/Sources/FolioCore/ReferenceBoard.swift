@@ -3,7 +3,7 @@ import Foundation
 
 // 명세 6단계 「참고 스케치」 · 「담기」. 형식은 앱 내부용이다.
 
-/// 참고 그림의 종류 — 어느 탭(캐릭터·미술·물건 설정, 스토리의 장면)의 참고 스케치에 놓이는지. 저장된 파일과 맞추려고
+/// 참고 그림의 종류 — 어느 탭(캐릭터·미술·물건 설정, 장면)의 참고 스케치에 놓이는지. 저장된 파일과 맞추려고
 /// 탭 이름이 바뀌기 전의 값을 그대로 둔다: `world`는 미술 설정(옛 세계관 스케치), `story`는 장면(옛 장면 스케치)이다.
 /// 물건(`object`)은 옛 메카·소품 두 탭을 합친 것이라, 저장된 `mecha` · `prop`도 물건으로 읽는다(`init(stored:)`).
 public enum ReferenceKind: String, Codable, CaseIterable, Sendable, Identifiable {
