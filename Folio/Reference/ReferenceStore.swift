@@ -26,6 +26,29 @@ actor ReferenceStore {
     var failed: [String] = []
 
     var isEmpty: Bool { added.isEmpty && duplicates == 0 && failed.isEmpty }
+
+    mutating func merge(_ other: ImportSummary) {
+      added += other.added
+      duplicates += other.duplicates
+      failed += other.failed
+    }
+  }
+
+  /// 「가져오기」에서 담을 그림 하나와 들어갈 탭(맨 위는 nil — 자동으로 나눈다).
+  nonisolated struct ImportItem: Sendable {
+    let url: URL
+    let kind: ReferenceKind?
+  }
+
+  /// 같은 그림인지·「참고 N」 번호를 가리는 데 쓰는, 이미 담긴 그림의 요약.
+  private struct Known {
+    var hashes: Set<String>
+    var names: [String]
+
+    init(_ images: [ReferenceImage]) {
+      hashes = Set(images.map(\.contentHash))
+      names = images.map(\.name)
+    }
   }
 
   private func fsPath(_ url: URL) -> String { LibraryFolder.fsPath(url) }
@@ -61,16 +84,30 @@ actor ReferenceStore {
   func add(
     _ data: Data, suggestedName: String?, bookID: String, kind: ReferenceKind?, now: Date = Date()
   ) -> AddOutcome {
-    guard let info = ReferenceImageIO.info(data), let dir = folder.referencesDir(bookID: bookID)
+    guard let info = ReferenceImageIO.info(data), folder.referencesDir(bookID: bookID) != nil
+    else { return .unreadable }
+    var known = Known(references(bookID: bookID))
+    return add(
+      data, info: info, suggestedName: suggestedName, bookID: bookID, kind: kind, now: now,
+      known: &known)
+  }
+
+  /// 여러 장을 담을 때는 `known`을 한 번만 읽어 이어 쓴다 — 그림마다 책의 `reference.json`을 모두 다시 읽으면
+  /// 담긴 그림이 수천 장일 때 한 장에 1초 가까이 걸린다.
+  private func add(
+    _ data: Data, info: ReferenceImageIO.Info? = nil, suggestedName: String?, bookID: String,
+    kind: ReferenceKind?, now: Date, known: inout Known
+  ) -> AddOutcome {
+    guard let info = info ?? ReferenceImageIO.info(data),
+      let dir = folder.referencesDir(bookID: bookID)
     else { return .unreadable }
     let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    let existing = references(bookID: bookID)
-    guard !existing.contains(where: { $0.contentHash == hash }) else { return .duplicate }
+    guard !known.hashes.contains(hash) else { return .duplicate }
     let id = SketchName.makeID()
     let base = dir.appending(path: id, directoryHint: .isDirectory)
     let name =
       suggestedName.flatMap(SketchName.cleanedName)
-      ?? ReferenceImage.defaultName(existing: existing.map(\.name))
+      ?? ReferenceImage.defaultName(existing: known.names)
     let image = ReferenceImage(
       id: id, name: name, addedAt: now,
       fileName: ReferenceImage.originalFileName(extension: info.fileExtension), width: info.width,
@@ -83,6 +120,8 @@ actor ReferenceStore {
           to: base.appending(path: ReferenceImage.thumbnailFileName), options: .atomic)
       }
       try writeMetadata(image, in: base)
+      known.hashes.insert(hash)
+      known.names.append(name)
       return .added(image)
     } catch {
       try? fm.removeItem(at: base)
@@ -171,28 +210,36 @@ actor ReferenceStore {
     LibraryFolder.importCandidates(in: dir, nested: kind != nil)
   }
 
-  /// 「가져오기」 폴더의 그림을 그 책에 담고 원본은 지운다. 이미 담긴 그림도 원본을 지운다 — 같은 파일을 두 번 넣지 않으려고.
+  /// 「가져오기」 폴더에서 담을 그림, 담을 순서대로(맨 위 다음 종류 폴더). 담기는 `importFiles`로 몇 장씩 나눠 한다.
+  func importItems() -> [ImportItem] {
+    prepareImportFolder()
+    return importSources().flatMap { source in
+      candidates(in: source.dir, kind: source.kind).map { ImportItem(url: $0, kind: source.kind) }
+    }
+  }
+
+  /// 「가져오기」의 그림 몇 장을 그 책에 담고 원본은 지운다. 이미 담긴 그림도 원본을 지운다 — 같은 파일을 두 번 넣지 않으려고.
   /// 읽지 못한 그림은 그대로 두고 이름을 알린다. 그림이 아닌 파일과 폴더(비어도)는 건드리지 않는다 — 사용자가 만든 정리라서.
   /// 참고 그림 이름은 파일 이름(확장자 뺌)이다. 하위 폴더 이름은 붙이지 않는다.
-  func importFolder(into bookID: String) -> ImportSummary {
-    prepareImportFolder()
+  /// 이미 담긴 그림은 부를 때마다 새로 읽는다 — 사이사이 지운 그림을 같은 그림으로 여겨 원본을 지우지 않게.
+  func importFiles(_ items: [ImportItem], into bookID: String) -> ImportSummary {
     var summary = ImportSummary()
-    for (dir, kind) in importSources() {
-      for url in candidates(in: dir, kind: kind) {
-        let name = url.lastPathComponent
-        guard let data = try? Data(contentsOf: url) else { continue }
-        let outcome = add(
-          data, suggestedName: ReferenceImage.name(fromFileName: name), bookID: bookID, kind: kind)
-        switch outcome {
-        case .added(let image):
-          summary.added.append(image.id)
-          try? fm.removeItem(at: url)
-        case .duplicate:
-          summary.duplicates += 1
-          try? fm.removeItem(at: url)
-        case .unreadable:
-          summary.failed.append(name)
-        }
+    var known = Known(references(bookID: bookID))
+    for item in items {
+      let name = item.url.lastPathComponent
+      guard let data = try? Data(contentsOf: item.url) else { continue }
+      let outcome = add(
+        data, suggestedName: ReferenceImage.name(fromFileName: name), bookID: bookID,
+        kind: item.kind, now: Date(), known: &known)
+      switch outcome {
+      case .added(let image):
+        summary.added.append(image.id)
+        try? fm.removeItem(at: item.url)
+      case .duplicate:
+        summary.duplicates += 1
+        try? fm.removeItem(at: item.url)
+      case .unreadable:
+        summary.failed.append(name)
       }
     }
     return summary

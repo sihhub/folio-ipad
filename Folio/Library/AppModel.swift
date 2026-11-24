@@ -439,9 +439,22 @@ final class AppModel {
       await store.prepareImportFolder()
       return
     }
-    let summary = await store.importFolder(into: book.id)
-    await announce(summary, into: book)
+    // 몇 장씩 나눠 담는다 — 한 번에 다 담으면 그동안 저장소가 묶여 참고 스케치가 빈 채로 남는다.
+    // 사이사이 목록을 다시 읽어 담긴 그림부터 보이게 하고, 알림은 끝에 한 번만 모두 센다.
+    let items = await store.importItems()
+    var summary = ReferenceStore.ImportSummary()
+    for start in stride(from: 0, to: items.count, by: Self.importBatchSize) {
+      let batch = Array(items[start..<min(start + Self.importBatchSize, items.count)])
+      let part = await store.importFiles(batch, into: book.id)
+      summary.merge(part)
+      if currentBook?.id == book.id, !part.added.isEmpty {
+        await references.didAdd(part.added)
+      }
+    }
+    await announce(summary, into: book, refreshed: true)
   }
+
+  private static let importBatchSize = 24
 
   /// 다른 앱의 「Folio로 열기」 — 어느 탭의 참고인지는 자동으로 나눈다.
   func importOpened(_ url: URL) async {
@@ -460,9 +473,12 @@ final class AppModel {
   }
 
   /// 지금 연 책으로 들어왔으면 바로 나눈다. 다른 책이면 그 책을 열 때 나눈다.
-  private func announce(_ summary: ReferenceStore.ImportSummary, into book: Book) async {
+  /// `refreshed`: 담는 동안 이미 목록을 다시 읽었다.
+  private func announce(
+    _ summary: ReferenceStore.ImportSummary, into book: Book, refreshed: Bool = false
+  ) async {
     guard !summary.isEmpty else { return }
-    if currentBook?.id == book.id { await references.didAdd(summary.added) }
+    if !refreshed, currentBook?.id == book.id { await references.didAdd(summary.added) }
     var parts: [String] = []
     if !summary.added.isEmpty {
       parts.append("「\(book.title)」 참고 스케치에 그림 \(summary.added.count)장을 담았습니다")
