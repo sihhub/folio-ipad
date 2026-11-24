@@ -3,7 +3,7 @@ import Testing
 
 @testable import FolioCore
 
-@Suite("모작 문서")
+@Suite("그림 문서")
 struct StudyDocumentTests {
   @Test func 캔버스는_원본_비율이고_긴_변이_2400이다() {
     #expect(StudyDocument.canvasSize(aspect: 4.0 / 3) == (2400, 1800))
@@ -55,8 +55,50 @@ struct StudyDocumentTests {
     let study = try JSONDecoder().decode(StudyDocument.self, from: Data(json.utf8))
     #expect(study.kind == .character && study.mode == .trace)
     #expect(study.originalVisible && study.originalOpacity == StudyDocument.defaultOriginalOpacity)
-    #expect(study.guideVisible && study.guideOpacity == 1 && study.mirrorX == nil)
+    #expect(study.mirrorX == nil && study.hasOriginal)
     #expect(study.canvasSize == (2400, 1600))
+  }
+
+  @Test func 빈_그림은_고른_비율의_캔버스이고_원본이_없다() throws {
+    #expect(PictureAspect.allCases.map(\.label) == ["16:9", "4:3", "1:1", "9:16", "2.39:1"])
+    #expect(PictureAspect.wide.canvasSize == (2400, 1350))
+    #expect(PictureAspect.standard.canvasSize == (2400, 1800))
+    #expect(PictureAspect.square.canvasSize == (2400, 2400))
+    #expect(PictureAspect.tall.canvasSize == (1350, 2400))
+    #expect(PictureAspect.cinema.canvasSize == (2400, 1004))
+    #expect(
+      ReferenceKind.allCases.map(PictureAspect.preferred) == [.tall, .wide, .square, .wide])
+    let blank = StudyDocument.blank(name: "물건 1", kind: .object, aspect: .square)
+    #expect(blank.canvasSize == (2400, 2400) && !blank.hasOriginal)
+    #expect(blank.layers.map(\.name) == ["레이어 1"])
+    // 원본이 없으면 상태 전환도 밑그림도 없다.
+    var traced = blank
+    traced.mode = .copy
+    #expect(!traced.isCopying && !traced.showsOriginalUnderCanvas)
+    let data = try JSONEncoder().encode(blank)
+    #expect(!String(decoding: data, as: UTF8.self).contains("originalFileName"))
+    #expect(try JSONDecoder().decode(StudyDocument.self, from: data) == blank)
+  }
+
+  @Test func 원본이_있으면_트레이싱에서만_캔버스_밑에_깔린다() {
+    var study = StudyDocument.new(
+      name: "소녀", kind: .world, aspect: 1, originalFileName: "original.jpg")
+    #expect(study.showsOriginalUnderCanvas && !study.isCopying)
+    study.originalVisible = false
+    #expect(!study.showsOriginalUnderCanvas)
+    study.mode = .copy
+    study.originalVisible = true
+    #expect(!study.showsOriginalUnderCanvas && study.isCopying)
+  }
+
+  @Test func 빈_그림_이름은_탭마다_다음_번호다() {
+    #expect(StudyDocument.defaultName(kind: .character, existing: []) == "캐릭터 1")
+    #expect(
+      StudyDocument.defaultName(kind: .character, existing: ["캐릭터 2", "주인공", "캐릭터 9"])
+        == "캐릭터 10")
+    #expect(StudyDocument.defaultName(kind: .world, existing: ["세계관 3", "미술 1"]) == "미술 4")
+    #expect(StudyDocument.defaultName(kind: .object, existing: ["물건 1"]) == "물건 2")
+    #expect(StudyDocument.defaultName(kind: .story, existing: ["장면 5", "장면 x"]) == "장면 6")
   }
 
   @Test func 같은_이름이면_비어_있는_가장_작은_번호를_붙인다() {
@@ -76,7 +118,7 @@ struct StudyDocumentTests {
   }
 }
 
-@Suite("서재의 모작 문서")
+@Suite("서재의 그림 문서")
 struct StudyLibraryTests {
   @Test func 책은_모작_문서를_가리킨다() throws {
     var library = Library()

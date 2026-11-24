@@ -1,8 +1,9 @@
 import Foundation
 
-// 명세 11단계 「모작」: 참고 그림 하나를 원본으로 두고 따라 그리는 문서. 형식은 앱 내부용이라 약속에 들지 않는다.
+// 명세 11단계 「그림 문서」: 새로 만드는 문서는 모두 이것 하나다. 원본이 있는 것(모작)과 없는 것(빈 그림)이 있다.
+// 형식은 앱 내부용이다.
 
-/// 모작 문서의 상태(명세 「화면 구성」 「트레이싱 | 모작」). 둘 다 그리는 상태다.
+/// 원본이 있는 그림의 상태(명세 「트레이싱 | 모작」). 둘 다 그리는 상태다.
 public enum StudyMode: String, Codable, CaseIterable, Sendable {
   /// 원본을 캔버스 밑에 같은 자리·크기로 옅게 깔고 그린다.
   case trace
@@ -17,9 +18,43 @@ public enum StudyMode: String, Codable, CaseIterable, Sendable {
   }
 }
 
-/// 모작 문서 하나(`Studies/<id>/`). 원본은 레이어가 아니다 — 문서 폴더에 담은 파일 그대로 두고 화면에만 보인다.
+/// 빈 그림의 화면 비율(명세 「빈 그림」 표).
+public enum PictureAspect: String, CaseIterable, Codable, Sendable {
+  case wide, standard, square, tall, cinema
+
+  public var label: String {
+    switch self {
+    case .wide: "16:9"
+    case .standard: "4:3"
+    case .square: "1:1"
+    case .tall: "9:16"
+    case .cinema: "2.39:1"
+    }
+  }
+
+  public var canvasSize: (width: Int, height: Int) {
+    switch self {
+    case .wide: (2400, 1350)
+    case .standard: (2400, 1800)
+    case .square: (2400, 2400)
+    case .tall: (1350, 2400)
+    case .cinema: (2400, 1004)
+    }
+  }
+
+  /// 탭마다 처음 골라 둔 비율.
+  public static func preferred(for kind: ReferenceKind) -> PictureAspect {
+    switch kind {
+    case .character: .tall
+    case .world, .story: .wide
+    case .object: .square
+    }
+  }
+}
+
+/// 그림 문서 하나(`Studies/<id>/`). 원본은 레이어가 아니다 — 문서 폴더에 담은 파일 그대로 두고 화면에만 보인다.
 public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
-  /// 캔버스 긴 변(px).
+  /// 원본이 있는 그림의 캔버스 긴 변(px).
   public static let longSide = 2400
   /// 트레이싱의 원본 불투명도 처음 값.
   public static let defaultOriginalOpacity = 0.4
@@ -27,29 +62,25 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
   /// 앱 안 폴더 이름. 사용자가 고치는 이름(`name`)과 나눠, 이름을 바꿔도 폴더는 그대로 둔다.
   public var id: String
   public var name: String
-  /// 어느 탭의 「내 스케치」에 놓이는지. 탭마다 같은 문서를 쓰려고 문서에 적는다.
+  /// 어느 탭의 그림인지(장면은 스토리).
   public var kind: ReferenceKind
-  /// 만들 때 원본 비율로 정하고 바꾸지 않는다 — 레이어 크기가 여기에 묶여 있다.
+  /// 만들 때 정하고 바꾸지 않는다 — 레이어 크기가 여기에 묶여 있다.
   public var width: Int
   public var height: Int
-  /// 문서 폴더 안의 원본 파일 이름(`original.<확장자>`).
-  public var originalFileName: String
+  /// 문서 폴더 안의 원본 파일 이름(`original.<확장자>`). 빈 그림은 nil.
+  public var originalFileName: String?
+  /// 원본이 있는 그림의 상태 · 트레이싱의 원본 켜기와 불투명도. 문서마다 기억한다.
   public var mode: StudyMode
-  /// 트레이싱에서 원본을 까는지와 그 불투명도. 문서마다 기억한다.
   public var originalVisible: Bool
   public var originalOpacity: Double
   public var layers: [LayerInfo]
   public var activeLayerID: UUID
-  /// 가이드가 없는 문서지만 레이어 문서의 자리라서 둔다.
-  public var guideVisible: Bool
-  public var guideOpacity: Double
-  /// 좌우 대칭 축의 x(캔버스 px). nil이면 캔버스 가운데다.
   public var mirrorX: Double?
   public var pictureView: PictureView?
 
   public init(
     id: String, name: String, kind: ReferenceKind, width: Int, height: Int,
-    originalFileName: String, mode: StudyMode = .trace, originalVisible: Bool = true,
+    originalFileName: String?, mode: StudyMode = .trace, originalVisible: Bool = true,
     originalOpacity: Double = StudyDocument.defaultOriginalOpacity, layers: [LayerInfo],
     activeLayerID: UUID
   ) {
@@ -64,11 +95,9 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
     self.originalOpacity = originalOpacity
     self.layers = layers
     self.activeLayerID = activeLayerID
-    guideVisible = true
-    guideOpacity = 1
   }
 
-  /// 원본 비율(가로 ÷ 세로)로 캔버스를 잡고 「레이어 1」 하나로 시작한다.
+  /// 원본이 있는 그림: 원본 비율(가로 ÷ 세로)로 캔버스를 잡고 「레이어 1」 하나로 시작한다.
   public static func new(
     name: String, kind: ReferenceKind, aspect: Double, originalFileName: String,
     mode: StudyMode = .trace
@@ -76,8 +105,19 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
     let first = LayerInfo(name: "레이어 1")
     let size = canvasSize(aspect: aspect)
     return StudyDocument(
-      id: SceneDocument.makeID(), name: name, kind: kind, width: size.width, height: size.height,
+      id: SketchName.makeID(), name: name, kind: kind, width: size.width, height: size.height,
       originalFileName: originalFileName, mode: mode, layers: [first], activeLayerID: first.id)
+  }
+
+  /// 빈 그림: 고른 화면 비율의 캔버스에 「레이어 1」 하나.
+  public static func blank(name: String, kind: ReferenceKind, aspect: PictureAspect)
+    -> StudyDocument
+  {
+    let first = LayerInfo(name: "레이어 1")
+    let size = aspect.canvasSize
+    return StudyDocument(
+      id: SketchName.makeID(), name: name, kind: kind, width: size.width, height: size.height,
+      originalFileName: nil, layers: [first], activeLayerID: first.id)
   }
 
   /// 긴 변 2400 px에 원본 비율을 맞춘 캔버스. 비율을 모르면 정사각형이다.
@@ -90,11 +130,16 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
 
   public var canvasSize: (width: Int, height: Int) { (width, height) }
 
-  /// 원본이 캔버스 밑에 깔리는지 — 트레이싱에서 「원본」을 켰을 때만. 모작에서는 왼쪽 판에만 보인다.
-  public var showsOriginalUnderCanvas: Bool { mode == .trace && originalVisible }
+  /// 원본이 있는 그림인지 — 「트레이싱 | 모작」이 있다.
+  public var hasOriginal: Bool { originalFileName != nil }
 
-  /// 폴더 이름 규칙은 장면과 같다.
-  public static func isValidID(_ id: String) -> Bool { SceneDocument.isValidID(id) }
+  /// 원본이 캔버스 밑에 깔리는지 — 트레이싱에서 「원본」을 켰을 때만. 모작에서는 왼쪽 판에만 보인다.
+  public var showsOriginalUnderCanvas: Bool { hasOriginal && mode == .trace && originalVisible }
+
+  /// 모작 상태인지(화면을 좌우로 나눈다).
+  public var isCopying: Bool { hasOriginal && mode == .copy }
+
+  public static func isValidID(_ id: String) -> Bool { SketchName.isValidID(id) }
 
   /// 원본 파일 이름으로 받는 한 겹짜리 이름인지 — 문서에 적힌 이름이 폴더 밖을 가리키지 않게.
   public static func isValidOriginalFileName(_ name: String) -> Bool {
@@ -110,9 +155,21 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
     return "\(name) \(number)"
   }
 
+  /// 빈 그림의 이름 「캐릭터 N」 · 「미술 N」 · 「물건 N」 · 「장면 N」: 그 탭에 있는 가장 큰 N 다음 번호. 미술은 탭 이름을 바꾸기
+  /// 전의 「세계관 N」도 센다 — 번호가 처음으로 돌아가 보이지 않게.
+  public static func defaultName(kind: ReferenceKind, existing names: [String]) -> String {
+    let prefix = "\(kind.label) "
+    let counted = kind == .world ? [prefix, "세계관 "] : [prefix]
+    let numbers = names.compactMap { name -> Int? in
+      for start in counted where name.hasPrefix(start) { return Int(name.dropFirst(start.count)) }
+      return nil
+    }
+    return "\(prefix)\((numbers.max() ?? 0) + 1)"
+  }
+
   private enum CodingKeys: String, CodingKey {
     case id, name, kind, width, height, originalFileName, mode, originalVisible, originalOpacity
-    case layers, activeLayerID, guideVisible, guideOpacity, mirrorX, pictureView
+    case layers, activeLayerID, mirrorX, pictureView
   }
 
   /// 나중에 들어온 값이 빠진 문서도 읽는다. 탭 종류를 모르면(앞으로 생길 값) 캐릭터로 읽는다 — 종류 하나 때문에 그린 그림이
@@ -124,15 +181,13 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
     kind = (try? c.decode(ReferenceKind.self, forKey: .kind)) ?? .character
     width = try c.decode(Int.self, forKey: .width)
     height = try c.decode(Int.self, forKey: .height)
-    originalFileName = try c.decode(String.self, forKey: .originalFileName)
+    originalFileName = try c.decodeIfPresent(String.self, forKey: .originalFileName)
     mode = (try? c.decode(StudyMode.self, forKey: .mode)) ?? .trace
     originalVisible = try c.decodeIfPresent(Bool.self, forKey: .originalVisible) ?? true
     originalOpacity =
       try c.decodeIfPresent(Double.self, forKey: .originalOpacity) ?? Self.defaultOriginalOpacity
     layers = try c.decode([LayerInfo].self, forKey: .layers)
     activeLayerID = try c.decode(UUID.self, forKey: .activeLayerID)
-    guideVisible = try c.decodeIfPresent(Bool.self, forKey: .guideVisible) ?? true
-    guideOpacity = try c.decodeIfPresent(Double.self, forKey: .guideOpacity) ?? 1
     mirrorX = try c.decodeIfPresent(Double.self, forKey: .mirrorX)
     pictureView = try? c.decodeIfPresent(PictureView.self, forKey: .pictureView)
   }

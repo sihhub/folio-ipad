@@ -78,6 +78,28 @@ struct LibraryTests {
   }
 }
 
+/// 예전 빌드가 쓴 설정화 문서(비율이 있는 것). 비율 값은 앱이 읽지 않고 그대로 옮기기만 한다.
+func characterJSON(_ id: String, proportions: String = #"{"heads":7,"build":"standard"}"#) -> Data {
+  let layer = UUID()
+  return Data(
+    """
+    {"id":"\(id)","heads":7,"proportions":\(proportions),"guideVisible":true,"guideOpacity":1,
+     "layers":[{"id":"\(layer.uuidString)","name":"레이어 1","isVisible":true,"opacity":1}],
+     "activeLayerID":"\(layer.uuidString)"}
+    """.utf8)
+}
+
+/// 예전 빌드가 쓴 장면·미술 문서(가장 짧은 모양).
+func pictureJSON(_ id: String, name: String, extra: String = "") -> Data {
+  let layer = UUID()
+  return Data(
+    """
+    {"id":"\(id)","name":"\(name)",\(extra)
+     "layers":[{"id":"\(layer.uuidString)","name":"레이어 1","isVisible":true,"opacity":1}],
+     "activeLayerID":"\(layer.uuidString)","guideVisible":true,"guideOpacity":1}
+    """.utf8)
+}
+
 /// 처음 실행할 때 책이 생기기 전의 저장 폴더를 그대로 두고 「첫 번째 책」만 더하는지 — 진짜 파일로 확인한다.
 @Suite("옛 데이터 옮기기")
 struct LibraryMigrationTests {
@@ -118,8 +140,7 @@ struct LibraryMigrationTests {
     try write(
       "Characters/leader/scenes/s1/layers/\(sceneLayer.uuidString).png",
       Data((0..<2048).map { UInt8($0 % 13) }))
-    let hero = CharacterDocument.new(id: "주인공")
-    try write("Characters/주인공/document.json", try JSONEncoder().encode(hero))
+    try write("Characters/주인공/document.json", characterJSON("주인공"))
     try FileManager.default.createDirectory(
       at: root.appending(path: "Characters/빈폴더"), withIntermediateDirectories: true)
     try write("brushes.json", Data("[]".utf8))
@@ -175,16 +196,18 @@ struct LibraryMigrationTests {
     // 책이 가리키는 id로 옛 문서를 그대로 연다.
     let sheetJSON = try Data(
       contentsOf: folder.characterDir("leader").appending(path: "document.json"))
-    let sheet = try JSONDecoder().decode(CharacterDocument.self, from: sheetJSON)
-    #expect(sheet.proportions == .defaults(heads: 5.5))
+    let sheet = try LegacyDocument(kind: .sheet, id: "leader", data: sheetJSON)
+    #expect(sheet.raw["heads"] == .double(5.5) && sheet.raw["proportions"] == nil)
     #expect(sheet.layers.map(\.name) == ["옛 그림"])
     let storyURL = try #require(folder.storyDir("s1"))
-    let scene = try JSONDecoder().decode(
-      SceneDocument.self, from: Data(contentsOf: storyURL.appending(path: "document.json")))
-    #expect(scene.name == "옛 장면" && scene.id == "s1")
-    // 그 캐릭터의 비율을 복사해 둬서 마네킹 모양이 그대로다.
-    #expect(scene.proportions == sheet.proportions)
-    #expect(scene.settings.motion == .walk && scene.settings.direction == 135)
+    let scene = try LegacyDocument(
+      kind: .scene, id: "s1", data: Data(contentsOf: storyURL.appending(path: "document.json")))
+    #expect(scene.name == "옛 장면" && scene.raw["id"] == .string("s1"))
+    // 비율이 들어오기 전 설정화라 등신만 옮겨 적는다. 다른 값은 읽은 그대로다.
+    #expect(scene.raw["proportions"] == .object(["heads": .double(5.5)]))
+    #expect(scene.raw["settings"]?["motion"] == .string("walk"))
+    #expect(scene.raw["settings"]?["yaw"] == .int(135))
+    #expect(scene.raw["characterID"] == .string("leader"))
   }
 
   @Test func 두_번째_실행부터는_서재를_읽기만_한다() throws {
@@ -195,10 +218,9 @@ struct LibraryMigrationTests {
     let saved = snapshot(root)
 
     // 그사이 서재 밖에서 생긴 캐릭터(예: 시연)는 책에 끌어들이지 않는다.
-    let extra = CharacterDocument.new(id: "시연")
     let extraDir = folder.characterDir("시연")
     try FileManager.default.createDirectory(at: extraDir, withIntermediateDirectories: true)
-    try JSONEncoder().encode(extra).write(to: extraDir.appending(path: "document.json"))
+    try characterJSON("시연").write(to: extraDir.appending(path: "document.json"))
 
     let (second, outcome) = try folder.loadLibrary(now: now.addingTimeInterval(60))
     #expect(outcome == .loaded)
@@ -212,12 +234,12 @@ struct LibraryMigrationTests {
     let folder = LibraryFolder(root: root)
     let worldDir = try #require(folder.worldDir("w1"))
     try FileManager.default.createDirectory(at: worldDir, withIntermediateDirectories: true)
-    try JSONEncoder().encode(WorldDocument.new(name: "항구", aspect: .wide))
+    try pictureJSON("w1", name: "항구", extra: #""aspect":"wide","#)
       .write(to: worldDir.appending(path: "document.json"))
     // 이미 옮겨 둔 스토리 스케치도 다시 만든 책에 들어간다.
     let storyDir = try #require(folder.storyDir("t1"))
     try FileManager.default.createDirectory(at: storyDir, withIntermediateDirectories: true)
-    try JSONEncoder().encode(SceneDocument.new(name: "옮긴 장면"))
+    try pictureJSON("t1", name: "옮긴 장면", extra: #""settings":{"aspect":"wide"},"#)
       .write(to: storyDir.appending(path: "document.json"))
     try Data("{ 망가진".utf8).write(to: folder.libraryFile)
 
@@ -283,11 +305,14 @@ struct SceneMoveTests {
     Legacy(character: "주인공", folder: "s1", name: "옥상"),
   ]
 
-  var leaderProportions: ProportionSet {
-    var p = ProportionSet.defaults(heads: 5, build: .muscular, exaggeration: 0.3)
-    p.set(.crotch, to: p.crotch + 0.2)
-    return p
+  let leaderProportionsJSON = #"{"heads":5,"build":"muscular","exaggeration":0.3,"crotch":2.35}"#
+  var leaderProportions: JSONValue {
+    .object([
+      "heads": .int(5), "build": .string("muscular"), "exaggeration": .double(0.3),
+      "crotch": .double(2.35),
+    ])
   }
+  let defaultProportions = JSONValue.object(["heads": .int(7), "build": .string("standard")])
 
   private func write(_ root: URL, _ path: String, _ data: Data, date: Date? = nil) throws {
     let url = root.appending(path: path)
@@ -303,10 +328,11 @@ struct SceneMoveTests {
   private func makeFolder() throws -> (URL, bookA: String, bookB: String) {
     let root = FileManager.default.temporaryDirectory.appending(
       path: "folio-scenes-\(UUID().uuidString)", directoryHint: .isDirectory)
-    var leader = CharacterDocument.new(id: "leader")
-    leader.proportions = leaderProportions
-    for character in [leader, .new(id: "주인공"), .new(id: "고아")] {
-      try write(root, "Characters/\(character.id)/document.json", JSONEncoder().encode(character))
+    try write(
+      root, "Characters/leader/document.json",
+      characterJSON("leader", proportions: leaderProportionsJSON))
+    for id in ["주인공", "고아"] {
+      try write(root, "Characters/\(id)/document.json", characterJSON(id))
     }
     for scene in scenes {
       let base = "Characters/\(scene.character)/scenes/\(scene.folder)"
@@ -336,7 +362,7 @@ struct SceneMoveTests {
   /// 다 옮긴 뒤의 모습: 책마다 스토리 이름, 스토리마다 (이름, 비율, 레이어 그림), 옛 자리에 남은 것.
   struct Outcome: Equatable {
     var books: [String: [String]]
-    var stories: [String: ProportionSet]
+    var stories: [String: JSONValue]
     var unlisted: [String]
     var leftovers: [String]
   }
@@ -346,14 +372,14 @@ struct SceneMoveTests {
     let library = try JSONDecoder.iso8601.decode(
       Library.self, from: Data(contentsOf: folder.libraryFile))
     var nameOf: [String: String] = [:]
-    var stories: [String: ProportionSet] = [:]
+    var stories: [String: JSONValue] = [:]
     for id in folder.storyIDs() {
       let dir = try #require(folder.storyDir(id))
-      let story = try JSONDecoder().decode(
-        SceneDocument.self, from: Data(contentsOf: dir.appending(path: "document.json")))
-      #expect(story.id == id, "폴더 이름과 문서 id가 다름")
+      let story = try LegacyDocument(
+        kind: .scene, id: id, data: Data(contentsOf: dir.appending(path: "document.json")))
+      #expect(story.raw["id"] == .string(id), "폴더 이름과 문서 id가 다름")
       nameOf[id] = story.name
-      stories[story.name] = story.proportions
+      stories[story.name] = story.raw["proportions"] ?? .null
       // 레이어 그림은 옮기기만 했다 — 내용과 고친 시각이 그대로다.
       let original = try #require(scenes.first { $0.name == story.name })
       let png = dir.appending(path: "layers/\(original.layer.uuidString).png")
@@ -389,8 +415,8 @@ struct SceneMoveTests {
     Outcome(
       books: ["가": ["장면 1", "장면 2"], "나": ["결투", "옥상"]],
       stories: [
-        "장면 1": leaderProportions, "장면 2": leaderProportions, "결투": .defaults(heads: 7),
-        "옥상": .defaults(heads: 7), "고아 장면": .defaults(heads: 7),
+        "장면 1": leaderProportions, "장면 2": leaderProportions, "결투": defaultProportions,
+        "옥상": defaultProportions, "고아 장면": defaultProportions,
       ],
       unlisted: ["고아 장면"], leftovers: ["leader/bad"])
   }
@@ -413,10 +439,10 @@ struct SceneMoveTests {
     #expect(!fm.fileExists(atPath: LibraryFolder.fsPath(folder.legacyScenesDir("주인공"))))
     #expect(fm.fileExists(atPath: LibraryFolder.fsPath(folder.legacyScenesDir("leader"))))
     // 캐릭터 문서는 건드리지 않는다.
-    let leader = try JSONDecoder().decode(
-      CharacterDocument.self,
-      from: Data(contentsOf: folder.characterDir("leader").appending(path: "document.json")))
-    #expect(leader.proportions == leaderProportions)
+    let leader = try LegacyDocument(
+      kind: .sheet, id: "leader",
+      data: Data(contentsOf: folder.characterDir("leader").appending(path: "document.json")))
+    #expect(leader.raw["proportions"] == leaderProportions)
   }
 
   @Test func 다시_실행해도_같은_장면을_두_번_옮기지_않는다() throws {
@@ -447,9 +473,7 @@ struct SceneMoveTests {
     defer { try? FileManager.default.removeItem(at: root) }
     let folder = LibraryFolder(root: root)
     _ = try folder.loadLibrary(now: now)
-    var leader = CharacterDocument.new(id: "leader")
-    leader.proportions = .defaults(heads: 9, build: .slim)
-    try JSONEncoder().encode(leader).write(
+    try characterJSON("leader", proportions: #"{"heads":9,"build":"slim"}"#).write(
       to: folder.characterDir("leader").appending(path: "document.json"))
 
     _ = try folder.loadLibrary(now: now)

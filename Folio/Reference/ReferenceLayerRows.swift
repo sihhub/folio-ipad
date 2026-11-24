@@ -1,44 +1,12 @@
 import FolioCore
 import SwiftUI
 
-/// 레이어 팝오버 맨 아래, 가이드 줄처럼 두는 「참고 구도」·「참고 그림」 줄(명세 6단계 「이 구도로 시작하기」).
-/// 참고 그림 밑깔림은 맨 아래에 잠겨 있어 그 위에 그리지 않는다 — 보이기·불투명도만 바꾼다.
+/// 레이어 팝오버 맨 아래, 예전 장면·미술 문서의 밑깔림(잠긴 참고 그림) 줄(명세 9단계 「놓기」 끝).
+/// 맨 아래에 잠겨 있어 그 위에 그리지 않는다 — 보이기·불투명도만 바꾼다.
 struct ReferenceLayerRows: View {
   @Bindable var model: EditorModel
 
   var body: some View {
-    // 원근 격자(명세 5단계)는 가이드 그림에 함께 그려져 가이드 줄을 숨기면 같이 숨는다.
-    if model.canEditPerspective, let grid = model.perspectiveGrid {
-      HStack(spacing: 10) {
-        eyeButton(grid.isVisible, name: "원근 격자") {
-          model.changePerspective { $0.isVisible.toggle() }
-        }
-        VStack(alignment: .leading, spacing: 1) {
-          Text("원근 격자").fontWeight(.semibold).foregroundStyle(Theme.text)
-          Text("\(grid.kind.label) 투시 · 원근선 \(grid.density)").font(.caption2)
-            .foregroundStyle(.secondary)
-        }
-        Spacer()
-        Button("고치기") { model.setEditingPerspective(true) }
-          .buttonStyle(PillButtonStyle())
-          .fixedSize()
-      }
-      .disabled(!model.page.guideVisible)
-    }
-    if let guide = model.referenceGuide {
-      HStack(spacing: 10) {
-        eyeButton(guide.isVisible, name: "참고 구도") {
-          model.setReferenceGuideVisible(!guide.isVisible)
-        }
-        VStack(alignment: .leading, spacing: 1) {
-          Text("참고 구도").fontWeight(.semibold).foregroundStyle(Theme.text)
-          Text(guide.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-        }
-        Spacer()
-        Text("추출 안 함").font(.caption).foregroundStyle(.secondary)
-      }
-      .disabled(!model.page.guideVisible)
-    }
     if let underlay = model.underlay {
       HStack(spacing: 10) {
         eyeButton(underlay.isVisible, name: "참고 그림") {
@@ -50,7 +18,7 @@ struct ReferenceLayerRows: View {
           .foregroundStyle(.secondary)
           .accessibilityLabel("잠김")
         Spacer()
-        Text("맨 아래 · 추출 안 함").font(.caption).foregroundStyle(.secondary)
+        Text("맨 아래 · 내보내지 않음").font(.caption).foregroundStyle(.secondary)
       }
       VStack(alignment: .leading, spacing: 2) {
         HStack {

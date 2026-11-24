@@ -52,8 +52,6 @@ nonisolated enum ReferenceImageIO {
     encode(image, type: .jpeg, options: [kCGImageDestinationLossyCompressionQuality: quality])
   }
 
-  static func png(_ image: CGImage) -> Data? { encode(image, type: .png, options: [:]) }
-
   private static func encode(_ image: CGImage, type: UTType, options: [CFString: Any]) -> Data? {
     let data = NSMutableData()
     guard
@@ -90,33 +88,5 @@ nonisolated enum ReferenceImageIO {
     ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
     ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
     return ctx.makeImage() ?? image
-  }
-
-  /// 밑깔림 그림: 참고 그림을 캔버스 비율로 덮게 놓고(`ReferenceFrame`) 잘라, 긴 변 2560으로 줄인다.
-  /// 참고 구도와 같은 자리에 놓아야 선이 그림에 맞는다. 투명이 있으면 PNG, 아니면 JPEG.
-  static func underlay(from url: URL, canvas: (width: Int, height: Int)) -> (
-    data: Data, fileExtension: String
-  )? {
-    let (w, h) = ReferenceUnderlay.pixelSize(canvas: canvas)
-    // 덮게 놓으면 넘치는 쪽이 있어 긴 변을 조금 넉넉히 읽는다.
-    guard let image = image(url: url, maxPixel: max(w, h) * 2) else { return nil }
-    let frame = ReferenceFrame(
-      aspect: Double(image.width) / Double(image.height), canvas: CGSize(width: w, height: h))
-    let alpha = hasAlpha(image)
-    guard
-      let ctx = CGContext(
-        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: alpha
-          ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue)
-    else { return nil }
-    ctx.interpolationQuality = .high
-    // `frame.rect`는 위가 0인 캔버스 좌표라 CoreGraphics(아래가 0)로 뒤집어 놓는다.
-    let r = frame.rect
-    ctx.draw(
-      image, in: CGRect(x: r.minX, y: Double(h) - r.maxY, width: r.width, height: r.height))
-    guard let cropped = ctx.makeImage() else { return nil }
-    if alpha { return png(cropped).map { ($0, "png") } }
-    return jpeg(cropped).map { ($0, "jpg") }
   }
 }

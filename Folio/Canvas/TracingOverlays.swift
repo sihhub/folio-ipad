@@ -3,7 +3,7 @@ import UIKit
 
 /// 놓기(명세 9단계): 캔버스 위에 떠 있는 그림과 그 테두리. 레이어에 굽기 전이라 화면에만 그린다.
 final class PlacementOverlayView: UIView {
-  /// 놓는 동안 그림 아래의 기초선·구도 가이드가 비쳐 보이게 조금 옅게 띄운다. 구운 레이어는 그대로의 진하기다.
+  /// 놓는 동안 그림 아래의 레이어가 비쳐 보이게 조금 옅게 띄운다. 구운 레이어는 그대로의 진하기다.
   static let floatingOpacity: Float = 0.75
 
   private let imageLayer = CALayer()

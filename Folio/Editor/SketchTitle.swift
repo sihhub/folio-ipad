@@ -35,14 +35,8 @@ struct SketchTitle: View {
       Text("/").foregroundStyle(Theme.tertiaryText)
       HStack(spacing: 6) {
         Text(model.pageName).fontWeight(.semibold).foregroundStyle(Theme.text)
-        if model.isSheet {
-          Text("설정화").font(.caption).foregroundStyle(Theme.tertiaryText)
-        } else if model.isStudy {
+        if model.study?.hasOriginal == true {
           Text("모작").font(.caption).foregroundStyle(Theme.tertiaryText)
-        } else if let design = model.design {
-          // 분류·크기는 「⋯」에만 있어, 지금 값을 이름 옆에 적어 둔다.
-          Text("\(design.category.label) · \(DesignSize.label(design.size))")
-            .font(.caption).foregroundStyle(Theme.tertiaryText)
         }
       }
       .lineLimit(1)

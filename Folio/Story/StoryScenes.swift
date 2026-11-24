@@ -185,10 +185,3 @@ struct StorySceneCollection: View {
     .padding(.horizontal, 40)
   }
 }
-
-extension SketchCard {
-  var sceneID: String? {
-    if case .scene(let id) = ref { return id }
-    return nil
-  }
-}

@@ -40,11 +40,6 @@ public struct PicturePlacement: Equatable, Sendable {
       scale: scale > 0 && scale.isFinite ? scale : 1)
   }
 
-  /// 처음 자리를 잡는 곳: 칸이 있는 문서(설정화·메카·소품)는 정면 칸, 미술·장면은 캔버스 전체.
-  public static func startArea(canvas: CGSize, panelled: Bool) -> CGRect {
-    panelled ? Format.panels[0].rect : CGRect(origin: .zero, size: canvas)
-  }
-
   /// 그림 px → 캔버스 px.
   public var transform: CGAffineTransform {
     let s = scale

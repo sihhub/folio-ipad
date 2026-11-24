@@ -30,19 +30,12 @@ enum PictureSource: Hashable {
 }
 
 /// 따라 그리기(명세 9단계): 그림을 넣어 자리를 잡고(놓기) 그림 레이어로 굽기, 올가미로 지우기.
-/// 기초선·모눈·구도 가이드와 밑깔림은 그대로 둔다.
 extension EditorModel {
-  /// 넣을 그림 긴 변의 한도(px). 캔버스 긴 변(설정화 6000)을 넘는 그림은 굽기만 무겁고, 캔버스에 맞춰 넣으면 더 선명해지지도 않는다.
+  /// 넣을 그림 긴 변의 한도(px). 캔버스 긴 변(예전 설정화 6000)을 넘는 그림은 굽기만 무겁고, 캔버스에 맞춰 넣어도 더 선명해지지 않는다.
   nonisolated static let pictureMaxPixel = 4096
 
   /// 「참고 스케치에서」가 보이는 참고 그림 — 이 문서와 같은 탭의 참고.
-  var referenceKind: ReferenceKind {
-    if let study { return study.kind }
-    if isScene { return .story }
-    if isWorld { return .world }
-    if design != nil { return .object }
-    return .character
-  }
+  var referenceKind: ReferenceKind { study?.kind ?? legacy?.kind.tab ?? .character }
 
   var isPlacing: Bool { placing != nil }
 
@@ -99,23 +92,18 @@ extension EditorModel {
 
   // MARK: 놓기
 
-  /// 그림을 캔버스 위에 띄운다. 구도 상태(장면·미술)나 비율 상태(설정화)면 그리기 상태로 바꾼 뒤 놓는다.
+  /// 그림을 캔버스 위에 띄운다. 처음 자리는 캔버스 안에 다 들어오는 가장 큰 크기로, 가운데.
   func beginPlacing(_ image: CGImage, name: String) {
     guard !isSwitching, image.width > 0, image.height > 0 else { return }
     settleStroke()
     cancelLasso()
-    if isEditingPerspective { setEditingPerspective(false) }
-    if isFramingScene { startDrawingScene() }
-    if isFramingWorld { startDrawingWorld() }
-    if isEditingProportions { setEditingProportions(false) }
-    let area = PicturePlacement.startArea(
-      canvas: renderer.canvasSize, panelled: isSheet || isDesign)
+    let area = CGRect(origin: .zero, size: renderer.canvasSize)
     let start = PicturePlacement.fitting(
       pictureSize: CGSize(width: image.width, height: image.height), in: area)
     placement = start
     placing = PlacingPicture(image: image, name: name, start: start)
     canvasView?.updateInputMode()
-    // 확대해 둔 곳과 상관없이 처음 자리(정면 칸·캔버스 전체)가 다 보이게.
+    // 확대해 둔 곳과 상관없이 캔버스 전체가 다 보이게.
     canvasView?.fit()
     canvasView?.updatePlacement()
   }
@@ -298,10 +286,9 @@ extension EditorModel {
       return activeLayer?.id
     }
 
-    /// 놓은 자리(칸이 있는 문서는 정면 칸, 아니면 캔버스) 가운데의 물결진 달걀 모양. 점은 캔버스 px 실수 그대로다.
+    /// 캔버스 가운데의 물결진 달걀 모양. 점은 캔버스 px 실수 그대로다.
     func showLassoForDemo() {
-      let area = PicturePlacement.startArea(
-        canvas: renderer.canvasSize, panelled: isSheet || isDesign)
+      let area = CGRect(origin: .zero, size: renderer.canvasSize)
       let (rx, ry) = (area.width * 0.3, area.height * 0.36)
       let points = (0..<240).map { i -> CGPoint in
         let t = Double(i) / 240 * 2 * .pi

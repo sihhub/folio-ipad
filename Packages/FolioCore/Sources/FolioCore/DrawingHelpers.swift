@@ -17,21 +17,7 @@ extension Lasso {
 
 /// 좌우 대칭의 세로 축(명세 「좌우 대칭」). x는 캔버스 px.
 public enum MirrorAxis {
-  /// 칸이 있는 문서(설정화 · 메카 · 소품)에 보이는 축: 정면 칸 가운데(x 1200)와 뒤 칸·위 칸 가운데(x 5040).
-  /// 메카·소품의 정면·위 칸은 설정화의 정면·뒤 칸과 자리가 같다.
-  public static var panelAxes: [Double] { [Format.panels[0].centerX, Format.panels[2].centerX] }
-
-  /// 칸이 있는 문서에서 `x`에서 시작한 획의 축. 정면 칸은 x 1200, 뒤(위) 칸은 x 5040.
-  /// 옆 칸과 선 이름 칸에서 시작한 획은 대칭하지 않는다(nil).
-  public static func panelAxis(startX x: Double) -> Double? {
-    for panel in [Format.panels[0], Format.panels[2]] {
-      let rect = panel.rect
-      if x >= Double(rect.minX), x <= Double(rect.maxX) { return panel.centerX }
-    }
-    return nil
-  }
-
-  /// 미술 · 장면: 문서에 저장한 축, 없던 문서는 캔버스 가운데. 캔버스 밖으로는 가지 않는다.
+  /// 문서에 저장한 축, 없던 문서는 캔버스 가운데. 캔버스 밖으로는 가지 않는다.
   public static func freeAxis(saved: Double?, canvasWidth: Double) -> Double {
     guard let saved, saved.isFinite else { return canvasWidth / 2 }
     return min(max(saved, 0), canvasWidth)
@@ -62,7 +48,7 @@ extension Stamp {
 }
 
 /// 한 획과 그 반대쪽 획이 바꾸는 사각형들. 둘이 겹치면 하나로 합친다 — 겹친 곳을 두 번 적지 않게.
-/// 떨어져 있으면 따로 둔다 — 정면 칸 양 끝처럼 멀리 떨어진 두 획을 한 사각형으로 묶으면 되돌리기 기록이 사이의 빈 곳까지 든다.
+/// 떨어져 있으면 따로 둔다 — 캔버스 양 끝처럼 멀리 떨어진 두 획을 한 사각형으로 묶으면 되돌리기 기록이 사이의 빈 곳까지 든다.
 public func mirroredRegions(_ rect: CGRect, axis: Double?) -> [CGRect] {
   guard let axis, !rect.isNull else { return [rect] }
   let other = rect.mirrored(acrossX: axis)

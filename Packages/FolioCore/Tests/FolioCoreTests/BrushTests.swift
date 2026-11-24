@@ -100,9 +100,9 @@ struct StrokeSamplerTests {
 }
 
 @Suite("작업 문서")
-struct CharacterDocumentTests {
+struct LayeredDocumentTests {
   @Test func 레이어를_더하면_고른_레이어_위에_들어가고_골라진다() {
-    var doc = CharacterDocument.new(id: "leader")
+    var doc = StudyDocument.blank(name: "캐릭터 1", kind: .character, aspect: .tall)
     let first = doc.layers[0].id
     let second = doc.addLayer()
     #expect(doc.layers.map(\.id) == [first, second.id])
@@ -113,7 +113,7 @@ struct CharacterDocumentTests {
   }
 
   @Test func 마지막_한_장은_지우지_않는다() {
-    var doc = CharacterDocument.new(id: "leader")
+    var doc = StudyDocument.blank(name: "캐릭터 1", kind: .character, aspect: .tall)
     let onlyRemoved = doc.removeLayer(doc.layers[0].id)
     #expect(!onlyRemoved)
     let added = doc.addLayer()
@@ -123,7 +123,7 @@ struct CharacterDocumentTests {
   }
 
   @Test func 순서를_옮긴다() {
-    var doc = CharacterDocument.new(id: "leader")
+    var doc = StudyDocument.blank(name: "캐릭터 1", kind: .character, aspect: .tall)
     let a = doc.layers[0].id
     let b = doc.addLayer().id
     doc.moveLayer(b, by: -1)
@@ -133,10 +133,10 @@ struct CharacterDocumentTests {
   }
 
   @Test func 캐릭터_id는_폴더_이름으로_안전해야_한다() {
-    #expect(CharacterDocument.isValidID("leader"))
-    #expect(CharacterDocument.isValidID("주인공"))
+    #expect(SketchName.isValidCharacterID("leader"))
+    #expect(SketchName.isValidCharacterID("주인공"))
     for bad in ["", " leader", "a/b", "a:b", ".hidden", String(repeating: "x", count: 65)] {
-      #expect(!CharacterDocument.isValidID(bad))
+      #expect(!SketchName.isValidCharacterID(bad))
     }
   }
 }

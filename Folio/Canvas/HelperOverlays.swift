@@ -58,7 +58,7 @@ final class RegionOverlayView: UIView {
   }
 }
 
-/// 좌우 대칭 축(명세 10단계): 옅은 세로 점선. 가이드라 화면에만 그리고 추출에 들지 않는다.
+/// 좌우 대칭 축(명세 10단계): 옅은 세로 점선. 화면에만 그리고 내보내기에 들지 않는다.
 /// 미술·장면은 축 위쪽에 끄는 손잡이를 둔다.
 final class MirrorAxisView: UIView {
   private let lines = CAShapeLayer()

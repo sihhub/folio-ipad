@@ -2,19 +2,22 @@ import FolioCore
 import SwiftUI
 import UIKit
 
-/// 모작 문서(명세 11단계): 「트레이싱 | 모작」 상태, 트레이싱의 원본 막대, 모작의 원본 판.
+/// 원본이 있는 그림(명세 11단계): 「트레이싱 | 모작」 상태, 트레이싱의 원본 막대, 모작의 원본 판.
 /// 원본은 레이어가 아니라 되돌리기 기록에 들지 않는다. 상태·원본 켜기·불투명도는 문서에 저장한다(문서마다 기억한다).
 extension EditorModel {
   /// 원본을 풀어 둘 긴 변(px). 13인치 화면의 원본 판을 채우고도 남고, 캔버스(긴 변 2400)보다 크다.
   nonisolated static let studyOriginalSide = 2732
 
-  var studyMode: StudyMode? { study?.mode }
+  /// 원본이 있는 그림의 상태. 빈 그림은 nil.
+  var studyMode: StudyMode? { study?.hasOriginal == true ? study?.mode : nil }
 
   /// 트레이싱의 원본 막대가 뜨는지(그리기 중일 때).
-  var showsTraceBar: Bool { study?.mode == .trace && mode == .drawing }
+  var showsTraceBar: Bool { studyMode == .trace && mode == .drawing }
 
   func setStudyMode(_ mode: StudyMode) {
-    guard let current = study, current.mode != mode, !isPlacing else { return }
+    guard let current = study, current.hasOriginal, current.mode != mode, !isPlacing else {
+      return
+    }
     settleStroke()
     study?.mode = mode
     // 캔버스 판의 폭이 바뀌므로 바뀐 판에 다시 맞춘다(명세 「처음에는 두 판 모두 그 판에 다 들어오게」).
@@ -39,7 +42,7 @@ extension EditorModel {
 #if DEBUG
   extension EditorModel {
     /// 시뮬레이터에는 펜슬이 없어, 같은 엔진 경로로 캔버스 크기에 맞춘 획 몇 개(머리 둘레·몸통·팔)를 긋는다.
-    func drawStudyStrokesForDemo() {
+    func drawStrokesForDemo() {
       let size = renderer.canvasSize
       func point(_ x: Double, _ y: Double, _ pressure: Double = 0.8) -> StrokeInput {
         StrokeInput(location: CGPoint(x: x * size.width, y: y * size.height), pressure: pressure)
@@ -163,7 +166,7 @@ struct StudyOriginalPanel: View {
     ZStack(alignment: .bottomLeading) {
       Theme.background
       if let image = model.studyOriginal {
-        OriginalScrollView(image: image, fitRequest: fitRequest)
+        ZoomableImage(image: image, fitRequest: fitRequest)
           .accessibilityLabel("원본")
       } else {
         Text("원본 그림을 찾지 못했습니다")
@@ -179,25 +182,7 @@ struct StudyOriginalPanel: View {
   }
 }
 
-/// 원본 그림을 키우고 옮기는 판. UIScrollView의 끌기는 펜슬도 받으므로 펜슬로 끌어도 옮긴다.
-private struct OriginalScrollView: UIViewRepresentable {
-  let image: UIImage
-  /// 바뀔 때마다 판에 맞춘다.
-  let fitRequest: Int
-
-  func makeUIView(context: Context) -> OriginalPanelView {
-    OriginalPanelView(image: image)
-  }
-
-  func updateUIView(_ view: OriginalPanelView, context: Context) {
-    view.show(image)
-    if view.fitRequest != fitRequest {
-      view.fitRequest = fitRequest
-      view.fit(animated: true)
-    }
-  }
-}
-
+/// 원본 그림을 키우고 옮기는 판. UIScrollView의 끌기는 펜슬도 받으므로 펜슬로 끌어도 옮기고, 그리지 않는다.
 final class OriginalPanelView: UIScrollView, UIScrollViewDelegate {
   private let imageView = UIImageView()
   private var fitted = false

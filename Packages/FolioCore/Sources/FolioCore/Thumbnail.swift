@@ -6,15 +6,12 @@ import Foundation
 public enum Thumbnail {
   public static let fileName = "thumbnail.png"
   public static let longSide = 600
-  /// 그림이 없을 때 깔 가이드의 진하기 — 빈 카드임을 알아보게 옅게.
+  /// 그린 것이 없을 때 깔 원본의 진하기 — 아직 그리지 않은 카드임을 알아보게 옅게.
   public static let guideOpacity = 0.35
   /// 캔버스 종이와 같은 색.
   public static let paper: (r: Double, g: Double, b: Double) = (1, 1, 1)
 
-  /// 설정화는 칸 높이(2400)를 긴 변 600에 맞춘 배율로 줄여 그린다 — 정면 칸 하나만 담아도 600이 되게.
-  public static let sheetScale = Double(longSide) / Double(Format.canvasHeight)
-
-  /// 장면·세계관은 캔버스 긴 변을 600에 맞춘다.
+  /// 캔버스 긴 변을 600에 맞춘다.
   public static func frameScale(width: Int, height: Int) -> Double {
     Double(longSide) / Double(max(width, height, 1))
   }
@@ -23,40 +20,6 @@ public enum Thumbnail {
   public static func fittedSize(width: Double, height: Double) -> (width: Int, height: Int) {
     let scale = min(1, Double(longSide) / max(width, height, 1))
     return (max(1, Int((width * scale).rounded())), max(1, Int((height * scale).rounded())))
-  }
-
-  /// 설정화에서 담을 칸: 그린 칸 가운데 첫 칸부터 마지막 칸까지(사이 칸 포함). 아무것도 그리지 않았으면 정면 칸.
-  /// 쓰지 않은 칸까지 담으면 카드가 빈 종이로 납작해지고, 칸을 건너뛰면 그림의 자리가 어긋나 보인다.
-  public static func sheetPanels(painted: [Bool]) -> ClosedRange<Int> {
-    let used = painted.indices.filter { painted[$0] && $0 < Format.panels.count }
-    guard let first = used.first, let last = used.last else { return 0...0 }
-    return first...last
-  }
-
-  /// `sheetPanels`의 영역(캔버스 px). 위아래는 칸 전체다.
-  public static func sheetRect(painted: [Bool]) -> CGRect {
-    let range = sheetPanels(painted: painted)
-    let left = Format.panels[range.lowerBound].left
-    let right = Format.panels[range.upperBound].left + Format.panelWidth
-    return CGRect(x: left, y: 0, width: right - left, height: Double(Format.canvasHeight))
-  }
-
-  /// 설정화 전체를 줄여 그린 RGBA(미리 곱한 알파)에서 칸마다 칠한 픽셀이 있는지. 선 이름 칸은 보지 않는다.
-  public static func paintedPanels(rgba: [UInt8], width: Int, height: Int) -> [Bool] {
-    let scale = Double(width) / Double(Format.canvasWidth)
-    return Format.panels.map { panel in
-      let x0 = max(0, Int((panel.left * scale).rounded()))
-      let x1 = min(width, Int(((panel.left + Format.panelWidth) * scale).rounded()))
-      guard x0 < x1, rgba.count >= width * height * 4 else { return false }
-      for y in 0..<height {
-        var i = (y * width + x0) * 4 + 3
-        for _ in x0..<x1 {
-          if rgba[i] != 0 { return true }
-          i += 4
-        }
-      }
-      return false
-    }
   }
 
   /// 칠한 픽셀이 하나도 없는지.

@@ -36,29 +36,7 @@ struct DrawingHelpersTests {
 
   // MARK: 좌우 대칭
 
-  @Test func 설정화는_획을_시작한_칸의_축을_쓰고_옆_칸은_대칭하지_않는다() {
-    #expect(MirrorAxis.panelAxis(startX: 300) == 1200)
-    #expect(MirrorAxis.panelAxis(startX: 2100.5) == 1200)
-    #expect(MirrorAxis.panelAxis(startX: 4500) == 5040)
-    #expect(MirrorAxis.panelAxis(startX: 5999) == 5040)
-    #expect(MirrorAxis.panelAxis(startX: 3000) == nil)
-    // 선 이름 칸과 캔버스 밖도 대칭하지 않는다.
-    #expect(MirrorAxis.panelAxis(startX: 100) == nil)
-    #expect(MirrorAxis.panelAxis(startX: -10) == nil)
-    #expect(MirrorAxis.panelAxes == [1200, 5040])
-  }
-
-  @Test func 메카_소품의_정면_위_칸_축은_그_칸_가운데다() {
-    #expect(
-      MirrorAxis.panelAxis(startX: Double(DesignView.front.rect.midX))
-        == Double(DesignView.front.rect.midX))
-    #expect(
-      MirrorAxis.panelAxis(startX: Double(DesignView.top.rect.minX) + 10)
-        == Double(DesignView.top.rect.midX))
-    #expect(MirrorAxis.panelAxis(startX: Double(DesignView.side.rect.midX)) == nil)
-  }
-
-  @Test func 미술과_장면의_축은_저장한_값이고_없던_문서는_가운데다() {
+  @Test func 축은_저장한_값이고_없던_문서는_가운데다() {
     #expect(MirrorAxis.freeAxis(saved: nil, canvasWidth: 3840) == 1920)
     #expect(MirrorAxis.freeAxis(saved: 1000.25, canvasWidth: 3840) == 1000.25)
     #expect(MirrorAxis.freeAxis(saved: -40, canvasWidth: 3840) == 0)
@@ -91,23 +69,6 @@ struct DrawingHelpersTests {
       mirroredRegions(CGRect(x: 1, y: 2, width: 3, height: 4), axis: nil) == [
         CGRect(x: 1, y: 2, width: 3, height: 4)
       ])
-  }
-
-  @Test func 미술과_장면은_축을_선택_필드로_저장하고_없던_문서는_nil로_읽는다() throws {
-    var world = WorldDocument.new(name: "미술 1")
-    let old = try JSONEncoder().encode(world)
-    #expect(try JSONDecoder().decode(WorldDocument.self, from: old).mirrorX == nil)
-    world.mirrorX = 1234.5
-    let saved = try JSONEncoder().encode(world)
-    #expect(try JSONDecoder().decode(WorldDocument.self, from: saved).mirrorX == 1234.5)
-
-    var scene = SceneDocument.new(name: "장면 1")
-    let oldScene = try JSONEncoder().encode(scene)
-    #expect(!String(decoding: oldScene, as: UTF8.self).contains("mirrorX"))
-    #expect(try JSONDecoder().decode(SceneDocument.self, from: oldScene).mirrorX == nil)
-    scene.mirrorX = 700
-    let savedScene = try JSONEncoder().encode(scene)
-    #expect(try JSONDecoder().decode(SceneDocument.self, from: savedScene).mirrorX == 700)
   }
 
   // MARK: 골라서 옮기기 · 복제

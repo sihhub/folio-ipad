@@ -23,16 +23,16 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
   public var title: String
   public var cover: CoverColor
   public var createdAt: Date
-  /// 캐릭터 문서는 책과 상관없이 `Characters/<id>/`에 있고, 책은 id로 가리키기만 한다 —
-  /// 그래야 책을 만들거나 옮겨도 그림 파일과 교환 폴더 경로가 바뀌지 않는다.
+  /// 예전 설정화(`Characters/<id>/`). 문서는 책과 상관없이 있고, 책은 id로 가리키기만 한다 —
+  /// 그래야 책을 만들거나 옮겨도 그림 파일 경로가 바뀌지 않는다.
   public var characterIDs: [String]
-  /// 세계관 스케치(`Worlds/<id>/`).
+  /// 예전 미술 설정(옛 세계관 스케치, `Worlds/<id>/`).
   public var worldIDs: [String]
-  /// 장면 스케치(`Stories/<id>/`). 캐릭터와 떨어져 있어 캐릭터를 지우거나 이름을 바꿔도 그대로다.
+  /// 예전 장면(`Stories/<id>/`). 캐릭터와 떨어져 있어 캐릭터를 지우거나 이름을 바꿔도 그대로다.
   public var storyIDs: [String]
-  /// 물건 설정(옛 메카·소품 설정, `Designs/<id>/`). 분류와 놓이는 곳은 문서(`DesignDocument`)가 안다.
+  /// 예전 물건 설정(옛 메카·소품 설정, `Designs/<id>/`).
   public var designIDs: [String] = []
-  /// 모작 문서(`Studies/<id>/`). 어느 탭에 놓이는지는 문서(`StudyDocument.kind`)가 안다.
+  /// 그림 문서(`Studies/<id>/`, 명세 11단계). 어느 탭에 놓이는지는 문서(`StudyDocument.kind`)가 안다.
   public var studyIDs: [String] = []
 
   public init(
@@ -68,7 +68,7 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     studyIDs = try c.decodeIfPresent([String].self, forKey: .studyIDs) ?? []
   }
 
-  public static func makeID() -> String { UUID().uuidString.lowercased() }
+  public static func makeID() -> String { SketchName.makeID() }
 }
 
 /// 서재: 책 목록. 놓인 순서대로 보인다.

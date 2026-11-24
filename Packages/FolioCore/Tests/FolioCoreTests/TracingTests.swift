@@ -12,39 +12,16 @@ struct TracingTests {
 
   // MARK: 처음 자리
 
-  @Test func 설정화는_정면_칸_안에_다_들어오는_가장_큰_크기로_가운데() {
-    let area = PicturePlacement.startArea(
-      canvas: CGSize(width: Format.canvasWidth, height: Format.canvasHeight), panelled: true)
-    #expect(area == CGRect(x: 240, y: 0, width: 1920, height: 2400))
-    // 세로로 긴 그림은 칸 높이에 맞는다.
-    let tall = PicturePlacement.fitting(pictureSize: CGSize(width: 1000, height: 2000), in: area)
-    #expect(tall.scale == 1.2)
-    #expect(tall.center == CGPoint(x: 1200, y: 1200))
-    for p in tall.corners {
-      #expect(p.x >= 240 - 1e-9 && p.x <= 2160 + 1e-9 && p.y >= -1e-9 && p.y <= 2400 + 1e-9)
-    }
-    // 가로로 긴 그림은 칸 폭에 맞는다.
-    let wide = PicturePlacement.fitting(pictureSize: CGSize(width: 4000, height: 1000), in: area)
-    #expect(wide.scale == 1920.0 / 4000)
-    let xs = wide.corners.map(\.x)
-    #expect(abs(xs.min()! - 240) < 1e-9 && abs(xs.max()! - 2160) < 1e-9)
-  }
-
-  @Test func 미술과_장면은_캔버스_전체에_맞춘다() {
-    let (w, h) = FrameAspect.wide.canvasSize
-    let area = PicturePlacement.startArea(canvas: CGSize(width: w, height: h), panelled: false)
-    #expect(area == CGRect(x: 0, y: 0, width: 3840, height: 2160))
+  @Test func 처음_자리는_캔버스_안에_다_들어오는_가장_큰_크기로_가운데() {
+    let area = CGRect(x: 0, y: 0, width: 2400, height: 1350)
     let p = PicturePlacement.fitting(pictureSize: CGSize(width: 2048, height: 1868), in: area)
-    #expect(abs(p.scale - 2160.0 / 1868) < 1e-12)
-    #expect(p.center == CGPoint(x: 1920, y: 1080))
+    #expect(abs(p.scale - 1350.0 / 1868) < 1e-12)
+    #expect(p.center == CGPoint(x: 1200, y: 675))
     let ys = p.corners.map(\.y)
-    #expect(abs(ys.min()!) < 1e-9 && abs(ys.max()! - 2160) < 1e-9)
-  }
-
-  @Test func 메카_소품도_정면_칸이다() {
-    #expect(
-      PicturePlacement.startArea(canvas: CGSize(width: 6000, height: 2400), panelled: true)
-        == DesignView.front.rect)
+    #expect(abs(ys.min()!) < 1e-9 && abs(ys.max()! - 1350) < 1e-9)
+    let wide = PicturePlacement.fitting(pictureSize: CGSize(width: 4800, height: 1000), in: area)
+    let xs = wide.corners.map(\.x)
+    #expect(abs(xs.min()!) < 1e-9 && abs(xs.max()! - 2400) < 1e-9)
   }
 
   // MARK: 변환
