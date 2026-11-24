@@ -141,6 +141,34 @@ struct SettingReferenceKindTests {
     #expect(ReferenceImage.name(fromFileName: "실외기 · 정면.png") == "실외기 · 정면")
   }
 
+  @Test func 책을_지워도_예전_스토리_파일은_남는다() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appending(
+      path: "books-\(UUID().uuidString)", directoryHint: .isDirectory)
+    defer { try? fm.removeItem(at: root) }
+    let folder = LibraryFolder(root: root)
+    let files = [
+      "Books/a/References/r1/reference.json", "Books/a/Story/story.json",
+      "Books/a/Story/story-linked.md", "Books/b/References/r2/reference.json",
+    ]
+    for path in files {
+      let url = root.appending(path: path)
+      try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data("{}".utf8).write(to: url)
+    }
+    let story = try Data(contentsOf: root.appending(path: "Books/a/Story/story.json"))
+    try folder.deleteBookReferences("a")
+    try folder.deleteBookReferences("b")
+    func exists(_ path: String) -> Bool {
+      fm.fileExists(atPath: LibraryFolder.fsPath(root.appending(path: path)))
+    }
+    #expect(!exists("Books/a/References"))
+    #expect(try Data(contentsOf: root.appending(path: "Books/a/Story/story.json")) == story)
+    #expect(exists("Books/a/Story/story-linked.md"))
+    // 참고 그림만 있던 책은 폴더째 치운다.
+    #expect(!exists("Books/b"))
+  }
+
   @Test func 자동_나누기는_물건으로_보내지_않는다() {
     let labels: [[String: Double]] = [[:], ["outdoor": 0.9], ["vehicle": 0.9, "train": 0.9]]
     for label in labels {

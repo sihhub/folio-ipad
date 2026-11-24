@@ -166,6 +166,17 @@ extension LibraryFolder {
     guard SketchName.isValidID(id) else { return nil }
     return referencesDir(bookID: bookID)?.appending(path: id, directoryHint: .isDirectory)
   }
+
+  /// 책을 지울 때 그 책 폴더에서 참고 그림만 지운다. 책 폴더의 다른 것(예전 스토리 파일 `Story/`)은 앱이 읽지도 쓰지도
+  /// 않는 사용자의 글이라 남기고, 책 폴더는 비었을 때만 치운다(명세 「장면 탭」).
+  public func deleteBookReferences(_ bookID: String) throws {
+    let fm = FileManager.default
+    guard let book = bookDir(bookID), let references = referencesDir(bookID: bookID) else { return }
+    if fm.fileExists(atPath: Self.fsPath(references)) { try fm.removeItem(at: references) }
+    if let left = try? fm.contentsOfDirectory(atPath: Self.fsPath(book)), left.isEmpty {
+      try? fm.removeItem(at: book)
+    }
+  }
 }
 
 extension LibraryFolder {
