@@ -3,7 +3,7 @@ import FolioCore
 import Foundation
 
 /// 그리기 도우미(명세 10단계): 영역 안에만 칠하기, 좌우 대칭, 골라서 옮기기·복제. 모양 그리기는 획 경로(`EditorModel` 「획」)에 있다.
-/// 다섯 문서 모두 같다. 영역·대칭 켜기는 저장하지 않고, 미술·장면의 대칭 축만 문서에 저장한다.
+/// 모든 문서에서 같다. 영역·대칭 켜기는 저장하지 않고, 대칭 축 자리만 문서에 저장한다.
 extension EditorModel {
   // MARK: 영역 안에만 칠하기
 
@@ -45,27 +45,17 @@ extension EditorModel {
 
   // MARK: 좌우 대칭
 
-  /// 축을 손잡이로 옮길 수 있는 문서(미술·장면). 칸이 있는 문서는 칸 가운데에 고정이다.
-  var mirrorAxisIsMovable: Bool { isWorld || isScene }
-
-  /// 미술·장면의 지금 축(끄는 중이면 끄는 값). 없던 문서는 캔버스 가운데.
-  var freeMirrorX: Double {
+  /// 지금 축(끄는 중이면 끄는 값). 축을 저장하지 않은 문서는 캔버스 가운데. 모든 문서가 축 위쪽 손잡이로 옮긴다.
+  var mirrorX: Double {
     liveMirrorX
       ?? MirrorAxis.freeAxis(
-        saved: scene?.mirrorX ?? world?.mirrorX, canvasWidth: Double(renderer.canvasSize.width))
+        saved: page.mirrorX, canvasWidth: Double(renderer.canvasSize.width))
   }
 
-  /// 화면에 보일 축들(캔버스 px).
-  var mirrorAxes: [Double] { mirrorAxisIsMovable ? [freeMirrorX] : MirrorAxis.panelAxes }
-
-  /// `start`에서 시작한 획의 축. 대칭을 껐거나 옆 칸에서 시작했으면 nil.
-  func mirrorAxis(forStrokeAt start: CGPoint) -> Double? {
-    guard mirrorEnabled else { return nil }
-    return mirrorAxisIsMovable ? freeMirrorX : MirrorAxis.panelAxis(startX: Double(start.x))
-  }
+  /// 대칭을 켰을 때 획의 축.
+  var strokeMirrorAxis: Double? { mirrorEnabled ? mirrorX : nil }
 
   func dragMirrorAxis(to x: Double) {
-    guard mirrorAxisIsMovable else { return }
     liveMirrorX = min(max(x, 0), Double(renderer.canvasSize.width))
   }
 
@@ -73,17 +63,8 @@ extension EditorModel {
   func endMirrorAxisDrag() {
     guard let x = liveMirrorX else { return }
     liveMirrorX = nil
-    if var document = scene {
-      guard document.mirrorX != x else { return }
-      document.mirrorX = x
-      page = document
-    } else if var document = world {
-      guard document.mirrorX != x else { return }
-      document.mirrorX = x
-      page = document
-    } else {
-      return
-    }
+    guard page.mirrorX != x else { return }
+    page.mirrorX = x
     documentChanged()
   }
 

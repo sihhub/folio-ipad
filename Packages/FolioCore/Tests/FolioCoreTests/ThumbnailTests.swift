@@ -11,33 +11,13 @@ struct ThumbnailTests {
     #expect(Thumbnail.fittedSize(width: 3840, height: 1608) == (600, 251))
     #expect(Thumbnail.fittedSize(width: 1920, height: 2400) == (480, 600))
     #expect(Thumbnail.fittedSize(width: 300, height: 200) == (300, 200))
-    #expect(Thumbnail.sheetScale == 0.25)
     #expect(Thumbnail.frameScale(width: 3840, height: 2880) == 600.0 / 3840)
   }
 
-  @Test func 설정화는_그린_칸만_담고_빈_설정화는_정면_칸을_담는다() {
-    let front = Format.panels[0].rect
-    #expect(Thumbnail.sheetRect(painted: [false, false, false]) == front)
-    #expect(Thumbnail.sheetRect(painted: [true, false, false]) == front)
-    #expect(Thumbnail.sheetPanels(painted: [false, true, true]) == 1...2)
-    // 사이 칸을 건너뛰지 않는다 — 그림의 자리가 어긋나 보이지 않게.
-    #expect(Thumbnail.sheetPanels(painted: [true, false, true]) == 0...2)
-    #expect(
-      Thumbnail.sheetRect(painted: [true, true, true])
-        == CGRect(x: 240, y: 0, width: 5760, height: 2400))
-  }
-
-  @Test func 칠한_칸을_줄인_그림에서_찾는다() {
-    let (w, h) = (1500, 600)
-    var rgba = [UInt8](repeating: 0, count: w * h * 4)
-    #expect(Thumbnail.paintedPanels(rgba: rgba, width: w, height: h) == [false, false, false])
+  @Test func 칠한_픽셀이_없으면_빈_그림이다() {
+    var rgba = [UInt8](repeating: 0, count: 40 * 20 * 4)
     #expect(Thumbnail.isBlank(rgba))
-    // 옆 칸(캔버스 x 2160–4080 → 540–1020) 가운데 한 점.
-    rgba[(300 * w + 800) * 4 + 3] = 40
-    #expect(Thumbnail.paintedPanels(rgba: rgba, width: w, height: h) == [false, true, false])
-    // 선 이름 칸(x 0–60)의 점은 칸으로 치지 않는다.
-    rgba[(10 * w + 20) * 4 + 3] = 255
-    #expect(Thumbnail.paintedPanels(rgba: rgba, width: w, height: h) == [false, true, false])
+    rgba[(10 * 40 + 20) * 4 + 3] = 40
     #expect(!Thumbnail.isBlank(rgba))
   }
 

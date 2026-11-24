@@ -325,7 +325,9 @@ struct StoryPointDetail: View {
         Task {
           // 고르기 창이 닫힌 뒤에 편집 화면으로 간다.
           try? await Task.sleep(for: .milliseconds(250))
-          if let error = await app.createScene(in: pointID, aspect: aspect) { app.message = error }
+          if let error = await app.createBlank(kind: .story, aspect: aspect, point: pointID) {
+            app.message = error
+          }
         }
       }
     }
@@ -475,15 +477,15 @@ struct StoryNextEditor: View {
   }
 }
 
-/// 새 장면의 화면 비율(명세 4단계 「장면」). 고르면 바로 만든다.
+/// 새 장면(빈 그림, 명세 11단계)의 화면 비율. 고르면 바로 만든다.
 struct StoryAspectPicker: View {
-  let choose: (FrameAspect) -> Void
+  let choose: (PictureAspect) -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("화면 비율").font(.headline).foregroundStyle(Theme.text)
       HStack(spacing: 10) {
-        ForEach(FrameAspect.allCases, id: \.self) { option in
+        ForEach(PictureAspect.allCases, id: \.self) { option in
           let size = option.canvasSize
           Button {
             choose(option)

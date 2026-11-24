@@ -66,10 +66,10 @@ actor ReferenceStore {
     let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     let existing = references(bookID: bookID)
     guard !existing.contains(where: { $0.contentHash == hash }) else { return .duplicate }
-    let id = Book.makeID()
+    let id = SketchName.makeID()
     let base = dir.appending(path: id, directoryHint: .isDirectory)
     let name =
-      suggestedName.flatMap(SceneDocument.cleanedName)
+      suggestedName.flatMap(SketchName.cleanedName)
       ?? ReferenceImage.defaultName(existing: existing.map(\.name))
     let image = ReferenceImage(
       id: id, name: name, addedAt: now,
@@ -112,7 +112,7 @@ actor ReferenceStore {
     try fm.removeItem(at: base)
   }
 
-  /// 「이 탭의 참고 그림 모두 지우기」 — 그 탭의 그림 폴더를 통째로 지운다(그림 파일 · 읽기 결과 · 손으로 고친 값 · 카드 그림).
+  /// 「이 탭의 참고 그림 모두 지우기」 — 그 탭의 그림 폴더를 통째로 지운다(그림 파일과, 예전에 읽어 둔 결과까지).
   /// 다른 탭의 그림은 그대로다. 지운 수를 돌려준다. 하나라도 지우지 못하면 그때까지 지운 것은 지운 채로 오류를 낸다.
   func deleteAll(bookID: String, kind: ReferenceKind) throws -> Int {
     var count = 0
@@ -134,109 +134,6 @@ actor ReferenceStore {
     else { return nil }
     let url = base.appending(path: image.fileName)
     return exists(url) ? url : nil
-  }
-
-  func thumbnailURL(bookID: String, id: String) -> URL? {
-    file(ReferenceImage.thumbnailFileName, bookID: bookID, id: id)
-  }
-
-  /// 그림 폴더 안의 파일. 없으면 nil.
-  func file(_ name: String, bookID: String, id: String) -> URL? {
-    guard let base = folder.referenceDir(bookID: bookID, id: id) else { return nil }
-    let url = base.appending(path: name)
-    return exists(url) ? url : nil
-  }
-
-  // MARK: 읽기 결과
-
-  /// 저장된 구도 읽기. 읽는 규칙이 바뀌기 전에 읽은 것은 없는 것으로 본다(다시 읽는다).
-  func reading(bookID: String, id: String) -> CompositionReading? {
-    decoded(ReferenceImage.readingFileName, bookID: bookID, id: id).flatMap {
-      (reading: CompositionReading) in
-      reading.version >= CompositionReading.currentVersion ? reading : nil
-    }
-  }
-
-  func saveReading(_ reading: CompositionReading, bookID: String, id: String) throws {
-    try write(reading, to: ReferenceImage.readingFileName, bookID: bookID, id: id)
-  }
-
-  /// 저장된 사람들(그림 포즈). 읽는 규칙이 바뀌기 전에 읽은 것은 없는 것으로 본다.
-  func figures(bookID: String, id: String) -> PictureFigures? {
-    decoded(ReferenceImage.figuresFileName, bookID: bookID, id: id).flatMap {
-      (figures: PictureFigures) in
-      figures.version >= PictureFigures.currentVersion ? figures : nil
-    }
-  }
-
-  /// 읽는 규칙이 바뀌기 전에 읽은 사람들 — 다시 읽을 때 손으로 고친 사람을 옮겨 오려고(`PictureFigures.adopt(outdated:)`).
-  func outdatedFigures(bookID: String, id: String) -> PictureFigures? {
-    decoded(ReferenceImage.figuresFileName, bookID: bookID, id: id).flatMap {
-      (figures: PictureFigures) in
-      figures.version < PictureFigures.currentVersion ? figures : nil
-    }
-  }
-
-  func saveFigures(_ figures: PictureFigures, bookID: String, id: String) throws {
-    try write(figures, to: ReferenceImage.figuresFileName, bookID: bookID, id: id)
-  }
-
-  /// 「참고」 탭 시절의 인물 읽기(그림에 한 사람). 손으로 고쳤으면 그림 포즈의 그 사람 자리로 옮긴다.
-  func legacyPose(bookID: String, id: String) -> PoseReading? {
-    decoded(ReferenceImage.poseFileName, bookID: bookID, id: id)
-  }
-
-  /// 그림 하나에 이미 있는 읽기 결과와, 그 종류의 카드 그림이 다 있는지.
-  nonisolated struct Saved: Sendable {
-    var figures: PictureFigures?
-    var reading: CompositionReading?
-    var cardsReady: Bool
-  }
-
-  func saved(_ image: ReferenceImage, bookID: String) -> Saved {
-    let figures = figures(bookID: bookID, id: image.id)
-    let reading = reading(bookID: bookID, id: image.id)
-    func has(_ name: String) -> Bool { file(name, bookID: bookID, id: image.id) != nil }
-    let ready: Bool
-    switch image.kind {
-    case nil: ready = false
-    case .character:
-      ready =
-        figures.map { f in
-          f.people.indices.allSatisfy { has(ReferenceImage.figureCardFileName($0)) }
-        }
-        ?? false
-    // 미술·물건은 읽지 않고 그림 그대로 카드로 쓴다(명세 6단계 표).
-    case .world, .object: ready = true
-    case .story:
-      ready = reading != nil && figures != nil && has(ReferenceImage.cardFileName(.story))
-    }
-    return Saved(figures: figures, reading: reading, cardsReady: ready)
-  }
-
-  /// 카드 그림(선을 그려 둔 JPEG).
-  func writeCard(_ data: Data, named name: String, bookID: String, id: String) throws {
-    guard let base = folder.referenceDir(bookID: bookID, id: id), exists(base) else {
-      throw CocoaError(.fileNoSuchFile)
-    }
-    try data.write(to: base.appending(path: name), options: .atomic)
-    for stale in ReferenceImage.staleCardFileNames where stale != name {
-      try? fm.removeItem(at: base.appending(path: stale))
-    }
-  }
-
-  private func decoded<T: Decodable>(_ name: String, bookID: String, id: String) -> T? {
-    guard let url = file(name, bookID: bookID, id: id), let data = try? Data(contentsOf: url)
-    else { return nil }
-    return try? JSONDecoder.reference.decode(T.self, from: data)
-  }
-
-  private func write<T: Encodable>(_ value: T, to name: String, bookID: String, id: String) throws {
-    // 읽는 동안 그림이 지워졌으면 폴더를 다시 만들지 않는다.
-    guard let base = folder.referenceDir(bookID: bookID, id: id), exists(base) else {
-      throw CocoaError(.fileNoSuchFile)
-    }
-    try JSONEncoder.reference.encode(value).write(to: base.appending(path: name), options: .atomic)
   }
 
   // MARK: 가져오기 폴더 · Folio로 열기

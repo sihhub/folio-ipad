@@ -7,6 +7,7 @@ import Foundation
 ///     <root>/Worlds/<세계관 id>/document.json · layers/ · thumbnail.png
 ///     <root>/Stories/<장면 id>/document.json · layers/ · thumbnail.png
 ///     <root>/Designs/<물건 설정 id>/document.json · layers/ · thumbnail.png
+///     <root>/Studies/<모작 id>/document.json · layers/ · original.<확장자> · thumbnail.png
 ///
 /// 책이 생기기 전의 배치(`Characters/…`)를 그대로 두고 `library.json`만 더한다 — 옛 그림 파일을 옮기거나 다시 쓰지 않으려고.
 /// 옛 빌드는 장면(장면 스케치)을 `Characters/<캐릭터 id>/scenes/<장면 id>/`에 두었다. 서재를 읽을 때 폴더째
@@ -23,6 +24,7 @@ public struct LibraryFolder: Sendable {
   public var worldsDir: URL { root.appending(path: "Worlds", directoryHint: .isDirectory) }
   public var storiesDir: URL { root.appending(path: "Stories", directoryHint: .isDirectory) }
   public var designsDir: URL { root.appending(path: "Designs", directoryHint: .isDirectory) }
+  public var studiesDir: URL { root.appending(path: "Studies", directoryHint: .isDirectory) }
 
   public func characterDir(_ id: String) -> URL {
     charactersDir.appending(path: id, directoryHint: .isDirectory)
@@ -35,18 +37,23 @@ public struct LibraryFolder: Sendable {
 
   /// 사용자 입력에서 온 이름일 수 있어, 폴더 밖으로 나가는 경로가 되지 않게 먼저 확인한다.
   public func storyDir(_ id: String) -> URL? {
-    guard SceneDocument.isValidID(id) else { return nil }
+    guard SketchName.isValidID(id) else { return nil }
     return storiesDir.appending(path: id, directoryHint: .isDirectory)
   }
 
   public func worldDir(_ id: String) -> URL? {
-    guard WorldDocument.isValidID(id) else { return nil }
+    guard SketchName.isValidID(id) else { return nil }
     return worldsDir.appending(path: id, directoryHint: .isDirectory)
   }
 
   public func designDir(_ id: String) -> URL? {
-    guard DesignDocument.isValidID(id) else { return nil }
+    guard SketchName.isValidID(id) else { return nil }
     return designsDir.appending(path: id, directoryHint: .isDirectory)
+  }
+
+  public func studyDir(_ id: String) -> URL? {
+    guard SketchName.isValidID(id) else { return nil }
+    return studiesDir.appending(path: id, directoryHint: .isDirectory)
   }
 
   /// `URL.path()`는 기본으로 퍼센트 인코딩해서, 그대로 넘기면 FileManager가 한글 이름 폴더를 찾지 못한다.
@@ -54,22 +61,27 @@ public struct LibraryFolder: Sendable {
 
   /// 문서가 있는 캐릭터 id, 이름 순.
   public func characterIDs() -> [String] {
-    documentFolders(in: charactersDir).filter(CharacterDocument.isValidID)
+    documentFolders(in: charactersDir).filter(SketchName.isValidCharacterID)
   }
 
   /// 문서가 있는 세계관 스케치 id, 이름 순.
   public func worldIDs() -> [String] {
-    documentFolders(in: worldsDir).filter(WorldDocument.isValidID)
+    documentFolders(in: worldsDir).filter(SketchName.isValidID)
   }
 
   /// 문서가 있는 장면 스케치 id, 이름 순.
   public func storyIDs() -> [String] {
-    documentFolders(in: storiesDir).filter(SceneDocument.isValidID)
+    documentFolders(in: storiesDir).filter(SketchName.isValidID)
   }
 
   /// 문서가 있는 물건 설정 id, 이름 순.
   public func designIDs() -> [String] {
-    documentFolders(in: designsDir).filter(DesignDocument.isValidID)
+    documentFolders(in: designsDir).filter(SketchName.isValidID)
+  }
+
+  /// 문서가 있는 모작 문서 id, 이름 순.
+  public func studyIDs() -> [String] {
+    documentFolders(in: studiesDir).filter(SketchName.isValidID)
   }
 
   private func documentFolders(in dir: URL) -> [String] {
@@ -120,13 +132,13 @@ public struct LibraryFolder: Sendable {
       try fm.moveItem(at: file, to: aside)
       let library = Library.firstLaunch(
         characterIDs: characterIDs(), worldIDs: worldIDs(), storyIDs: storyIDs(),
-        designIDs: designIDs(), now: now)
+        designIDs: designIDs(), studyIDs: studyIDs(), now: now)
       try saveLibrary(library)
       return (library, .recovered(movedAside: aside))
     }
     let library = Library.firstLaunch(
       characterIDs: characterIDs(), worldIDs: worldIDs(), storyIDs: storyIDs(),
-      designIDs: designIDs(), now: now)
+      designIDs: designIDs(), studyIDs: studyIDs(), now: now)
     try saveLibrary(library)
     return (library, .migrated)
   }
@@ -148,7 +160,7 @@ public struct LibraryFolder: Sendable {
   ) -> Int {
     let fm = FileManager.default
     let characters = ((try? fm.contentsOfDirectory(atPath: Self.fsPath(charactersDir))) ?? [])
-      .filter(CharacterDocument.isValidID).sorted()
+      .filter(SketchName.isValidCharacterID).sorted()
     var moved = 0
     for characterID in characters {
       let scenesDir = legacyScenesDir(characterID)
@@ -156,7 +168,7 @@ public struct LibraryFolder: Sendable {
         continue
       }
       let proportions = characterProportions(characterID)
-      for name in names.sorted() where SceneDocument.isValidID(name) {
+      for name in names.sorted() where SketchName.isValidID(name) {
         let source = scenesDir.appending(path: name, directoryHint: .isDirectory)
         let result = try? moveScene(
           at: source, folderName: name, characterID: characterID, proportions: proportions,
@@ -178,24 +190,29 @@ public struct LibraryFolder: Sendable {
   private enum SceneMoveResult { case moved, unreadable, stopped }
 
   private func moveScene(
-    at source: URL, folderName: String, characterID: String, proportions: ProportionSet,
+    at source: URL, folderName: String, characterID: String, proportions: JSONValue,
     library: inout Library, continueAfter: (SceneMoveStep, String) -> Bool
   ) throws -> SceneMoveResult {
     let fm = FileManager.default
     let file = source.appending(path: "document.json")
+    // 레이어를 읽을 수 있는 장면만 옮긴다. 그 밖의 값은 읽은 그대로 둔다.
     guard let data = try? Data(contentsOf: file),
-      var scene = try? JSONDecoder().decode(SceneDocument.self, from: data)
+      (try? LegacyDocument(kind: .scene, id: folderName, data: data)) != nil,
+      var scene = try? JSONDecoder().decode([String: JSONValue].self, from: data)
     else { return .unreadable }
     // 1. 비율과 id를 문서에 써 넣는다. 이미 써 넣은 문서(앞 실행이 여기까지 했다)는 그 값을 쓴다 — 그래야 id가 한 번만 정해진다.
-    let prepared = (try? JSONDecoder().decode(PreparedProbe.self, from: data))?.proportions != nil
-    var id = prepared && SceneDocument.isValidID(scene.id) ? scene.id : folderName
+    let prepared = scene["proportions"] != nil
+    var written: String?
+    if case .string(let saved) = scene["id"] { written = saved }
+    var id =
+      prepared ? written.flatMap { SketchName.isValidID($0) ? $0 : nil } ?? folderName : folderName
     if let target = storyDir(id), fm.fileExists(atPath: Self.fsPath(target)) {
       // 다른 캐릭터의 장면과 id가 겹친다(옛 시연 장면처럼 정해진 id). 옮긴 쪽을 덮지 않게 새 id를 준다.
-      id = SceneDocument.makeID()
+      id = SketchName.makeID()
     }
-    if !prepared { scene.proportions = proportions }
-    if !prepared || scene.id != id {
-      scene.id = id
+    if !prepared { scene["proportions"] = proportions }
+    if !prepared || written != id {
+      scene["id"] = .string(id)
       let modified = (try? fm.attributesOfItem(atPath: Self.fsPath(file)))?[.modificationDate]
       try JSONEncoder().encode(scene).write(to: file, options: .atomic)
       // 갤러리는 문서를 고친 시각으로 줄을 세운다 — 옮기느라 모든 장면이 방금 고친 것처럼 보이지 않게 되돌린다.
@@ -222,18 +239,14 @@ public struct LibraryFolder: Sendable {
     return continueAfter(.moved, id) ? .moved : .stopped
   }
 
-  /// 캐릭터 문서를 읽지 못하면 0단계 기본값 — 옛 빌드도 그때 마네킹을 기본값으로 세웠다.
-  private func characterProportions(_ id: String) -> ProportionSet {
+  /// 그 캐릭터의 비율 값 그대로(장면에 복사해 둔다). 비율이 들어오기 전 설정화는 등신만 있어 등신만 옮겨 적고, 캐릭터 문서를
+  /// 읽지 못하면 7등신으로 적는다 — 옛 빌드도 그때 마네킹을 7등신 기본값으로 세웠다.
+  private func characterProportions(_ id: String) -> JSONValue {
     let file = characterDir(id).appending(path: "document.json")
     guard let data = try? Data(contentsOf: file),
-      let document = try? JSONDecoder().decode(CharacterDocument.self, from: data)
-    else { return .defaults(heads: Format.headsDefault) }
-    return document.proportions
-  }
-
-  /// 옛 장면 문서에 비율을 이미 써 넣었는지만 본다(`SceneDocument`는 없으면 기본값으로 채워 읽어 구별되지 않는다).
-  private struct PreparedProbe: Decodable {
-    var proportions: ProportionSet?
+      let document = try? JSONDecoder().decode([String: JSONValue].self, from: data)
+    else { return .object(["heads": .int(7)]) }
+    return document["proportions"] ?? .object(["heads": document["heads"] ?? .int(7)])
   }
 
   public func saveLibrary(_ library: Library) throws {

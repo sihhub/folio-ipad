@@ -14,7 +14,7 @@ enum Theme {
   static let secondaryText = Color(white: 0.64)
   static let tertiaryText = Color(white: 0.42)
   static let hairline = Color.white.opacity(0.09)
-  /// 그리기가 아닌 상태(구도·비율)의 캔버스 테두리와 안내 줄.
+  /// 그리기가 아닌 상태(놓기)의 캔버스 테두리와 안내 줄.
   static let signal = Color(red: 0.95, green: 0.68, blue: 0.3)
   static let danger = Color(red: 1.0, green: 0.42, blue: 0.38)
 }
@@ -118,23 +118,15 @@ struct PillButtonStyle: ButtonStyle {
   }
 }
 
-/// 아래 막대의 메뉴 라벨(「모션 서기 ▾」). `compact`면 제목을 빼고 아이콘과 값만 둔다.
+/// 메뉴 라벨(「그림 넣기 ▾」).
 struct ChipLabel: View {
   let title: String
-  let value: String?
   let systemImage: String
-  var compact = false
 
   var body: some View {
     HStack(spacing: 6) {
       Image(systemName: systemImage).foregroundStyle(Theme.secondaryText)
-      if !compact || value == nil {
-        Text(title).font(value == nil ? .subheadline.weight(.semibold) : .caption)
-          .foregroundStyle(value == nil ? Theme.text : Theme.secondaryText)
-      }
-      if let value {
-        Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-      }
+      Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
       Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
         .foregroundStyle(Theme.tertiaryText)
     }
@@ -145,7 +137,7 @@ struct ChipLabel: View {
     .background(Capsule().fill(Theme.raised))
     .contentShape(Capsule())
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(value.map { "\(title), \($0)" } ?? title)
+    .accessibilityLabel(title)
   }
 }
 

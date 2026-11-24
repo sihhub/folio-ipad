@@ -11,8 +11,7 @@
       let lifting = ["move", "moved", "duplicate", "duplicated"].contains(what)
       // 넣은 그림을 놓지 않았으면 빈 스케치에서 한다(옮기기·복제는 놓은 그림이 있어야 한다).
       if isPlacing, !lifting { cancelPlacing() }
-      let area = PicturePlacement.startArea(
-        canvas: renderer.canvasSize, panelled: isSheet || isDesign)
+      let area = CGRect(origin: .zero, size: renderer.canvasSize)
       switch what {
       case "region", "region:live":
         return await regionDemo(area, live: what == "region:live", check: check)
@@ -227,55 +226,30 @@
       mirrorEnabled = true
       var lines: [String] = []
       let canvas = CGRect(origin: .zero, size: renderer.canvasSize)
-      if mirrorAxisIsMovable {
-        dragMirrorAxis(to: Double(canvas.width) * 0.42)
-        endMirrorAxisDrag()
-        let saved = scene?.mirrorX ?? world?.mirrorX ?? -1
-        lines.append("축: x \(Int(freeMirrorX)) (손잡이로 옮겨 문서에 저장 \(Int(saved)))")
-        let curve = (0...100).map { i -> CGPoint in
-          let t = Double(i) / 100
-          return at(canvas, 0.36 - 0.18 * sin(t * .pi), 0.15 + t * 0.7)
-        }
-        helperDemoStroke(brush: 2, color: .black, wobbly(curve, wobble: 3))
-        let box = [
-          at(canvas, 0.08, 0.3), at(canvas, 0.24, 0.3), at(canvas, 0.24, 0.5),
-          at(canvas, 0.08, 0.5),
-          at(canvas, 0.08, 0.31),
-        ]
-        let snapped = helperDemoStroke(brush: 2, color: .red, wobbly(box, wobble: 4), snap: true)
-        lines.append("대칭 + 모양 그리기 사각형: \(snapped ? "바뀜" : "그대로")")
-      } else {
-        lines.append("축: x \(MirrorAxis.panelAxes.map { Int($0) })")
-        let front = Format.panels[0].rect
-        let back = Format.panels[2].rect
-        let side = Format.panels[1].rect
-        let curve = (0...100).map { i -> CGPoint in
-          let t = Double(i) / 100
-          return at(front, 0.42 - 0.22 * sin(t * .pi), 0.1 + t * 0.8)
-        }
-        helperDemoStroke(brush: 2, color: .black, wobbly(curve, wobble: 3))
-        let box = [
-          at(front, 0.18, 0.3), at(front, 0.4, 0.3), at(front, 0.4, 0.45), at(front, 0.18, 0.45),
-          at(front, 0.18, 0.31),
-        ]
-        let snapped = helperDemoStroke(brush: 2, color: .red, wobbly(box, wobble: 4), snap: true)
-        lines.append("대칭 + 모양 그리기 사각형: \(snapped ? "바뀜" : "그대로")")
-        helperDemoStroke(
-          brush: 2, color: .blue, wobbly([at(back, 0.12, 0.6), at(back, 0.42, 0.75)], wobble: 6))
-        // 옆 칸에서 시작한 획은 대칭하지 않는다.
-        helperDemoStroke(
-          brush: 2, color: .green, wobbly([at(side, 0.2, 0.5), at(side, 0.8, 0.6)], wobble: 6))
+      dragMirrorAxis(to: Double(canvas.width) * 0.42)
+      endMirrorAxisDrag()
+      lines.append("축: x \(Int(mirrorX)) (손잡이로 옮겨 문서에 저장 \(Int(page.mirrorX ?? -1)))")
+      let curve = (0...100).map { i -> CGPoint in
+        let t = Double(i) / 100
+        return at(canvas, 0.36 - 0.18 * sin(t * .pi), 0.15 + t * 0.7)
       }
+      helperDemoStroke(brush: 2, color: .black, wobbly(curve, wobble: 3))
+      let box = [
+        at(canvas, 0.08, 0.3), at(canvas, 0.24, 0.3), at(canvas, 0.24, 0.5),
+        at(canvas, 0.08, 0.5),
+        at(canvas, 0.08, 0.31),
+      ]
+      let snapped = helperDemoStroke(brush: 2, color: .red, wobbly(box, wobble: 4), snap: true)
+      lines.append("대칭 + 모양 그리기 사각형: \(snapped ? "바뀜" : "그대로")")
       if check, let layer = activeLayer?.id {
         // 한 번 더 대칭 획을 긋고, 되돌리기 한 번에 두 쪽이 다 돌아가는지 본다.
         let before = renderer.layerBytes(layer)
-        let start =
-          mirrorAxisIsMovable ? at(canvas, 0.2, 0.8) : at(Format.panels[0].rect, 0.15, 0.85)
+        let start = at(canvas, 0.2, 0.8)
         helperDemoStroke(
           brush: 2, color: .orange,
           wobbly([start, CGPoint(x: start.x + 200, y: start.y + 60)], wobble: 5))
         let after = renderer.layerBytes(layer)
-        let sides = changedSides(before, after, axis: mirrorAxis(forStrokeAt: start) ?? 0)
+        let sides = changedSides(before, after, axis: strokeMirrorAxis ?? 0)
         undo()
         let undone = renderer.layerBytes(layer)
         redo()
@@ -293,7 +267,9 @@
       guard let a, let b, a.count == b.count else { return (-1, -1) }
       let width = Int(renderer.canvasSize.width)
       var (left, right) = (0, 0)
-      for i in stride(from: 0, to: a.count, by: 4) where a[i + 3] != b[i + 3] {
+      // 색까지 본다 — 불투명한 그림 레이어 위의 획은 알파를 바꾸지 않는다.
+      for i in stride(from: 0, to: a.count, by: 4)
+      where a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] || a[i + 3] != b[i + 3] {
         if Double((i / 4) % width) < axis { left += 1 } else { right += 1 }
       }
       return (left, right)
@@ -330,8 +306,8 @@
       guard let picture = placing else { return lines + ["떼지 못함: \(message ?? "")"] }
       lines.append(
         "\(duplicate ? "복제" : "옮기기"): 띄움 \(picture.image.width)×\(picture.image.height) px")
-      // 오른쪽 아래로 옮긴다(설정화·메카·소품은 옆 칸으로 넘어가고, 미술·장면은 캔버스 안에 남는다).
-      let reach = isSheet || isDesign ? 0.62 : 0.26
+      // 오른쪽 아래로 옮긴다(캔버스 안에 남는다).
+      let reach = 0.26
       movePlacement(
         by: CGVector(dx: Double(area.width) * reach, dy: Double(area.height) * 0.22))
       canvasView?.updatePlacement()

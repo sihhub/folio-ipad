@@ -1,9 +1,10 @@
-// 시뮬레이터는 Vision 모델 일부(사람 뼈대 등)를 돌리지 못한다. 그래서 Mac에서 앱과 같은 요청을 같은 크기로 돌려, 결과를
-// VNObservation 그대로 그림 바이트의 SHA-256 이름으로 저장한다. Debug 앱은 시뮬레이터에서 요청이 실패하면 이것을 쓴다
-// (`Folio/Reference/SimulatorVision.swift`). `scripts/sim-shots.sh setup`이 부른다.
+// 시뮬레이터는 Vision 모델 일부(사람 뼈대 · 그림 분류)를 돌리지 못한다. 앱은 「가져오기」 맨 위의 그림을 탭으로 나눌 때만 이
+// 둘을 쓴다. 그래서 Mac에서 앱과 같은 요청을 같은 크기로 돌려, 결과를 VNObservation 그대로 그림 바이트의 SHA-256 이름으로
+// 저장한다. Debug 앱은 시뮬레이터에서 요청이 실패하면 이것을 쓴다(`Folio/Reference/SimulatorVision.swift`).
+// `scripts/sim-shots.sh setup`이 부른다.
 //
 // 쓰는 법: xcrun swift scripts/sim-vision.swift <그림 폴더> <저장 폴더> [긴 변 px]
-// 긴 변은 앱이 읽을 때 줄이는 크기(FolioCore `compositionAnalysisSide`)와 같아야 한다.
+// 긴 변은 앱이 나눌 때 줄이는 크기(`ReferenceReader.analysisSide`)와 같아야 한다.
 import CryptoKit
 import Foundation
 import ImageIO
@@ -44,10 +45,8 @@ for name in files {
   }
   let pose = VNDetectHumanBodyPoseRequest()
   let classify = VNClassifyImageRequest()
-  let horizon = VNDetectHorizonRequest()
-  let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
   let handler = VNImageRequestHandler(cgImage: image, options: [:])
-  for request in [pose, classify, horizon, saliency] as [VNRequest] {
+  for request in [pose, classify] as [VNRequest] {
     try? handler.perform([request])
   }
   var entry: [String: [VNObservation]] = [:]
@@ -55,8 +54,6 @@ for name in files {
   entry["VNClassificationObservation"] = classify.results?.filter {
     $0.confidence >= minimumLabelConfidence
   }
-  entry["VNHorizonObservation"] = horizon.results
-  entry["VNSaliencyImageObservation"] = saliency.results
   let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   let archived = try NSKeyedArchiver.archivedData(
     withRootObject: entry as NSDictionary, requiringSecureCoding: true)

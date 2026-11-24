@@ -1,7 +1,7 @@
 import FolioCore
 import SwiftUI
 
-/// 그림 레이어와 세 가지 보기(명세 9단계): 고친 그림 · 내 펜슬만 · 원본+내 펜슬. 보기는 화면에만 쓰이고(추출은 ②로),
+/// 그림 레이어와 세 가지 보기(명세 9단계): 고친 그림 · 내 펜슬만 · 원본+내 펜슬. 보기는 화면에만 쓰이고(내보내기는 ②로),
 /// 세 보기 모두에서 그리고 지운다. 문서마다 마지막 보기를 문서에 저장한다(앱 내부 형식).
 extension EditorModel {
   /// 지금 보기 — 그림 레이어가 없는 문서는 늘 ①.
@@ -14,22 +14,12 @@ extension EditorModel {
     documentChanged()
   }
 
-  /// 위쪽 가운데에 상태 전환이 있는 문서인지. 물건 설정과 따라 그리기 문서(「이 그림으로 그리기」로 만든 미술·장면)는 그리기만 한다.
-  var hasModeSwitch: Bool {
-    if let scene { return !scene.isTracing }
-    if let world { return !world.isTracing }
-    return isSheet
-  }
+  /// 위쪽 가운데에 상태 전환이 있는 문서인지 — 원본이 있는 그림의 「트레이싱 | 모작」(명세 11단계). 그 밖에는 그리기만 한다.
+  var hasModeSwitch: Bool { study?.hasOriginal == true }
 
   /// 세 가지 보기 전환이 놓이는 자리. 그림 레이어가 없으면 nil.
   var pictureViewSwitch: PictureViewSwitch? {
     PictureViewSwitch.placement(hasModeSwitch: hasModeSwitch, layers: page.layers)
-  }
-
-  /// 그리기 상태에서 카메라가 고정된 문서인지(구도가 있는 장면, 3D로 구도를 잡은 미술 설정) — 펜슬 줄에 적는다.
-  var drawsOverFixedCamera: Bool {
-    if let scene { return !scene.isTracing }
-    return world?.blockWorld != nil
   }
 }
 

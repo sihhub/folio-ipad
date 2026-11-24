@@ -23,15 +23,17 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
   public var title: String
   public var cover: CoverColor
   public var createdAt: Date
-  /// 캐릭터 문서는 책과 상관없이 `Characters/<id>/`에 있고, 책은 id로 가리키기만 한다 —
-  /// 그래야 책을 만들거나 옮겨도 그림 파일과 교환 폴더 경로가 바뀌지 않는다.
+  /// 예전 설정화(`Characters/<id>/`). 문서는 책과 상관없이 있고, 책은 id로 가리키기만 한다 —
+  /// 그래야 책을 만들거나 옮겨도 그림 파일 경로가 바뀌지 않는다.
   public var characterIDs: [String]
-  /// 세계관 스케치(`Worlds/<id>/`).
+  /// 예전 미술 설정(옛 세계관 스케치, `Worlds/<id>/`).
   public var worldIDs: [String]
-  /// 장면 스케치(`Stories/<id>/`). 캐릭터와 떨어져 있어 캐릭터를 지우거나 이름을 바꿔도 그대로다.
+  /// 예전 장면(`Stories/<id>/`). 캐릭터와 떨어져 있어 캐릭터를 지우거나 이름을 바꿔도 그대로다.
   public var storyIDs: [String]
-  /// 물건 설정(옛 메카·소품 설정, `Designs/<id>/`). 분류와 놓이는 곳은 문서(`DesignDocument`)가 안다.
+  /// 예전 물건 설정(옛 메카·소품 설정, `Designs/<id>/`).
   public var designIDs: [String] = []
+  /// 그림 문서(`Studies/<id>/`, 명세 11단계). 어느 탭에 놓이는지는 문서(`StudyDocument.kind`)가 안다.
+  public var studyIDs: [String] = []
 
   public init(
     id: String = Book.makeID(), title: String, cover: CoverColor, createdAt: Date,
@@ -48,7 +50,7 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case id, title, cover, createdAt, characterIDs, worldIDs, storyIDs
-    case designIDs
+    case designIDs, studyIDs
   }
 
   /// 나중에 들어온 목록이 빠진 파일도 읽는다 — 서재를 못 읽으면 책 구성을 통째로 잃는다.
@@ -63,9 +65,10 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     worldIDs = try c.decodeIfPresent([String].self, forKey: .worldIDs) ?? []
     storyIDs = try c.decodeIfPresent([String].self, forKey: .storyIDs) ?? []
     designIDs = try c.decodeIfPresent([String].self, forKey: .designIDs) ?? []
+    studyIDs = try c.decodeIfPresent([String].self, forKey: .studyIDs) ?? []
   }
 
-  public static func makeID() -> String { UUID().uuidString.lowercased() }
+  public static func makeID() -> String { SketchName.makeID() }
 }
 
 /// 서재: 책 목록. 놓인 순서대로 보인다.
@@ -82,13 +85,15 @@ public struct Library: Codable, Equatable, Sendable {
     self.books = books
   }
 
-  /// 서재가 없을 때(처음 실행, 또는 읽지 못한 서재를 치워 둔 뒤): 이미 있는 캐릭터·미술·장면 스케치와 물건 설정을
+  /// 서재가 없을 때(처음 실행, 또는 읽지 못한 서재를 치워 둔 뒤): 이미 있는 캐릭터·미술·장면 스케치와 물건 설정·모작 문서를
   /// 「첫 번째 책」 하나에 담는다. 담을 것이 없으면 빈 서재다.
   public static func firstLaunch(
     characterIDs: [String], worldIDs: [String] = [], storyIDs: [String] = [],
-    designIDs: [String] = [], now: Date
+    designIDs: [String] = [], studyIDs: [String] = [], now: Date
   ) -> Library {
-    guard !characterIDs.isEmpty || !worldIDs.isEmpty || !storyIDs.isEmpty || !designIDs.isEmpty
+    guard
+      !characterIDs.isEmpty || !worldIDs.isEmpty || !storyIDs.isEmpty || !designIDs.isEmpty
+        || !studyIDs.isEmpty
     else {
       return Library()
     }
@@ -96,6 +101,7 @@ public struct Library: Codable, Equatable, Sendable {
       title: firstBookTitle, cover: .rust, createdAt: now, characterIDs: characterIDs,
       worldIDs: worldIDs, storyIDs: storyIDs)
     first.designIDs = designIDs
+    first.studyIDs = studyIDs
     return Library(books: [first])
   }
 
@@ -115,6 +121,10 @@ public struct Library: Codable, Equatable, Sendable {
 
   public func book(containingDesign id: String) -> Book? {
     books.first { $0.designIDs.contains(id) }
+  }
+
+  public func book(containingStudy id: String) -> Book? {
+    books.first { $0.studyIDs.contains(id) }
   }
 
   /// 앞뒤 공백을 뺀 제목. 비면 nil.
@@ -202,6 +212,17 @@ public struct Library: Codable, Equatable, Sendable {
 
   public mutating func removeDesign(_ designID: String) {
     for i in books.indices { books[i].designIDs.removeAll { $0 == designID } }
+  }
+
+  @discardableResult
+  public mutating func addStudy(_ studyID: String, to bookID: String) -> Bool {
+    guard book(containingStudy: studyID) == nil, let i = index(bookID) else { return false }
+    books[i].studyIDs.append(studyID)
+    return true
+  }
+
+  public mutating func removeStudy(_ studyID: String) {
+    for i in books.indices { books[i].studyIDs.removeAll { $0 == studyID } }
   }
 
   private func index(_ id: String) -> Int? { books.firstIndex { $0.id == id } }

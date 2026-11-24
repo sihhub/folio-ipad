@@ -4,7 +4,7 @@ import Testing
 
 @testable import FolioCore
 
-@Suite("그림 레이어와 세 가지 보기 · 따라 그리기 문서")
+@Suite("그림 레이어와 세 가지 보기")
 struct PictureLayerTests {
   private let layerID = "5C1E3D2A-0000-4000-8000-000000000002"
 
@@ -27,114 +27,31 @@ struct PictureLayerTests {
     #expect(read.original?.rect == CGRect(x: 240, y: 0, width: 1800, height: 2400))
   }
 
-  @Test func 옛_장면은_구도가_있고_보기는_고친_그림이다() throws {
-    let json = """
-      {"id":"s1","name":"옛 장면","mode":"framing",
-       "settings":{"aspect":"wide","motion":"walk","shot":"knee","angle":"low","yaw":45,"dutch":0,
-                   "composition":"thirds","showsFloor":true},
-       "layers":[{"id":"\(layerID)","name":"레이어 1","isVisible":true,"opacity":1}],
-       "activeLayerID":"\(layerID)","guideVisible":true,"guideOpacity":1}
-      """
-    let scene = try JSONDecoder().decode(SceneDocument.self, from: Data(json.utf8))
-    #expect(scene.tracing == nil && !scene.isTracing)
-    #expect(scene.pictureView == nil)
-    #expect(PictureView.resolved(scene.pictureView, layers: scene.layers) == .edited)
-    let keys = try JSONSerialization.jsonObject(with: JSONEncoder().encode(scene)) as? [String: Any]
-    #expect(keys?["tracing"] == nil && keys?["pictureView"] == nil)
-  }
-
-  @Test func 옛_미술_설정은_구도와_원근_격자가_그대로다() throws {
-    let json = """
-      {"id":"w1","name":"옛 미술","aspect":"wide","composition":"golden",
-       "layers":[{"id":"\(layerID)","name":"레이어 1","isVisible":true,"opacity":1}],
-       "activeLayerID":"\(layerID)","guideVisible":true,"guideOpacity":0.5,"mode":"framing"}
-      """
-    let world = try JSONDecoder().decode(WorldDocument.self, from: Data(json.utf8))
-    #expect(!world.isTracing && world.isFraming)
-    #expect(world.resolvedPerspective == .standard)
-    #expect(world.pictureView == nil)
-  }
-
-  @Test func 옛_설정화와_물건_문서도_보기_없이_읽는다() throws {
+  @Test func 예전_문서는_보기_없이_읽고_모르는_보기_값이_있어도_열린다() throws {
     let sheet = """
-      {"id":"leader","heads":7,"guideVisible":true,"guideOpacity":1,
+      {"id":"leader","heads":7,"guideVisible":true,"guideOpacity":1,"pictureView":"someday",
        "layers":[{"id":"\(layerID)","name":"레이어 1","isVisible":true,"opacity":1}],
        "activeLayerID":"\(layerID)"}
       """
-    let character = try JSONDecoder().decode(CharacterDocument.self, from: Data(sheet.utf8))
-    #expect(character.pictureView == nil && !character.layers[0].isPicture)
+    let document = try LegacyDocument(kind: .sheet, id: "leader", data: Data(sheet.utf8))
+    #expect(document.pictureView == nil && !document.layers[0].isPicture)
+    #expect(PictureView.resolved(document.pictureView, layers: document.layers) == .edited)
+  }
+
+  @Test func 마지막_보기는_문서마다_저장된다() throws {
+    var study = StudyDocument.blank(name: "캐릭터 1", kind: .character, aspect: .tall)
+    study.pictureView = .originalAndPencil
+    let read = try JSONDecoder().decode(StudyDocument.self, from: JSONEncoder().encode(study))
+    #expect(read.pictureView == .originalAndPencil)
     let object = """
       {"id":"d1","name":"수레","kind":"mecha","size":2,
        "layers":[{"id":"\(layerID)","name":"레이어 1","isVisible":true,"opacity":1}],
        "activeLayerID":"\(layerID)","guideVisible":true,"guideOpacity":1}
       """
-    let design = try JSONDecoder().decode(DesignDocument.self, from: Data(object.utf8))
-    #expect(design.pictureView == nil)
-  }
-
-  @Test func 모르는_보기_값이_있어도_문서는_열린다() throws {
-    let json = """
-      {"id":"leader","heads":7,"guideVisible":true,"guideOpacity":1,"pictureView":"someday",
-       "layers":[{"id":"\(layerID)","name":"레이어 1","isVisible":true,"opacity":1}],
-       "activeLayerID":"\(layerID)"}
-      """
-    let character = try JSONDecoder().decode(CharacterDocument.self, from: Data(json.utf8))
-    #expect(character.pictureView == nil)
-  }
-
-  @Test func 마지막_보기는_문서마다_저장된다() throws {
-    var character = CharacterDocument.new(id: "leader")
-    character.pictureView = .originalAndPencil
-    let readCharacter = try JSONDecoder().decode(
-      CharacterDocument.self, from: JSONEncoder().encode(character))
-    #expect(readCharacter.pictureView == .originalAndPencil)
-    var scene = SceneDocument.new(name: "장면 1")
-    scene.pictureView = .pencil
-    let readScene = try JSONDecoder().decode(SceneDocument.self, from: JSONEncoder().encode(scene))
-    #expect(readScene.pictureView == .pencil)
-    var world = WorldDocument.new(name: "항구")
-    world.pictureView = .pencil
-    let readWorld = try JSONDecoder().decode(WorldDocument.self, from: JSONEncoder().encode(world))
-    #expect(readWorld.pictureView == .pencil)
-    var design = DesignDocument.new(name: "수레", category: .vehicle)
-    design.pictureView = .originalAndPencil
-    let readDesign = try JSONDecoder().decode(
-      DesignDocument.self, from: JSONEncoder().encode(design))
-    #expect(readDesign.pictureView == .originalAndPencil)
-  }
-
-  // MARK: 따라 그리기 문서
-
-  @Test func 따라_그리기_장면은_표시를_저장하고_가이드는_구도선뿐이다() throws {
-    var scene = SceneDocument.new(name: "바다", aspect: .tall)
-    scene.mode = .drawing
-    scene.tracing = true
-    scene.settings.composition = .golden
-    let read = try JSONDecoder().decode(SceneDocument.self, from: JSONEncoder().encode(scene))
-    #expect(read.isTracing && read.mode == .drawing)
-    let guide = tracingSceneGuide(read.settings)
-    let (w, h) = FrameAspect.tall.canvasSize
-    let size = CGSize(width: w, height: h)
-    #expect(guide.canvasSize == size)
-    #expect(guide.strokes == compositionStrokes(.golden, size: size))
-    // 구도가 있는 장면 가이드는 지평선·마네킹도 깐다 — 따라 그리기 장면에는 없다.
-    let framed = sceneGuide(read.settings, proportions: read.proportions)
-    #expect(framed.strokes.contains { $0.kind != .composition })
-    #expect(guide.strokes.allSatisfy { $0.kind == .composition })
-  }
-
-  @Test func 따라_그리기_미술은_구도_상태와_원근_격자가_없다() throws {
-    var world = WorldDocument.new(name: "골목", aspect: .wide)
-    world.tracing = true
-    #expect(world.isTracing && !world.isFraming)
-    #expect(world.resolvedPerspective == nil)
-    // 어쩌다 구도 상태가 저장돼 있어도 구도로 열지 않는다.
-    world.mode = .framing
-    #expect(!world.isFraming)
-    let read = try JSONDecoder().decode(WorldDocument.self, from: JSONEncoder().encode(world))
-    #expect(read.isTracing && read.blockWorld == nil && read.resolvedPerspective == nil)
-    // 구도선은 그대로 깐다.
-    #expect(worldGuide(read).strokes.allSatisfy { $0.kind == .composition })
+    var design = try LegacyDocument(kind: .design, id: "d1", data: Data(object.utf8))
+    design.pictureView = .pencil
+    let again = try LegacyDocument(kind: .design, id: "d1", data: design.encoded())
+    #expect(again.pictureView == .pencil)
   }
 
   // MARK: 세 가지 보기

@@ -8,7 +8,7 @@
   /// (`-demoPictureMarks` · `-demoPictureView` · `-demoPictureCheck`, `scripts/sim-shots.sh`).
   extension EditorModel {
     /// `marks`: 골라진 그림 레이어를 붓·지우개·대칭 획으로 고치고, 새 레이어에도 긋는다. `view`: 보기를 바꾼다.
-    /// `check`: 되돌리기·다시 하기에 펜슬 자리가 같이 도는지, ② 추출이 셰이더 식대로인지, 저장하고 다시 열어도 같은지 본다.
+    /// `check`: 되돌리기·다시 하기에 펜슬 자리가 같이 도는지, ② 내보내기이 셰이더 식대로인지, 저장하고 다시 열어도 같은지 본다.
     /// 준비 신호에 적을 줄을 돌려준다.
     func runPictureDemo(marks: Bool, view: PictureView?, check: Bool) async -> [String] {
       var lines: [String] = []
@@ -146,14 +146,14 @@
       return lines
     }
 
-    /// ②(내 펜슬만) 추출을 레이어 · 펜슬 자리 픽셀로 CPU에서 다시 합쳐 견준다(띄엄띄엄 고른 픽셀).
-    /// ③ 추출은 ②와 같아야 하고(옅은 원본은 넣지 않는다), ①은 원본이 든 그대로다.
+    /// ②(내 펜슬만) 내보내기을 레이어 · 펜슬 자리 픽셀로 CPU에서 다시 합쳐 견준다(띄엄띄엄 고른 픽셀).
+    /// ③ 내보내기은 ②와 같아야 하고(옅은 원본은 넣지 않는다), ①은 원본이 든 그대로다.
     private func exportCheck(picture: LayerInfo) -> [String] {
       guard let rect = picture.original,
         let pencilOut = renderer.flattenedBytes(layers: page.layers, view: .pencil),
         let originalOut = renderer.flattenedBytes(layers: page.layers, view: .originalAndPencil),
         let editedOut = renderer.flattenedBytes(layers: page.layers, view: .edited)
-      else { return ["추출 확인: 합치지 못함"] }
+      else { return ["내보내기 확인: 합치지 못함"] }
       let width = Int(renderer.canvasSize.width)
       let height = Int(renderer.canvasSize.height)
       let visible = page.layers.filter(\.isVisible)
@@ -204,21 +204,15 @@
       let ok = worst <= 3 && sameAsThird && differs
       _ = rect
       return [
-        "추출 확인 \(ok ? "통과" : "실패"): ② 추출과 CPU 합성 \(samples)픽셀 최대 차 \(worst)/255 · ③ 추출 = ② \(sameAsThird) · ①과 다름 \(differs)"
+        "내보내기 확인 \(ok ? "통과" : "실패"): ② 내보내기과 CPU 합성 \(samples)픽셀 최대 차 \(worst)/255 · ③ 내보내기 = ② \(sameAsThird) · ①과 다름 \(differs)"
       ]
     }
 
-    /// 지금 보기의 추출 PNG를 `Documents/DemoExport/PictureExport/`에 쓴다(설정화는 교환 폴더와 같은 칸별 PNG).
+    /// 지금 보기의 내보내기 PNG를 `Documents/DemoExport/PictureExport/`에 쓴다.
     private func writeExportsForDemo() async -> [String] {
       let folder = URL.documentsDirectory.appending(path: "DemoExport/PictureExport")
       try? FileManager.default.removeItem(at: folder)
       try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      if isSheet {
-        let names = (try? await exportPanels(to: folder)) ?? []
-        return [
-          "추출(\(pictureView.label) → \(pictureView.export.label)): \(character.id)/ \(names.joined(separator: " · "))"
-        ]
-      }
       var written: [String] = []
       for view in [PictureView.edited, pictureView.export] {
         guard
@@ -232,7 +226,7 @@
         written.append(name)
       }
       return [
-        "추출(\(pictureView.label) → \(pictureView.export.label)): \(written.joined(separator: " · "))"
+        "내보내기(\(pictureView.label) → \(pictureView.export.label)): \(written.joined(separator: " · "))"
       ]
     }
   }
@@ -248,6 +242,7 @@
         case .scene(let id): folder.storyDir(id)
         case .world(let id): folder.worldDir(id)
         case .design(let id): folder.designDir(id)
+        case .study(let id): folder.studyDir(id)
         }
       guard let dir = base?.appending(path: "layers") else { return (0, 0, 0) }
       func size(_ name: String) -> Int {

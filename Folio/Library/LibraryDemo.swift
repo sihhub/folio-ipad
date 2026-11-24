@@ -2,8 +2,8 @@
   import FolioCore
   import SwiftUI
 
-  /// 편집 화면 자체 검사(`-demoUndo`·`-demoPencil`·`-demoProportions`·장면 인자 …)는 시뮬레이터에 펜슬이 없어
-  /// 실행 인자로 고른다. 책을 거치지 않고 편집 화면으로 바로 들어간다.
+  /// 편집 화면 자체 검사(`-demoUndo`·`-demoPencil`)는 시뮬레이터에 펜슬이 없어 실행 인자로 고른다. 책을 거치지 않고 서재 밖의
+  /// 시연 그림으로 바로 들어간다.
   /// 화면 시연(`ScreenDemo`: 책·탭·참고 스케치·큰 그림)도 여기서 고른다. 가로로 세우기와 준비 신호는 둘 다에 쓴다.
   func runDemo(_ app: AppModel) async {
     let args = CommandLine.arguments
@@ -13,19 +13,18 @@
     let screen = ScreenDemo.current
     await screen?.rotateToLandscape()
     guard let editor = app.editor else { return }
-    let editorDemos = [
-      "-demoProportions", "-demoProportionsHandles", "-demoProportionsDrag",
-      "-demoProportionsScene", "-demoSceneFraming", "-demoEmptyScenes", "-demoSceneSetup",
-      "-demoScene", "-demoUndo", "-demoPencil", "-demo",
-    ]
+    let editorDemos = ["-demoUndo", "-demoPencil"]
     guard args.contains(where: editorDemos.contains) else {
       await screen?.run(app)
       return
     }
-    // 이전처럼 캐릭터 하나를 열어 둔 채로 시작한다(`-demo`·`-demoScene`은 지금 캐릭터에 그린다).
-    await editor.open(.character("캐릭터1"))
     app.route = .editor(bookID: nil)
-    await runEditorDemo(editor, args)
+    let folder = URL.documentsDirectory.appending(path: "DemoExport")
+    if args.contains("-demoUndo") {
+      await editor.runUndoDemo(reportTo: folder)
+    } else {
+      await editor.runPencilDemo(reportTo: folder)
+    }
     if let screen {
       await screen.settle()
       screen.signalReady(["화면: 편집 화면 시연"])
@@ -61,51 +60,20 @@
   }
 
   extension AppModel {
-    /// 따라 그리기 시연(`-demoDraw`)이 앞서 만든 같은 이름의 스케치를 지운다(지운 수). 캐릭터 id는 앱 전체에서 하나라,
-    /// 서재 밖에 남은 같은 이름의 캐릭터 폴더도 지운다 — 남아 있으면 이름이 겹쳐 새로 만들지 못한다.
+    /// `-demoRemoveSketch`: 그 탭에서 이 이름의 그림을 지운다(지운 수). 시연이 만든 그림 정리.
     func removeSketchesForDemo(named name: String, kind: ReferenceKind) async -> Int {
       await refreshContents()
-      let cards: [SketchCard] =
-        switch kind {
-        case .character: contents.characters
-        case .world: contents.worlds
-        case .object: contents.objects
-        case .story: contents.scenes
-        }
-      let matches = cards.filter { $0.name == name }
+      let matches = contents.cards(kind).filter { $0.name == name }
       for card in matches { await delete(card) }
-      if kind == .character { try? await store.deleteCharacter(name) }
       return matches.count
     }
-  }
 
-  private func runEditorDemo(_ m: EditorModel, _ args: [String]) async {
-    let demoFolder = URL.documentsDirectory.appending(path: "DemoExport")
-    if args.contains("-demoProportions") {
-      await m.runProportionsDemo(reportTo: demoFolder)
-    } else if args.contains("-demoProportionsHandles") {
-      await m.showProportionHandlesForDemo()
-    } else if args.contains("-demoProportionsDrag") {
-      await m.holdProportionDragForDemo()
-    } else if args.contains("-demoProportionsScene") {
-      await m.showProportionSceneForDemo(edited: !args.contains("-demoDefaultCharacter"))
-    } else if args.contains("-demoSceneFraming") {
-      await m.runSceneFramingDemo(
-        reportTo: demoFolder, pose: args.contains("-demoJumpReady"),
-        draw: args.contains("-demoSceneDraw"))
-    } else if args.contains("-demoEmptyScenes") {
-      await m.openFreshDemoCharacter("시연-빈목록")
-    } else if let i = args.firstIndex(of: "-demoSceneSetup"), i + 1 < args.count {
-      await m.runSceneSetupDemo(args[i + 1])
-    } else if args.contains("-demoScene") {
-      await m.runSceneDemo(exportTo: args.contains("-demoSceneExport") ? demoFolder : nil)
-      if args.contains("-demoSceneShare") { await m.export() }
-    } else if args.contains("-demoUndo") {
-      await m.runUndoDemo(reportTo: demoFolder)
-    } else if args.contains("-demoPencil") {
-      await m.runPencilDemo(reportTo: demoFolder)
-    } else if args.contains("-demo") {
-      await m.runDemo(exportTo: args.contains("-demoExport") ? demoFolder : nil)
+    /// 모작 시연(`-demoStudy`)이 앞서 만든 같은 이름의 원본이 있는 그림을 지운다(지운 수). 다른 그림은 건드리지 않는다.
+    func removeStudiesForDemo(named name: String, kind: ReferenceKind) async -> Int {
+      await refreshContents()
+      let matches = contents.cards(kind).filter { $0.isStudy && $0.name == name }
+      for card in matches { await delete(card) }
+      return matches.count
     }
   }
 #endif

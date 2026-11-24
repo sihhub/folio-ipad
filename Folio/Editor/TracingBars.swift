@@ -225,7 +225,7 @@ struct ReferencePickSheet: View {
     }?
     .appending(path: ReferenceImage.thumbnailFileName)
     return VStack(alignment: .leading, spacing: 4) {
-      ReferenceCardImage(url: url, stamp: 0, aspect: image.aspect)
+      ReferenceCardImage(url: url, aspect: image.aspect)
       Text(image.name).font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
     }
     .contentShape(Rectangle())

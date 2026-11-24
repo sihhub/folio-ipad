@@ -44,193 +44,172 @@ struct ReferenceBoardTests {
     #expect(library.referenceImportBook(lastOpenedID: nil) == nil)
     #expect(Library().referenceImportBook(lastOpenedID: nil) == nil)
   }
+}
 
-  @Test func 그림_비율에_가장_가까운_화면_비율() {
-    #expect(FrameAspect.nearest(to: 1920.0 / 1080) == .wide)
-    #expect(FrameAspect.nearest(to: 1.5) == .standard)
-    #expect(FrameAspect.nearest(to: 1.05) == .square)
-    #expect(FrameAspect.nearest(to: 0.6) == .tall)
-    #expect(FrameAspect.nearest(to: 2.5) == .cinema)
-    #expect(FrameAspect.nearest(to: 0) == .wide)
+@Suite("설정 탭의 참고 종류")
+struct SettingReferenceKindTests {
+  @Test func 탭_순서와_이름() {
+    #expect(ReferenceKind.allCases == [.character, .world, .object, .story])
+    #expect(ReferenceKind.allCases.map(\.label) == ["캐릭터", "미술", "물건", "장면"])
   }
 
-  // MARK: 캔버스에 놓기
-
-  @Test func 참고_그림은_비율을_지켜_캔버스를_덮는다() {
-    // 2:1 그림을 16:9 캔버스에: 높이를 맞추고 좌우가 넘친다.
-    let wide = ReferenceFrame(aspect: 2, canvas: CGSize(width: 3840, height: 2160))
-    #expect(wide.rect == CGRect(x: -240, y: 0, width: 4320, height: 2160))
-    // 세로 그림을 16:9 캔버스에: 폭을 맞추고 위아래가 넘친다.
-    let tall = ReferenceFrame(aspect: 0.5, canvas: CGSize(width: 3840, height: 2160))
-    #expect(tall.rect.width == 3840 && tall.rect.height == 7680)
-    #expect(tall.rect.midY == 1080)
-    #expect(wide.point(CGPoint(x: 0.5, y: 0.5)) == CGPoint(x: 1920, y: 1080))
-    #expect(ReferenceUnderlay.pixelSize(canvas: (3840, 2160)) == (2560, 1440))
-    #expect(ReferenceUnderlay.pixelSize(canvas: (2160, 3840)) == (1440, 2560))
+  private func referenceJSON(kind: String?) -> Data {
+    let field = kind.map { ",\"kind\":\"\($0)\"" } ?? ""
+    return Data(
+      """
+      {"id":"a","name":"골목","addedAt":"2026-01-01T00:00:00Z","fileName":"original.jpg",
+      "width":10,"height":10,"contentHash":"x"\(field)}
+      """.utf8)
   }
 
-  var reading: ReadComposition {
-    ReadComposition(
-      aspect: 16.0 / 9, grid: .thirds, horizon: HorizonLine(height: 0.7, tilt: 4),
-      vanishingPoints: [
-        VanishingPoint(position: CGPoint(x: 0.3, y: 0.65)),
-        VanishingPoint(position: CGPoint(x: 1.6, y: 0.75)),
-        // 셀 수 없이 먼 점(나란한 세로선)은 원근선을 긋지 않는다.
-        VanishingPoint(position: CGPoint(x: 0.5, y: -900), role: .vertical),
-      ],
-      subject: CGPoint(x: 2.0 / 3, y: 1.0 / 3))
+  private var decoder: JSONDecoder {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    return decoder
   }
 
-  func distance(from p: CGPoint, toLine a: CGPoint, _ b: CGPoint) -> Double {
-    let (dx, dy) = (b.x - a.x, b.y - a.y)
-    return abs((p.x - a.x) * dy - (p.y - a.y) * dx) / hypot(dx, dy)
+  @Test func 저장된_세계관_참고는_미술로_읽힌다() throws {
+    let image = try decoder.decode(ReferenceImage.self, from: referenceJSON(kind: "world"))
+    #expect(image.kind == .world && image.kind?.label == "미술")
+    var object = image
+    object.kind = .object
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let data = try encoder.encode(object)
+    #expect(String(decoding: data, as: UTF8.self).contains("\"kind\":\"object\""))
+    #expect(try decoder.decode(ReferenceImage.self, from: data).kind == .object)
   }
 
-  @Test func 참고_구도는_지평선_원근선_주인공_자리를_긋는다() throws {
-    let size = CGSize(width: 3840, height: 2160)
-    let guide = ReferenceGuide(name: "골목", composition: reading)
-    let strokes = referenceGuideStrokes(guide, canvasSize: size)
-    let frame = ReferenceFrame(aspect: reading.aspect, canvas: size)
-
-    let horizon = try #require(strokes.first { $0.kind == .horizon })
-    let through = frame.point(CGPoint(x: 0.5, y: 0.7))
-    #expect(distance(from: through, toLine: horizon.points[0], horizon.points[1]) < 1e-6)
-    let angle =
-      atan2(horizon.points[1].y - horizon.points[0].y, horizon.points[1].x - horizon.points[0].x)
-      * 180 / .pi
-    #expect(abs(angle - 4) < 1e-9)
-    #expect(horizon.ink.dashed)
-
-    // 원근선은 모두 제 소실점을 지난다. 그림 안의 소실점에는 십자 표시를 한다.
-    let rays = strokes.filter { $0.kind == .perspective }
-    let inside = frame.point(CGPoint(x: 0.3, y: 0.65))
-    let outside = frame.point(CGPoint(x: 1.6, y: 0.75))
-    #expect(rays.count >= perspectiveRayCount * 2)
-    #expect(
-      rays.allSatisfy {
-        min(
-          distance(from: inside, toLine: $0.points[0], $0.points[1]),
-          distance(from: outside, toLine: $0.points[0], $0.points[1])) < 1e-6
-      })
-    let canvas = CGRect(origin: .zero, size: size).insetBy(dx: -1e-6, dy: -1e-6)
-    #expect(rays.allSatisfy { $0.points.allSatisfy(canvas.contains) })
-    #expect(strokes.filter { $0.kind == .vanishingPoint }.count == 2)
-
-    let ring = try #require(strokes.first { $0.kind == .subject && $0.closed })
-    let center = frame.point(CGPoint(x: 2.0 / 3, y: 1.0 / 3))
-    let mean = ring.points.reduce(CGPoint.zero) { CGPoint(x: $0.x + $1.x, y: $0.y + $1.y) }
-    #expect(abs(mean.x / Double(ring.points.count) - center.x) < 1e-6)
-    #expect(abs(mean.y / Double(ring.points.count) - center.y) < 1e-6)
-  }
-
-  @Test func 끈_겹침과_숨긴_참고_구도는_긋지_않는다() {
-    let size = CGSize(width: 3840, height: 2160)
-    var guide = ReferenceGuide(name: "골목", composition: reading, shows: [.horizon])
-    let strokes = referenceGuideStrokes(guide, canvasSize: size)
-    #expect(strokes.map(\.kind) == [.horizon])
-    guide.isVisible = false
-    #expect(referenceGuideStrokes(guide, canvasSize: size).isEmpty)
-  }
-
-  // MARK: 이 구도로 시작하기
-
-  @Test func 스토리_스케치의_처음_카메라는_읽은_구도에_맞는다() throws {
-    let proportions = ProportionSet.defaults(heads: 7)
-    var composition = reading
-    composition.subject = CGPoint(x: 0.4, y: 0.45)
-    for aspect in [FrameAspect.wide, .tall] {
-      let state = SceneCameraState.matching(
-        composition, aspect: aspect, proportions: proportions)
-      let (w, h) = aspect.canvasSize
-      let size = CGSize(width: w, height: h)
-      let frame = ReferenceFrame(aspect: composition.aspect, canvas: size)
-      #expect(state.lens == composition.lens)
-      #expect(state.roll == 4)
-      let subject = frame.point(composition.subject!)
-      #expect(abs(state.frame.x * size.width - subject.x) < 1e-6)
-      #expect(abs(state.frame.y * size.height - subject.y) < 1e-6)
-      // 카메라의 지평선이 읽은 지평선과 겹친다(같은 기울기, 같은 점을 지난다).
-      let camera = SceneCamera(state, size: size)
-      let (a, b) = camera.horizon
-      let through = frame.point(CGPoint(x: 0.5, y: 0.7))
-      #expect(distance(from: through, toLine: a, b) < 0.5)
-      // 마네킹 머리 끝과 발바닥이 프레임 안에 든다.
-      let body = Skeleton(proportions: proportions).pose(.stand)
-      let rect = CGRect(origin: .zero, size: size)
-      for p in [body.headTop] + body.soles(.left) + body.soles(.right) {
-        let q = try #require(camera.project(p))
-        #expect(rect.contains(q))
-      }
+  @Test func 옛_메카_소품_참고는_물건으로_읽힌다() throws {
+    for old in ["mecha", "prop"] {
+      let image = try decoder.decode(ReferenceImage.self, from: referenceJSON(kind: old))
+      #expect(image.kind == .object && image.name == "골목" && image.width == 10)
+      #expect(ReferenceKind(stored: old) == .object)
+    }
+    // 「참고」 탭 시절의 그림(종류 없음)은 그대로 nil — 처음 읽을 때 자동으로 나눈다.
+    #expect(try decoder.decode(ReferenceImage.self, from: referenceJSON(kind: nil)).kind == nil)
+    #expect(ReferenceKind(stored: "character") == .character)
+    // 모르는 종류는 지어내지 않는다.
+    #expect(ReferenceKind(stored: "rocket") == nil)
+    #expect(throws: DecodingError.self) {
+      try decoder.decode(ReferenceImage.self, from: referenceJSON(kind: "rocket"))
     }
   }
 
-  @Test func 스토리_스케치는_구도선_앵글_참고_구도를_이어받는다() {
-    var settings = SceneSettings(aspect: .wide)
-    let guide = ReferenceGuide(name: "골목", composition: reading)
-    settings.start(from: guide, proportions: .defaults(heads: 6))
-    #expect(settings.composition == .thirds)
-    #expect(settings.reference == guide)
-    #expect(settings.angle == reading.angle)
-    #expect(settings.roll == 4)
-    #expect(settings.camera != nil)
-    #expect(!settings.cameraIsQuick(proportions: .defaults(heads: 6)))
-
-    var world = WorldDocument.new(name: "골목")
-    var golden = guide
-    golden.composition.grid = .golden
-    world.start(from: golden)
-    #expect(world.composition == .golden)
-    // 읽은 소실점으로 원근 격자를 깔고, 격자가 긋는 지평선·원근선은 참고 구도에서 뺀다.
-    #expect(world.perspective?.kind == .two)
-    var trimmed = golden
-    trimmed.shows.subtract([.horizon, .perspective])
-    #expect(world.reference == trimmed)
+  @Test func 가져오기_폴더() {
+    #expect(ReferenceKind.allCases.map(\.importFolderName) == ["캐릭터", "미술", "물건", "장면"])
+    #expect(ReferenceKind.world.legacyImportFolderNames == ["세계관"])
+    #expect(!ReferenceKind.world.renamesLegacyImportFolder)
+    #expect(ReferenceKind.story.legacyImportFolderNames == ["스토리"])
+    #expect(ReferenceKind.story.renamesLegacyImportFolder)
+    // 옛 「메카」 · 「소품」 폴더는 이름을 바꾸지 않고 그대로 읽어 물건으로 넣는다.
+    #expect(ReferenceKind.object.legacyImportFolderNames == ["메카", "소품"])
+    #expect(!ReferenceKind.object.renamesLegacyImportFolder)
   }
 
-  // MARK: 저장 호환
-
-  @Test func 참고_구도와_밑깔림이_없던_세계관_문서가_그대로_열린다() throws {
-    let json = """
-      {"id":"w1","name":"항구","aspect":"cinema","composition":"golden",
-       "layers":[{"id":"5C1E3D2A-0000-4000-8000-000000000001","name":"레이어 1","isVisible":true,"opacity":0.8}],
-       "activeLayerID":"5C1E3D2A-0000-4000-8000-000000000001","guideVisible":false,"guideOpacity":0.4}
-      """
-    let world = try JSONDecoder().decode(WorldDocument.self, from: Data(json.utf8))
-    #expect(world.name == "항구" && world.aspect == .cinema && world.composition == .golden)
-    #expect(world.layers.count == 1 && world.layers[0].opacity == 0.8)
-    #expect(!world.guideVisible && world.guideOpacity == 0.4)
-    #expect(world.reference == nil && world.underlay == nil)
+  @Test func 가져오기_폴더마다_들어갈_탭() {
+    let folders = ReferenceKind.importFolders
+    #expect(folders.map(\.name) == ["캐릭터", "미술", "세계관", "물건", "메카", "소품", "장면", "스토리"])
+    #expect(
+      folders.map(\.kind) == [
+        .character, .world, .world, .object, .object, .object, .story, .story,
+      ])
   }
 
-  @Test func 참고_구도와_밑깔림이_없던_장면이_그대로_열린다() throws {
-    let json = """
-      {"id":"s1","name":"장면 1","characterID":"leader",
-       "settings":{"aspect":"wide","motion":"walk","shot":"knee","angle":"low","yaw":45,"dutch":0,
-                   "composition":"diagonal","showsFloor":false},
-       "layers":[{"id":"5C1E3D2A-0000-4000-8000-000000000002","name":"레이어 1","isVisible":true,"opacity":1}],
-       "activeLayerID":"5C1E3D2A-0000-4000-8000-000000000002","guideVisible":true,"guideOpacity":1}
-      """
-    let scene = try JSONDecoder().decode(SceneDocument.self, from: Data(json.utf8))
-    #expect(scene.settings.motion == .walk && scene.settings.composition == .diagonal)
-    #expect(scene.settings.reference == nil)
-    #expect(scene.underlay == nil)
-    #expect(scene.mode == .drawing)
+  @Test func 탭_폴더는_하위_폴더_안의_그림까지_담는다() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appending(
+      path: "import-\(UUID().uuidString)", directoryHint: .isDirectory)
+    defer { try? fm.removeItem(at: root) }
+    let art = root.appending(path: "미술", directoryHint: .isDirectory)
+    for path in [
+      "미술/b/실외기 · 정면.png", "미술/a/깊이/기둥 · 옆.jpg", "미술/맨 위.png", "미술/a/설명.txt",
+      "미술/.숨김/c.png", "미술/a/.d.png", "바깥.png", "다른/e.png",
+    ] {
+      let url = root.appending(path: path)
+      try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data([0]).write(to: url)
+    }
+    // 순서는 기기 언어의 정렬을 따르므로 무엇이 들어오는지만 본다.
+    let nested = LibraryFolder.importCandidates(in: art, nested: true).map(\.lastPathComponent)
+    #expect(nested.count == 3)
+    #expect(Set(nested) == ["기둥 · 옆.jpg", "실외기 · 정면.png", "맨 위.png"])
+    // 맨 위(「가져오기」)는 하위 폴더를 보지 않는다 — 탭 폴더가 그 안에 있다.
+    let top = LibraryFolder.importCandidates(in: root, nested: false).map(\.lastPathComponent)
+    #expect(top == ["바깥.png"])
+    // 이름은 파일 이름에서 확장자만 뗀다(하위 폴더 이름은 붙이지 않는다).
+    #expect(ReferenceImage.name(fromFileName: "실외기 · 정면.png") == "실외기 · 정면")
   }
 
-  @Test func 참고_구도와_밑깔림을_저장했다_읽으면_같다() throws {
-    var world = WorldDocument.new(name: "골목", aspect: .tall)
-    world.start(from: ReferenceGuide(name: "골목", composition: reading, shows: [.subject]))
-    world.underlay = ReferenceUnderlay(fileName: "underlay.jpg", opacity: 0.2, isVisible: false)
-    let readWorld = try JSONDecoder().decode(
-      WorldDocument.self, from: JSONEncoder().encode(world))
-    #expect(readWorld == world)
+  @Test func 자동_나누기는_물건으로_보내지_않는다() {
+    let labels: [[String: Double]] = [[:], ["outdoor": 0.9], ["vehicle": 0.9, "train": 0.9]]
+    for label in labels {
+      let kind = sortedKind(people: [], aspect: 1.5, labels: label)
+      #expect([ReferenceKind.world, .story].contains(kind))
+    }
+  }
+}
 
-    var scene = SceneDocument.new(name: "장면")
-    scene.settings.start(
-      from: ReferenceGuide(name: "골목", composition: reading), proportions: .defaults(heads: 7))
-    scene.underlay = ReferenceUnderlay(fileName: "underlay.png")
-    let readScene = try JSONDecoder().decode(
-      SceneDocument.self, from: JSONEncoder().encode(scene))
-    #expect(readScene == scene)
+@Suite("가져온 그림 자동으로 나누기")
+struct AutoSortTests {
+  let aspect = 1.5
+
+  /// 서 있는 사람(관절 15개): 키 `height`(그림 높이에 대한 몫), 가운데 `x`.
+  func person(height: Double, x: Double = 0.5) -> [PoseJoint: CGPoint] {
+    let top = 0.5 - height / 2
+    func p(_ dx: Double, _ y: Double) -> CGPoint {
+      CGPoint(x: x + dx / aspect, y: top + y * height)
+    }
+    return [
+      .nose: p(0, 0), .neck: p(0, 0.15), .leftShoulder: p(0.05, 0.18),
+      .rightShoulder: p(-0.05, 0.18),
+      .leftElbow: p(0.07, 0.35), .rightElbow: p(-0.07, 0.35), .leftWrist: p(0.08, 0.5),
+      .rightWrist: p(-0.08, 0.5), .root: p(0, 0.5), .leftHip: p(0.03, 0.5),
+      .rightHip: p(-0.03, 0.5),
+      .leftKnee: p(0.03, 0.75), .rightKnee: p(-0.03, 0.75), .leftAnkle: p(0.03, 1),
+      .rightAnkle: p(-0.03, 1),
+    ]
+  }
+
+  @Test func 큰_사람이_있으면_캐릭터_작은_사람과_장소면_미술_나머지는_장면() {
+    let tall = person(height: 0.6)
+    let small = person(height: 0.15, x: 0.2)
+    let middle = person(height: 0.3)
+    let place = ["outdoor": 0.8, "sky": 0.5]
+    #expect(sortedKind(people: [small, tall], aspect: aspect, labels: place) == .character)
+    #expect(sortedKind(people: [small], aspect: aspect, labels: place) == .world)
+    #expect(sortedKind(people: [], aspect: aspect, labels: ["interior_room": 0.4]) == .world)
+    #expect(sortedKind(people: [middle], aspect: aspect, labels: place) == .story)
+    #expect(sortedKind(people: [], aspect: aspect, labels: ["art": 0.9, "outdoor": 0.2]) == .story)
+    // 관절이 8개보다 적은 큰 사람은 사람으로 치지 않는다.
+    let few = tall.filter { [.nose, .neck, .root, .leftKnee, .rightKnee].contains($0.key) }
+    #expect(sortedKind(people: [few], aspect: aspect, labels: place) == .world)
+  }
+
+  @Test func 큰_사람부터_네_명까지_고른다() {
+    let people = (0..<6).map { person(height: 0.1 + Double($0) * 0.1, x: 0.1 + Double($0) * 0.15) }
+    let picked = largestFigures(people, aspect: aspect)
+    #expect(picked.count == 4)
+    #expect(picked.first == people[5] && picked.last == people[2])
+  }
+
+  @Test func 코를_못_찾은_뒷모습은_귀로_머리_자리를_잡는다() throws {
+    var joints = person(height: 0.6)
+    let removed = joints.removeValue(forKey: .nose)
+    let nose = try #require(removed)
+    let neck = try #require(joints[.neck])
+    let ears = FacePoints(
+      leftEar: CGPoint(x: nose.x + 0.02, y: nose.y + 0.01),
+      rightEar: CGPoint(x: nose.x - 0.02, y: nose.y + 0.01))
+    let read = DetectedPerson(joints: joints, face: ears).readJoints(aspect: aspect)
+    let head = try #require(read[.nose])
+    // 귀 가운데보다 조금 목 쪽(비 −0.07)이고, 가로로는 귀 가운데다.
+    let earY = nose.y + 0.01
+    #expect(abs(head.x - nose.x) < 1e-9)
+    #expect(abs(head.y - (earY + (earY - neck.y) * -0.07)) < 1e-9)
+    // 코를 찾았으면 그대로 둔다.
+    #expect(
+      DetectedPerson(joints: person(height: 0.6), face: ears).readJoints(aspect: aspect)
+        == person(height: 0.6))
   }
 }

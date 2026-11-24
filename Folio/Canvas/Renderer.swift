@@ -135,17 +135,17 @@ final class Renderer {
   /// 옮기는 동안 떼어 낸 자리(명세 10단계 「골라서 옮기기」) — 그 레이어를 화면에서만 비워 보인다.
   private var hole: (layerID: UUID, mask: PlacedMask)?
 
-  /// 열린 문서의 캔버스 px. 설정화는 명세 「캔버스」의 고정값, 장면은 고른 화면 비율의 크기다.
-  private(set) var width = Format.canvasWidth
-  private(set) var height = Format.canvasHeight
+  /// 문서를 열기 전의 캔버스 한 변(px). 문서를 열면 그 문서의 크기로 바꾼다(`reset`).
+  static let startSide = StudyDocument.longSide
+  /// 열린 문서의 캔버스 px — 그림 문서는 만들 때 정한 크기, 예전 문서는 그 문서의 크기.
+  private(set) var width = Renderer.startSide
+  private(set) var height = Renderer.startSide
   var canvasSize: CGSize { CGSize(width: width, height: height) }
   private var layers: [UUID: MTLTexture] = [:]
   /// 그림 레이어의 원본·펜슬 자리. 보통 레이어는 여기 없다.
   private var pictures: [UUID: PictureTextures] = [:]
-  private var guideTexture: MTLTexture?
-  /// 비율 손잡이를 끄는 동안 기초선 대신 보이는 작은 그림. 캔버스 전체에 늘려 그린다.
-  private var guidePreviewTexture: MTLTexture?
-  /// 참고 그림 밑깔림(명세 6단계). 캔버스 비율로 잘라 둔 그림을 캔버스 전체에 늘려, 가이드보다도 아래에 깐다.
+  /// 캔버스 밑에 까는 그림: 그림 문서의 원본(트레이싱, 명세 11단계)이나 예전 장면·미술의 밑깔림. 캔버스 비율의 그림을 캔버스
+  /// 전체에 늘려 깐다.
   private var underlayTexture: MTLTexture?
   private var strokeTexture: MTLTexture
   /// 예측 터치로 찍은 점만 담는다. 획 버퍼와 나눠 두어야 다음 입력이 올 때 흔적 없이 버릴 수 있다.
@@ -274,11 +274,11 @@ final class Renderer {
     noMask = try Self.makeTip(device, alpha: [0], size: 1)
 
     strokeTexture = try Self.makeTexture(
-      device, format: .r8Unorm, mipmapped: false, width: Format.canvasWidth,
-      height: Format.canvasHeight)
+      device, format: .r8Unorm, mipmapped: false, width: Self.startSide,
+      height: Self.startSide)
     predictionTexture = try Self.makeTexture(
-      device, format: .r8Unorm, mipmapped: false, width: Format.canvasWidth,
-      height: Format.canvasHeight)
+      device, format: .r8Unorm, mipmapped: false, width: Self.startSide,
+      height: Self.startSide)
     tipTexture = try Self.makeTip(device, alpha: roundTipAlpha(size: 128, hardness: 0.8), size: 128)
   }
 
@@ -313,14 +313,12 @@ final class Renderer {
     try Self.makeTexture(device, format: format, mipmapped: mipmapped, width: width, height: height)
   }
 
-  /// 다른 문서를 열 때 — 지금 레이어·기초선 텍스처와 되돌리기 기록을 모두 놓고 새 크기로 바꾼다.
+  /// 다른 문서를 열 때 — 지금 레이어 텍스처를 모두 놓고 새 크기로 바꾼다.
   /// 장면 캔버스는 레이어 한 장이 수십 MB라, 이전 문서의 것을 쥔 채로 새 텍스처를 만들지 않는다.
   func reset(width: Int, height: Int) throws {
     cancelStroke()
     layers.removeAll()
     pictures.removeAll()
-    guideTexture = nil
-    guidePreviewTexture = nil
     underlayTexture = nil
     region = nil
     hole = nil
@@ -471,41 +469,6 @@ final class Renderer {
     return bytes
   }
 
-  /// 크기가 지금 캔버스와 다르면 버린다 — 다른 문서를 열기 전에 그리기 시작한 가이드가 늦게 올 수 있어서.
-  func setGuide(rgba: [UInt8], width: Int, height: Int) throws {
-    guard width == self.width, height == self.height, rgba.count == width * height * 4 else {
-      return
-    }
-    let texture = try guideTexture ?? makeCanvasTexture(.rgba8Unorm, mipmapped: true)
-    guideTexture = texture
-    rgba.withUnsafeBytes {
-      texture.replace(
-        region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
-        withBytes: $0.baseAddress!, bytesPerRow: width * 4)
-    }
-    generateMipmaps(texture)
-  }
-
-  /// 6000 × 2400 기초선을 끌 때마다 다시 그리면 무거워서, 끄는 동안은 작게 그린 그림을 이 자리에 대신 깐다.
-  /// 크기가 캔버스와 달라도 캔버스 전체에 늘려 그리므로 그림 레이어 아래라는 자리는 그대로다.
-  func setGuidePreview(rgba: [UInt8], width: Int, height: Int) throws {
-    guard width > 0, height > 0, rgba.count == width * height * 4 else { return }
-    if guidePreviewTexture?.width != width || guidePreviewTexture?.height != height {
-      guidePreviewTexture = try Self.makeTexture(
-        device, format: .rgba8Unorm, mipmapped: false, width: width, height: height)
-    }
-    guard let texture = guidePreviewTexture else { return }
-    rgba.withUnsafeBytes {
-      texture.replace(
-        region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
-        withBytes: $0.baseAddress!, bytesPerRow: width * 4)
-    }
-  }
-
-  func clearGuidePreview() {
-    guidePreviewTexture = nil
-  }
-
   /// 밑깔림 그림을 올린다(nil이면 걷는다). 그림 크기 그대로 텍스처를 만들어 캔버스 전체에 늘려 그린다.
   func setUnderlay(_ image: CGImage?) throws {
     guard let image else {
@@ -534,10 +497,6 @@ final class Renderer {
     underlayTexture = texture
   }
 
-  var hasUnderlay: Bool { underlayTexture != nil }
-
-  var showsGuidePreview: Bool { guidePreviewTexture != nil }
-
   func setTip(alpha: [UInt8], size: Int) throws {
     tipTexture = try Self.makeTip(device, alpha: alpha, size: size)
   }
@@ -560,7 +519,7 @@ final class Renderer {
 
   var hasRegion: Bool { region != nil }
 
-  /// 옮기는 동안 그 레이어의 떼어 낸 자리를 화면에서만 비운다(nil이면 되돌린다). 추출·썸네일·저장은 그대로의 레이어다.
+  /// 옮기는 동안 그 레이어의 떼어 낸 자리를 화면에서만 비운다(nil이면 되돌린다). 내보내기·썸네일·저장은 그대로의 레이어다.
   func setHole(_ mask: LassoMask?, layerID: UUID?) {
     if let mask, let layerID, let placed = PlacedMask(device, mask) {
       hole = (layerID, placed)
@@ -986,11 +945,9 @@ final class Renderer {
 
   // MARK: 화면
 
-  /// 화면에 그릴 것: 그림 레이어와 그 아래 기초선(설정화) 또는 구도 가이드(장면), 맨 아래 참고 그림 밑깔림.
+  /// 화면에 그릴 것: 레이어와 그 아래에 까는 그림(그림 문서의 원본 · 예전 장면·미술의 밑깔림).
   struct Content {
     var layers: [LayerInfo]
-    var guideVisible: Bool
-    var guideOpacity: Double
     var underlayVisible = false
     var underlayOpacity = 1.0
     /// 세 가지 보기(명세 9단계). 그림 레이어가 없으면 늘 ①이다.
@@ -1036,12 +993,9 @@ final class Renderer {
 
     enc.setRenderPipelineState(layerPipeline)
     enc.setFragmentSamplerState(linearSampler, index: 0)
-    // 밑깔림은 화면에만 그린다 — 추출·썸네일은 그림 레이어만 합치므로(`drawLayers`) 들어가지 않는다.
+    // 밑에 까는 그림은 화면에만 그린다 — 내보내기·썸네일은 레이어만 합치므로(`drawLayers`) 들어가지 않는다.
     if content.underlayVisible, let underlay = underlayTexture {
       drawLayer(enc, underlay, style: LayerStyle(opacity: Float(content.underlayOpacity)))
-    }
-    if content.guideVisible, let guide = guidePreviewTexture ?? guideTexture {
-      drawLayer(enc, guide, style: LayerStyle(opacity: Float(content.guideOpacity)))
     }
     // 보기 ③: 원본을 옅게 깔고 그 위에 ②를 겹친다. 원본 텍스처는 고쳐도 바뀌지 않으므로 지운 곳도 원본 그대로 비친다.
     if content.view.showsOriginal {
@@ -1114,10 +1068,10 @@ final class Renderer {
     enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
   }
 
-  // MARK: 추출
+  // MARK: 내보내기
 
-  /// 보이는 그림 레이어만 합친 캔버스(기초선 제외). 미리 곱한 RGBA, 위에서 아래 행 순서.
-  /// `view`가 ②·③이면 그림 레이어는 펜슬 자리만 넣는다(옅은 원본은 넣지 않는다, 명세 9단계 「추출」).
+  /// 보이는 레이어만 합친 캔버스. 미리 곱한 RGBA, 위에서 아래 행 순서.
+  /// `view`가 ②·③이면 그림 레이어는 펜슬 자리만 넣는다(옅은 원본은 넣지 않는다, 명세 9단계 「내보내기」).
   /// `liveStroke`이면 그리는 중인 획과 예측분까지 화면처럼 얹는다(시연에서 확인용).
   func flattenedBytes(
     layers infos: [LayerInfo], view pictureView: PictureView = .edited, liveStroke: Bool = false
@@ -1140,7 +1094,7 @@ final class Renderer {
     var quad = SIMD4<Float>(0, 0, Float(canvasSize.width), Float(canvasSize.height))
     enc.setVertexBytes(&view, length: MemoryLayout<ViewUniforms>.stride, index: 0)
     enc.setVertexBytes(&quad, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
-    // 추출은 원본 해상도 그대로여야 하므로 밉맵 없이 가장 가까운 픽셀을 읽는다.
+    // 내보내기는 원본 해상도 그대로여야 하므로 밉맵 없이 가장 가까운 픽셀을 읽는다.
     let nearest = MTLSamplerDescriptor()
     enc.setFragmentSamplerState(device.makeSamplerState(descriptor: nearest), index: 0)
     drawLayers(enc, infos, liveStroke: liveStroke, pencilOnly: pictureView.export.pencilOnly)
