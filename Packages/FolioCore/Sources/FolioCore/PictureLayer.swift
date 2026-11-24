@@ -36,7 +36,7 @@ public struct PictureOriginal: Codable, Equatable, Hashable, Sendable {
   }
 }
 
-/// 세 가지 보기(명세 9단계). 그림 레이어가 있는 문서에만 전환이 생긴다.
+/// 세 가지 보기(명세 9단계). 그림 레이어가 있는 문서와 트레이싱·모작 시절의 그림 문서에만 전환이 생긴다.
 public enum PictureView: String, CaseIterable, Codable, Sendable {
   /// ① 그림 레이어(원본에 지우고 그린 결과) + 다른 레이어.
   case edited
@@ -65,23 +65,17 @@ public enum PictureView: String, CaseIterable, Codable, Sendable {
   /// 추출: ①은 보이는 그대로, ②·③은 ②(옅은 원본은 넣지 않는다).
   public var export: PictureView { self == .edited ? .edited : .pencil }
 
-  /// 화면에 보일 보기: 그림 레이어가 없는 문서는 늘 ①(전환이 없다). 있으면 문서에 저장한 마지막 보기, 처음은 ①.
-  public static func resolved(_ saved: PictureView?, layers: [LayerInfo]) -> PictureView {
-    layers.contains(where: \.isPicture) ? saved ?? .edited : .edited
+  /// 위쪽 가운데에 전환이 있는지: 그림 레이어가 하나라도 있거나, 레이어 밖 원본이 있는 트레이싱·모작 시절 문서
+  /// (`outsideOriginal`, 명세 「예전 문서」 — 그림 레이어가 없어도 ③에 그 원본을 깐다).
+  public static func isAvailable(layers: [LayerInfo], outsideOriginal: Bool = false) -> Bool {
+    outsideOriginal || layers.contains(where: \.isPicture)
   }
-}
 
-/// 세 가지 보기 전환이 놓이는 자리(명세 「전환 자리」).
-public enum PictureViewSwitch: Equatable, Sendable {
-  /// 상태 전환이 없는 문서(따라 그리기 문서 · 물건 설정): 위쪽 가운데에 「고친 그림 | 내 펜슬만 | 원본+내 펜슬」.
-  case center
-  /// 상태 전환이 있는 문서(설정화 · 구도가 있는 장면·미술): 상태 전환 오른쪽의 작은 「보기 ▾」.
-  case menu
-
-  /// 그림 레이어가 없으면 nil(전환이 없다).
-  public static func placement(hasModeSwitch: Bool, layers: [LayerInfo]) -> PictureViewSwitch? {
-    guard layers.contains(where: \.isPicture) else { return nil }
-    return hasModeSwitch ? .menu : .center
+  /// 화면에 보일 보기: 전환이 없는 문서는 늘 ①. 있으면 문서에 저장한 마지막 보기, 처음은 ①.
+  public static func resolved(
+    _ saved: PictureView?, layers: [LayerInfo], outsideOriginal: Bool = false
+  ) -> PictureView {
+    isAvailable(layers: layers, outsideOriginal: outsideOriginal) ? saved ?? .edited : .edited
   }
 }
 

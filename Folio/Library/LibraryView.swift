@@ -80,7 +80,7 @@ struct LibraryView: View {
   private var empty: some View {
     VStack(spacing: 14) {
       Text("책 하나가 작품(세계) 하나입니다").font(.headline).foregroundStyle(Theme.text)
-      Text("새 책을 만들고, 그 안에 캐릭터·미술·물건 설정과 장면을 모아 따라 그려 봅니다.")
+      Text("새 책을 만들고, 그 안에 캐릭터·미술·물건 설정과 장면 그림을 모아 고쳐 봅니다.")
         .font(.subheadline).foregroundStyle(Theme.secondaryText)
       Button("새 책") { editing = BookDraft() }
         .buttonStyle(PillButtonStyle(prominent: true))

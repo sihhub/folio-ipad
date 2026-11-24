@@ -7,7 +7,8 @@ import Foundation
 ///     <root>/Worlds/<세계관 id>/document.json · layers/ · thumbnail.png
 ///     <root>/Stories/<장면 id>/document.json · layers/ · thumbnail.png
 ///     <root>/Designs/<물건 설정 id>/document.json · layers/ · thumbnail.png
-///     <root>/Studies/<모작 id>/document.json · layers/ · original.<확장자> · thumbnail.png
+///     <root>/Studies/<그림 문서 id>/document.json · layers/ · thumbnail.png
+///                                 (트레이싱·모작 시절 문서는 original.<확장자>도)
 ///
 /// 책이 생기기 전의 배치(`Characters/…`)를 그대로 두고 `library.json`만 더한다 — 옛 그림 파일을 옮기거나 다시 쓰지 않으려고.
 /// 옛 빌드는 장면(장면 스케치)을 `Characters/<캐릭터 id>/scenes/<장면 id>/`에 두었다. 서재를 읽을 때 폴더째
@@ -79,7 +80,7 @@ public struct LibraryFolder: Sendable {
     documentFolders(in: designsDir).filter(SketchName.isValidID)
   }
 
-  /// 문서가 있는 모작 문서 id, 이름 순.
+  /// 문서가 있는 그림 문서 id, 이름 순.
   public func studyIDs() -> [String] {
     documentFolders(in: studiesDir).filter(SketchName.isValidID)
   }

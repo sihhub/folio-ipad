@@ -65,7 +65,7 @@ struct LayerPopover: View {
     }
   }
 
-  /// 따라 그릴 그림을 넣는다 — 지금 레이어 바로 위에 그림 레이어로 들어간다(「놓기」에서 자리를 잡은 뒤).
+  /// 고칠 그림을 넣는다 — 지금 레이어 바로 위에 그림 레이어로 들어간다(「놓기」에서 자리를 잡은 뒤).
   private var insertMenu: some View {
     Menu {
       Button("참고 스케치에서", systemImage: "photo.stack") { insertPicture(.reference) }

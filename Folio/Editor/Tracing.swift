@@ -29,7 +29,7 @@ enum PictureSource: Hashable {
   case reference, photos, files, paste
 }
 
-/// 따라 그리기(명세 9단계): 그림을 넣어 자리를 잡고(놓기) 그림 레이어로 굽기, 올가미로 지우기.
+/// 그림 넣기(명세 9단계): 그림을 넣어 자리를 잡고(놓기) 그림 레이어로 굽기, 올가미로 지우기.
 extension EditorModel {
   /// 넣을 그림 긴 변의 한도(px). 캔버스 긴 변(예전 설정화 6000)을 넘는 그림은 굽기만 무겁고, 캔버스에 맞춰 넣어도 더 선명해지지 않는다.
   nonisolated static let pictureMaxPixel = 4096
@@ -161,7 +161,8 @@ extension EditorModel {
     // 굽는 사이에 다른 문서를 열었으면(놓던 그림이 사라졌으면) 버린다.
     guard placing?.id == picture.id else { return }
     guard let baked,
-      insertLayer(named: "그림 · \(picture.name)", rgba: baked.rgba, original: baked.original)
+      insertLayer(
+        named: LayerInfo.pictureName(picture.name), rgba: baked.rgba, original: baked.original)
     else {
       message = "그림을 넣지 못했습니다"
       return
@@ -246,8 +247,10 @@ extension EditorModel {
           )
         }
       }
-      let layerID = place || lasso != nil ? await placeForDemo() : activeLayer?.id
-      if place || lasso != nil {
+      // 놓는 그림이 없으면(「이 그림 고치기」로 만든 그림처럼) 지금 레이어에 올가미를 두른다.
+      let placed = placing != nil && (place || lasso != nil)
+      let layerID = placed ? await placeForDemo() : activeLayer?.id
+      if placed {
         lines.append(layerID == nil ? "놓기 실패" : "놓음: \(layersForDemo)")
       }
       guard let lasso, let layerID else {
@@ -271,7 +274,10 @@ extension EditorModel {
       let after = opaquePixelsForDemo(layerID)
       lines.append("올가미 \(side == .inside ? "안쪽" : "바깥") 지우기: 불투명 픽셀 \(before) → \(after)")
       if check {
-        lines += await undoCheckForDemo(layerID: layerID, placed: before, erased: after)
+        lines +=
+          placed
+          ? await undoCheckForDemo(layerID: layerID, placed: before, erased: after)
+          : startingLayerCheckForDemo(layerID: layerID, before: before, erased: after)
       }
       lines.append("레이어(위부터): \(layersForDemo)")
       return lines
@@ -314,6 +320,24 @@ extension EditorModel {
       }
     }
 
+    /// 처음부터 있는 그림 레이어(「이 그림 고치기」): 되돌리기 한 번에 올가미 지우기가 돌아가고, 더 되돌릴 것이 없어 레이어가
+    /// 남고, 다시 하기로 지운 그대로 돌아오는지.
+    private func startingLayerCheckForDemo(layerID: UUID, before: Int, erased: Int) -> [String] {
+      let layerCount = page.layers.count
+      undo()
+      let undone = opaquePixelsForDemo(layerID)
+      let nothingLeft = !canUndo
+      undo()
+      let kept = page.layers.contains { $0.id == layerID } && page.layers.count == layerCount
+      let still = opaquePixelsForDemo(layerID)
+      redo()
+      let redone = opaquePixelsForDemo(layerID)
+      let ok = undone == before && nothingLeft && kept && still == before && redone == erased
+      return [
+        "되돌리기 확인 \(ok ? "통과" : "실패"): 올가미 되돌림 \(undone)(지우기 전 \(before)) · 더 되돌릴 것 없음 \(nothingLeft) · 한 번 더 되돌려도 레이어 남음 \(kept)·그대로 \(still == before) · 다시 하기 \(redone)(지운 뒤 \(erased))"
+      ]
+    }
+
     /// 되돌리기 한 번에 올가미 지우기가, 한 번 더에 그림 넣기 전체가 돌아가고, 다시 하기로 그대로 돌아오는지.
     private func undoCheckForDemo(layerID: UUID, placed: Int, erased: Int) async -> [String] {
       let layerCount = page.layers.count
@@ -338,6 +362,23 @@ extension EditorModel {
 
 /// 넣은 그림을 캔버스 px로 굽는다. 메인 스레드에 묶지 않는다.
 nonisolated enum PictureBaker {
+  /// 「이 그림 고치기」(명세 9단계): 그림 파일을 `width`×`height` 캔버스에 꼭 채워 굽는다. 캔버스가 그림 비율이라 늘려도 모양이
+  /// 같다. 원본으로 둘 사각형은 비지 않은 곳만이다(배경 없는 PNG의 투명한 둘레를 덜어 낸다, 다 비었으면 nil). 읽지 못하면 nil.
+  static func filling(url: URL, width: Int, height: Int) -> (
+    rgba: [UInt8], bounds: PictureOriginal?
+  )? {
+    guard width > 0, height > 0,
+      let image = ReferenceImageIO.image(url: url, maxPixel: max(width, height)),
+      image.width > 0, image.height > 0
+    else { return nil }
+    let scale = CGAffineTransform(
+      scaleX: Double(width) / Double(image.width), y: Double(height) / Double(image.height))
+    guard let rgba = rgba(image, transform: scale, width: width, height: height) else {
+      return nil
+    }
+    return (rgba, opaqueBounds(rgba: rgba, width: width, height: height))
+  }
+
   /// `width`×`height` 미리 곱한 RGBA(위에서 아래 행 순서). `transform`은 `PicturePlacement.bitmapTransform`.
   /// `exact`면 보간하지 않는다 — 픽셀에 맞춰 옮기기만 한 그림을 그대로 옮길 때.
   static func rgba(

@@ -23,6 +23,9 @@ public struct LayerInfo: Codable, Identifiable, Equatable, Sendable {
   }
 
   public var isPicture: Bool { original != nil }
+
+  /// 넣은 그림의 레이어 이름 「그림 · <그림 이름>」(명세 9단계).
+  public static func pictureName(_ picture: String) -> String { "그림 · \(picture)" }
 }
 
 /// 편집 화면이 여는 문서. 어느 문서든 같은 조작을 쓰게 묶는다.

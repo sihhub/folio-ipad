@@ -83,15 +83,20 @@ struct PictureLayerTests {
     #expect(PictureView.allCases.filter(\.pencilOnly) == [.pencil, .originalAndPencil])
   }
 
-  @Test func 전환은_상태_전환이_없으면_가운데_있으면_보기_메뉴다() {
+  @Test func 전환은_그림_레이어가_있거나_트레이싱_모작_시절_원본이_있을_때만_생긴다() {
     let plain = [LayerInfo(name: "레이어 1")]
     let picture = [
       LayerInfo(name: "그림", original: PictureOriginal(x: 0, y: 0, width: 2, height: 2))
     ]
-    #expect(PictureViewSwitch.placement(hasModeSwitch: false, layers: plain) == nil)
-    #expect(PictureViewSwitch.placement(hasModeSwitch: true, layers: plain) == nil)
-    #expect(PictureViewSwitch.placement(hasModeSwitch: false, layers: picture) == .center)
-    #expect(PictureViewSwitch.placement(hasModeSwitch: true, layers: picture) == .menu)
+    #expect(!PictureView.isAvailable(layers: plain))
+    #expect(PictureView.isAvailable(layers: picture))
+    // 레이어 밖 원본이 있는 예전 그림 문서는 그림 레이어가 없어도 세 보기가 있고, 마지막 보기를 기억한다.
+    #expect(PictureView.isAvailable(layers: plain, outsideOriginal: true))
+    #expect(PictureView.resolved(nil, layers: plain, outsideOriginal: true) == .edited)
+    #expect(
+      PictureView.resolved(.originalAndPencil, layers: plain, outsideOriginal: true)
+        == .originalAndPencil)
+    #expect(PictureView.resolved(.pencil, layers: plain, outsideOriginal: false) == .edited)
   }
 
   // MARK: 펜슬 자리

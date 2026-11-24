@@ -17,17 +17,13 @@ import Vision
     var reference: String?
     var sketch: String?
     var visionCheck = false
-    /// 빈 그림(명세 11단계)을 지금 탭에 만들어 연다. 값은 화면 비율(없으면 그 탭의 처음 값).
+    /// 빈 그림(명세 「그림 문서」)을 지금 탭에 만들어 연다. 값은 화면 비율(없으면 그 탭의 처음 값).
     var newPicture: PictureAspect?
-    /// 원본이 있는 그림: 이 참고 그림으로 「트레이싱」·「모작하기」를 누른 것처럼 만들어 연다.
+    /// 이 참고 그림으로 「이 그림 고치기」(명세 9단계)를 누른 것처럼 그림 문서를 만들어 열고, 처음 상태를 확인한다.
     var study: String?
-    /// 만들 때 고른 상태(`trace` · `copy`). 주지 않으면 트레이싱. -demoSketch로 연 그림이면 그 상태로 바꾼다.
-    var studyMode: StudyMode?
     /// 연 그림에 정해 둔 획 몇 개를 긋고 저장한다.
     var strokes = false
-    /// 트레이싱의 「원본」을 끄거나(`off`) 켠다(`on`).
-    var studyOriginal: Bool?
-    /// 따라 그리기(명세 9단계): 연 그림에 이 참고 그림을 「그림 넣기 ▾ › 참고 스케치에서」로 넣는다.
+    /// 그림 넣기(명세 9단계): 연 그림에 이 참고 그림을 「그림 넣기 ▾ › 참고 스케치에서」로 넣는다.
     var insertReference: String?
     /// 놓기에서 두 손가락으로 줄이고 돌린 것처럼 옮긴 뒤 좌우로 뒤집는다.
     var placeAdjust = false
@@ -55,7 +51,7 @@ import Vision
     static let flags: Set<String> = [
       "-demoReady", "-demoLandscape", "-demoBook", "-demoTab", "-demoReferences",
       "-demoScrollTo", "-demoReference", "-demoSketch", "-demoVisionCheck", "-demoNew",
-      "-demoStudy", "-demoStudyMode", "-demoStrokes", "-demoStudyOriginal",
+      "-demoStudy", "-demoStrokes",
       "-demoInsertReference", "-demoPlaceAdjust", "-demoPlace", "-demoLasso", "-demoTracingCheck",
       "-demoHelper", "-demoHelperCheck", "-demoRemoveSketch", "-demoNewSheet",
       "-demoPictureMarks", "-demoPictureView", "-demoPictureCheck",
@@ -106,21 +102,7 @@ import Vision
         newPicture = aspect ?? PictureAspect.preferred(for: tab?.kind ?? .character)
       }
       study = value("-demoStudy")
-      if let text = value("-demoStudyMode") {
-        studyMode =
-          switch text {
-          case "trace", "트레이싱": .trace
-          case "copy", "모작", "모작하기": .copy
-          default: nil
-          }
-        if studyMode == nil { problems.append("-demoStudyMode 값을 읽지 못함: \(text)") }
-      }
       strokes = args.contains("-demoStrokes")
-      if let text = value("-demoStudyOriginal") {
-        studyOriginal =
-          ["on", "켬"].contains(text) ? true : ["off", "끔"].contains(text) ? false : nil
-        if studyOriginal == nil { problems.append("-demoStudyOriginal 값을 읽지 못함: \(text)") }
-      }
       insertReference = value("-demoInsertReference")
       placeAdjust = args.contains("-demoPlaceAdjust")
       place = args.contains("-demoPlace")
@@ -216,7 +198,7 @@ import Vision
         await settle(seconds: 0.8)
         lines += await editing(editor, app: app, book: book)
         lines.append(
-          "화면: 편집 「\(editor.pageName)」 · \(editor.studyMode?.label ?? "그리기") · \(editor.page.canvasSize.width)×\(editor.page.canvasSize.height) · 돌아가기 「‹ \(app.editorBackTitle)」"
+          "화면: 편집 「\(editor.pageName)」 · \(editor.page.canvasSize.width)×\(editor.page.canvasSize.height) · 돌아가기 「‹ \(app.editorBackTitle)」"
         )
         await settle(seconds: 1)
         signalReady(lines, since: started)
@@ -228,29 +210,58 @@ import Vision
       let cards = app.cards(app.tab)
       lines.append("화면: 책 「\(book.title)」 · \(app.tab.title)")
       lines.append(
-        "카드 \(cards.count)장 · 모작 \(cards.filter(\.isStudy).count)장 · 예전 문서 \(cards.filter { $0.ref.legacy != nil }.count)장"
-      )
+        "카드 \(cards.count)장 · 예전 문서 \(cards.filter { $0.ref.legacy != nil }.count)장")
       signalReady(lines, since: started)
     }
 
-    /// 「트레이싱」·「모작하기」와 같은 길로 원본이 있는 그림을 만들어 연다. 같은 이름의 앞 시연 그림은 먼저 지운다 — 시연을 늘
-    /// 같은 상태에서 시작하고, 이름에 번호가 붙지 않게.
+    /// 「이 그림 고치기」와 같은 길로 그림 문서를 만들어 연다. 같은 이름의 앞 시연 그림(레이어 밖 원본이 없는 그림 문서)은 먼저
+    /// 지운다 — 시연을 늘 같은 상태에서 시작하고, 이름에 번호가 붙지 않게. 트레이싱·모작 시절 문서는 건드리지 않는다.
     private func makeStudy(_ app: AppModel, _ name: String, book: Book) async -> [String] {
       let images = await app.references.store.references(bookID: book.id)
       guard let image = images.first(where: { $0.name == name }), let kind = image.kind else {
         return ["참고 그림 「\(name)」이 없음"]
       }
       let removed = await app.removeStudiesForDemo(named: name, kind: kind)
-      let mode = studyMode ?? .trace
       let request = StudyRequest(
         bookID: book.id, referenceID: image.id, kind: kind, name: image.name,
-        aspect: image.aspect, mode: mode)
+        aspect: image.aspect)
       var lines = [
-        "\(mode == .trace ? "트레이싱" : "모작하기"): 「\(name)」 → \(kind.label)"
+        "이 그림 고치기: 「\(name)」 → \(kind.label)"
           + (removed > 0 ? " (앞 시연 \(removed)개 지움)" : "")
       ]
-      if let error = await app.createStudy(request) { lines.append("실패: \(error)") }
+      let started = Date()
+      if let error = await app.createStudy(request) {
+        lines.append("실패: \(error)")
+      } else {
+        lines.append(String(format: "만들어 열기까지 %.2f초", Date().timeIntervalSince(started)))
+      }
       return lines
+    }
+
+    /// 「이 그림 고치기」 바로 뒤의 처음 상태(명세 9단계): 캔버스를 꼭 채운 그림 레이어 하나가 골라져 있고, 레이어 밖 원본 ·
+    /// 놓기 상태 · 되돌리기 기록이 없고, 그리기 상태(붓) · 보기 ①이다.
+    private func startCheck(_ editor: EditorModel) -> String {
+      guard let study = editor.study else { return "이 그림 고치기 확인 실패: 그림 문서가 아님" }
+      let size = editor.page.canvasSize
+      let layer = study.layers.first
+      let checks: [(String, Bool)] = [
+        ("레이어 1장", study.layers.count == 1),
+        ("그림 레이어", layer?.isPicture == true && editor.renderer.isPicture(layer!.id)),
+        ("이름 「\(layer?.name ?? "")」", layer?.name == LayerInfo.pictureName(self.study ?? "")),
+        ("골라짐", layer?.id == study.activeLayerID),
+        (
+          "캔버스 채움 \(layer?.original.map { "\($0.width)×\($0.height)" } ?? "-")",
+          layer?.original == PictureOriginal(x: 0, y: 0, width: size.width, height: size.height)
+        ),
+        ("레이어 밖 원본 없음", !study.hasOriginal),
+        ("되돌리기 없음", !editor.canUndo),
+        ("놓기 아님", !editor.isPlacing),
+        ("붓", editor.tool == .brush),
+        ("보기 ①", editor.pictureView == .edited && editor.showsPictureViews),
+      ]
+      let failed = checks.filter { !$0.1 }
+      return "이 그림 고치기 확인 \(failed.isEmpty ? "통과" : "실패"): "
+        + checks.map { "\($0.0)\($0.1 ? "" : " ✗")" }.joined(separator: " · ")
     }
 
     /// 「새로 만들기」와 같은 길로 빈 그림을 만들어 연다.
@@ -263,10 +274,11 @@ import Vision
       return lines
     }
 
-    /// 연 그림에서 하는 시연: 그림 넣기 → 놓기·올가미 → 그리기 도우미 → 그림 레이어 → 트레이싱·모작 → 획.
+    /// 연 그림에서 하는 시연: (이 그림 고치기 확인) → 그림 넣기 → 놓기·올가미 → 그리기 도우미 → 그림 레이어 → 획.
     /// 사람이 누르는 것과 같은 함수를 부른다.
     private func editing(_ editor: EditorModel, app: AppModel, book: Book) async -> [String] {
       var lines: [String] = []
+      if study != nil { lines.append(startCheck(editor)) }
       if let insertReference {
         if let image = app.references.images.first(where: { $0.name == insertReference }),
           let url = await app.references.store.originalURL(bookID: book.id, id: image.id)
@@ -285,20 +297,19 @@ import Vision
         lines += await editor.runHelperDemo(helper, check: helperCheck)
         await settle(seconds: 0.6)
       }
-      if pictureMarks || pictureView != nil || pictureCheck || editor.pictureViewSwitch != nil {
+      if pictureMarks || pictureView != nil || pictureCheck || editor.showsPictureViews {
         lines += await editor.runPictureDemo(
           marks: pictureMarks, view: pictureView, check: pictureCheck)
         await settle(seconds: 0.6)
       }
-      if sketch != nil, let studyMode { editor.setStudyMode(studyMode) }
-      if let studyOriginal { editor.setOriginalVisible(studyOriginal) }
       if strokes { editor.drawStrokesForDemo() }
-      if strokes || studyOriginal != nil || studyMode != nil { await editor.saveNow() }
+      if strokes || pictureView != nil { await editor.saveNow() }
       if let study = editor.study {
+        let pictures = study.layers.filter(\.isPicture).count
         lines.append(
           study.hasOriginal
-            ? "그림 문서: \(study.kind.label) · \(study.mode.label) · 원본 \(study.originalVisible ? "켬" : "끔") \(Int((study.originalOpacity * 100).rounded()))% · 레이어 \(study.layers.count)"
-            : "그림 문서: \(study.kind.label) 빈 그림 · 레이어 \(study.layers.count)")
+            ? "그림 문서(트레이싱·모작 시절): \(study.kind.label) · 예전 값 \(study.mode.rawValue) · 원본 \(study.originalVisible ? "켬" : "끔") \(Int((study.originalOpacity * 100).rounded()))% · 레이어 \(study.layers.count)"
+            : "그림 문서: \(study.kind.label) · 레이어 \(study.layers.count) · 그림 레이어 \(pictures)")
       } else if let legacy = editor.legacy {
         lines.append(
           "예전 문서: \(legacy.kind.rawValue) · 키 \(legacy.raw.keys.sorted().joined(separator: ","))")

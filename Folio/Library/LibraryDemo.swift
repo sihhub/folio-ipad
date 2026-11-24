@@ -68,12 +68,18 @@
       return matches.count
     }
 
-    /// 모작 시연(`-demoStudy`)이 앞서 만든 같은 이름의 원본이 있는 그림을 지운다(지운 수). 다른 그림은 건드리지 않는다.
+    /// 「이 그림 고치기」 시연(`-demoStudy`)이 앞서 만든 같은 이름의 그림 문서를 지운다(지운 수). 레이어 밖 원본이 있는
+    /// 트레이싱·모작 시절 문서와 다른 그림은 건드리지 않는다.
     func removeStudiesForDemo(named name: String, kind: ReferenceKind) async -> Int {
       await refreshContents()
-      let matches = contents.cards(kind).filter { $0.isStudy && $0.name == name }
-      for card in matches { await delete(card) }
-      return matches.count
+      var removed = 0
+      for card in contents.cards(kind) where card.name == name {
+        guard case .study(let id) = card.ref, await store.loadStudy(id)?.0.hasOriginal == false
+        else { continue }
+        await delete(card)
+        removed += 1
+      }
+      return removed
     }
   }
 #endif
