@@ -29,6 +29,10 @@ final class EditorModel {
   private(set) var world: WorldDocument?
   /// 열린 물건 설정(명세 8단계). 상태 전환 없이 그리기만 한다.
   private(set) var design: DesignDocument?
+  /// 열린 모작 문서(명세 11단계). 원본은 레이어가 아니라 화면에만 보인다(`StudyEditing.swift`).
+  var study: StudyDocument?
+  /// 모작 문서의 원본 — 모작 상태의 왼쪽 판이 보인다. 트레이싱의 밑그림은 렌더러가 따로 쥔다.
+  private(set) var studyOriginal: UIImage?
   /// 세계관 스케치의 구도 상태(3D 보기와 아래 막대가 쓴다). `WorldEditing.swift`.
   var worldFraming: WorldFramingModel?
   private(set) var brushes: [Brush] = Brush.presets
@@ -127,12 +131,13 @@ final class EditorModel {
     await updateTip()
   }
 
-  /// 캔버스에 열린 문서 — 장면·미술·물건 설정이 열려 있으면 그것, 아니면 설정화.
+  /// 캔버스에 열린 문서 — 장면·미술·물건 설정·모작 문서가 열려 있으면 그것, 아니면 설정화.
   var page: any LayeredDocument {
     get {
       if let scene { return scene }
       if let world { return world }
       if let design { return design }
+      if let study { return study }
       return character
     }
     set {
@@ -142,6 +147,8 @@ final class EditorModel {
         world = w
       } else if let d = newValue as? DesignDocument {
         design = d
+      } else if let m = newValue as? StudyDocument {
+        study = m
       } else if let c = newValue as? CharacterDocument {
         character = c
       }
@@ -151,17 +158,20 @@ final class EditorModel {
   var isScene: Bool { scene != nil }
   var isWorld: Bool { world != nil }
   var isDesign: Bool { design != nil }
+  var isStudy: Bool { study != nil }
   /// 캐릭터 설정화(정면·옆·뒤)가 열려 있는지.
-  var isSheet: Bool { scene == nil && world == nil && design == nil }
+  var isSheet: Bool { scene == nil && world == nil && design == nil && study == nil }
 
   /// 위쪽 줄에 적는 지금 스케치 이름.
-  var pageName: String { scene?.name ?? world?.name ?? design?.name ?? character.id }
+  var pageName: String {
+    scene?.name ?? world?.name ?? design?.name ?? study?.name ?? character.id
+  }
 
   var content: Renderer.Content {
     Renderer.Content(
       layers: page.layers, guideVisible: page.guideVisible, guideOpacity: page.guideOpacity,
-      underlayVisible: underlay?.isVisible ?? false, underlayOpacity: underlay?.opacity ?? 1,
-      view: pictureView)
+      underlayVisible: study.map(\.showsOriginalUnderCanvas) ?? underlay?.isVisible ?? false,
+      underlayOpacity: study?.originalOpacity ?? underlay?.opacity ?? 1, view: pictureView)
   }
 
   /// 열린 문서를 저장소에서 가리키는 값.
@@ -169,6 +179,7 @@ final class EditorModel {
     if let scene { return .scene(scene.id) }
     if let world { return .world(world.id) }
     if let design { return .design(design.id) }
+    if let study { return .study(study.id) }
     return .character(character.id)
   }
 
@@ -186,6 +197,7 @@ final class EditorModel {
     settleTask?.cancel()
     live = nil
     pageGeneration += 1
+    studyOriginal = nil
     do {
       try renderer.reset(width: width, height: height)
       return true
@@ -224,6 +236,7 @@ final class EditorModel {
     scene = nil
     world = nil
     design = nil
+    study = nil
     for layer in character.layers {
       try? renderer.setLayer(layer.id, image: loaded?.1[layer.id].flatMap(PNG.decode))
     }
@@ -246,6 +259,7 @@ final class EditorModel {
     scene = loaded.0
     world = nil
     design = nil
+    study = nil
     for layer in loaded.0.layers {
       try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
     }
@@ -266,6 +280,7 @@ final class EditorModel {
     guard resetCanvas(width: size.width, height: size.height) else { return false }
     scene = nil
     design = nil
+    study = nil
     world = loaded.0
     worldFraming = makeWorldFraming(for: loaded.0)
     for layer in loaded.0.layers {
@@ -287,6 +302,7 @@ final class EditorModel {
     guard resetCanvas(width: Format.canvasWidth, height: Format.canvasHeight) else { return false }
     scene = nil
     world = nil
+    study = nil
     design = loaded.0
     for layer in loaded.0.layers {
       try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
@@ -295,6 +311,44 @@ final class EditorModel {
     await showPictures(for: .design(id))
     didOpenPage()
     return true
+  }
+
+  @discardableResult
+  private func showStudy(_ id: String) async -> Bool {
+    guard let loaded = await store.loadStudy(id) else {
+      message = "모작 문서를 열지 못했습니다"
+      return false
+    }
+    let size = loaded.0.canvasSize
+    guard resetCanvas(width: size.width, height: size.height) else { return false }
+    scene = nil
+    world = nil
+    design = nil
+    study = loaded.0
+    for layer in loaded.0.layers {
+      try? renderer.setLayer(layer.id, image: loaded.1[layer.id].flatMap(PNG.decode))
+    }
+    await showStudyOriginal(loaded.0)
+    documentDirty = false
+    await showPictures(for: .study(id))
+    didOpenPage()
+    return true
+  }
+
+  /// 원본을 트레이싱의 밑그림(렌더러)과 모작의 왼쪽 판에 올린다. 못 읽으면 원본 없이 연다 — 그린 레이어는 그대로 고칠 수 있게.
+  private func showStudyOriginal(_ study: StudyDocument) async {
+    let side = Self.studyOriginalSide
+    guard let url = await store.studyOriginal(study),
+      let image = await Task.detached(
+        priority: .userInitiated,
+        operation: { ReferenceImageIO.image(url: url, maxPixel: side) }
+      ).value
+    else {
+      message = "원본 그림을 찾지 못했습니다"
+      return
+    }
+    try? renderer.setUnderlay(image)
+    studyOriginal = UIImage(cgImage: image)
   }
 
   /// 그림 레이어의 원본·펜슬 자리를 올린다(명세 9단계). 파일이 없거나 맞지 않는 레이어는 보통 레이어로 연다 — 레이어 그림은
@@ -349,6 +403,8 @@ final class EditorModel {
         opened = await showWorld(id)
       case .design(let id):
         opened = await showDesign(id)
+      case .study(let id):
+        opened = await showStudy(id)
       }
     }
     return opened
@@ -612,6 +668,9 @@ final class EditorModel {
       requestGuide(.world(world))
     } else if let design {
       requestGuide(.design(design))
+    } else if isStudy {
+      // 모작 문서에는 가이드가 없다(명세 11단계). 캔버스를 비울 때 걷힌 그대로 둔다.
+      return
     } else {
       requestGuide(.sheet(character.proportions, preview: false))
     }
@@ -1336,6 +1395,7 @@ final class EditorModel {
     let sceneSnapshot = scene
     let worldSnapshot = world
     let designSnapshot = design
+    let studySnapshot = study
     let characterSnapshot = character
     var layers: [UUID: [UInt8]] = [:]
     for id in dirtyLayers { layers[id] = renderer.layerBytes(id) }
@@ -1363,6 +1423,9 @@ final class EditorModel {
       } else if let designSnapshot {
         try await store.saveDesign(
           designSnapshot, layers: layers, pictures: pictures, thumbnail: thumbnail)
+      } else if let studySnapshot {
+        try await store.saveStudy(
+          studySnapshot, layers: layers, pictures: pictures, thumbnail: thumbnail)
       } else {
         try await store.save(
           characterSnapshot, layers: layers, pictures: pictures, thumbnail: thumbnail)
@@ -1373,7 +1436,8 @@ final class EditorModel {
       // 바로 다시 예약하지 않는 건, 디스크가 찬 동안 실패와 알림이 끝없이 되풀이되기 때문이다.
       // 그사이 다른 문서가 열렸으면 그 문서에 붙이지 않는다.
       if sceneSnapshot?.id == scene?.id, worldSnapshot?.id == world?.id,
-        designSnapshot?.id == design?.id, characterSnapshot.id == character.id
+        designSnapshot?.id == design?.id, studySnapshot?.id == study?.id,
+        characterSnapshot.id == character.id
       {
         dirtyLayers.formUnion(layers.keys)
         dirtyOriginals.formUnion(originals)
@@ -1393,6 +1457,12 @@ final class EditorModel {
       guide = .world(world)
     } else if let design {
       guide = .design(design)
+    } else if let study {
+      // 원본 파일은 저장하는 actor 쪽에서 읽는다(그린 것이 없을 때만).
+      let original =
+        StudyDocument.isValidOriginalFileName(study.originalFileName)
+        ? store.folder.studyDir(study.id)?.appending(path: study.originalFileName) : nil
+      guide = .study(study, original: original)
     } else {
       guide = .sheet(character.proportions)
     }

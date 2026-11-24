@@ -10,6 +10,8 @@ nonisolated enum SketchRef: Hashable, Sendable {
   case world(String)
   /// 물건 설정(옛 메카·소품 설정, `Designs/<id>/`).
   case design(String)
+  /// 모작 문서(명세 11단계, `Studies/<id>/`).
+  case study(String)
 }
 
 /// 갤러리 카드 하나. 썸네일 파일만 가리키고, 레이어 그림은 읽지 않는다.
@@ -27,9 +29,15 @@ nonisolated struct SketchCard: Identifiable, Hashable, Sendable {
   var placeIDs: [String] = []
 
   var id: SketchRef { ref }
+
+  /// 모작 카드 — 카드에 작은 「모작」 표시가 붙는다.
+  var isStudy: Bool {
+    if case .study = ref { return true }
+    return false
+  }
 }
 
-/// 책 하나에 담긴 스케치들, 탭별로 최근 고친 것이 먼저.
+/// 책 하나에 담긴 스케치들, 탭별로 최근 고친 것이 먼저. 모작 문서는 문서에 적힌 탭에 함께 놓인다.
 nonisolated struct BookContents: Sendable, Equatable {
   var characters: [SketchCard] = []
   var worlds: [SketchCard] = []
@@ -237,6 +245,64 @@ actor DocumentStore {
     try fm.removeItem(at: base)
   }
 
+  // MARK: 모작 문서 (명세 11단계)
+
+  func saveStudy(
+    _ study: StudyDocument, layers: [UUID: [UInt8]], pictures: [UUID: PictureFiles] = [:],
+    thumbnail: Thumbnailer.Input? = nil
+  ) throws {
+    guard let base = folder.studyDir(study.id) else { throw CocoaError(.fileWriteInvalidFileName) }
+    try write(
+      study, layers: layers, pictures: pictures, keep: study.layers, width: study.width,
+      height: study.height, thumbnail: thumbnail, in: base)
+  }
+
+  func loadStudy(_ id: String) -> (StudyDocument, [UUID: Data])? {
+    guard let base = folder.studyDir(id), var loaded = read(StudyDocument.self, in: base) else {
+      return nil
+    }
+    // 폴더 이름이 곧 id다 — 저장이 다른 폴더로 가지 않게.
+    loaded.0.id = id
+    return loaded
+  }
+
+  /// 원본은 담은 파일 바이트 그대로 둔다. 문서보다 먼저 써서, 문서가 가리키는 원본이 늘 먼저 있게.
+  func writeStudyOriginal(_ data: Data, named fileName: String, for id: String) throws {
+    guard let url = studyOriginalURL(fileName, for: id) else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: url, options: .atomic)
+  }
+
+  /// 문서에 적힌 원본 파일. 없거나 이름이 폴더 밖을 가리키면 nil.
+  func studyOriginal(_ study: StudyDocument) -> URL? {
+    guard let url = studyOriginalURL(study.originalFileName, for: study.id), exists(url) else {
+      return nil
+    }
+    return url
+  }
+
+  private func studyOriginalURL(_ fileName: String, for id: String) -> URL? {
+    guard StudyDocument.isValidOriginalFileName(fileName), let base = folder.studyDir(id) else {
+      return nil
+    }
+    return base.appending(path: fileName)
+  }
+
+  func renameStudy(_ id: String, to name: String) throws {
+    guard let base = folder.studyDir(id) else { return }
+    let file = base.appending(path: "document.json")
+    var study = try JSONDecoder().decode(StudyDocument.self, from: Data(contentsOf: file))
+    study.name = name
+    try writeJSON(study, to: base)
+  }
+
+  func deleteStudy(_ id: String) throws {
+    guard let base = folder.studyDir(id), exists(base) else { return }
+    try fm.removeItem(at: base)
+  }
+
   // MARK: 그림 레이어 (명세 9단계)
 
   /// 그림 레이어들의 원본·펜슬 자리 PNG(읽기만 한다). 원본 파일이 없는 레이어는 빠진다 — 연 쪽이 보통 레이어로 다룬다.
@@ -264,15 +330,16 @@ actor DocumentStore {
     case .scene(let id): folder.storyDir(id)
     case .world(let id): folder.worldDir(id)
     case .design(let id): folder.designDir(id)
+    case .study(let id): folder.studyDir(id)
     }
   }
 
   // MARK: 밑깔림 (명세 6단계)
 
-  /// 장면·미술 설정 문서 폴더. 설정화·물건 설정에는 밑깔림이 없다.
+  /// 장면·미술 설정 문서 폴더. 설정화·물건 설정에는 밑깔림이 없다(모작 문서의 원본은 밑깔림이 아니다).
   private func documentDir(_ ref: SketchRef) -> URL? {
     switch ref {
-    case .character, .design: nil
+    case .character, .design, .study: nil
     case .scene(let id): folder.storyDir(id)
     case .world(let id): folder.worldDir(id)
     }
@@ -341,6 +408,21 @@ actor DocumentStore {
       entry.placeIDs = design.placeIDs(in: book.worldIDs)
       contents.objects.append(entry)
     }
+    for id in book.studyIDs {
+      guard let base = folder.studyDir(id),
+        let json = try? Data(contentsOf: base.appending(path: "document.json")),
+        let study = try? JSONDecoder().decode(StudyDocument.self, from: json)
+      else { continue }
+      let entry = card(
+        .study(id), name: study.name, base: base,
+        aspect: Double(study.width) / Double(max(study.height, 1)))
+      switch study.kind {
+      case .character: contents.characters.append(entry)
+      case .world: contents.worlds.append(entry)
+      case .object: contents.objects.append(entry)
+      case .story: contents.scenes.append(entry)
+      }
+    }
     let recentFirst = { (a: SketchCard, b: SketchCard) in a.modified > b.modified }
     contents.characters.sort(by: recentFirst)
     contents.worlds.sort(by: recentFirst)
@@ -372,6 +454,11 @@ actor DocumentStore {
         return nil
       }
       (base, layers, guide) = (designBase, design.layers, .design(design))
+    case .study(let id):
+      guard let studyBase = folder.studyDir(id), let study = loadStudy(id)?.0 else { return nil }
+      (base, layers, guide) = (
+        studyBase, study.layers, .study(study, original: studyOriginal(study))
+      )
     }
     let drawing = Thumbnailer.drawing(layers: layers, in: base, guide: guide)
     guard let png = Thumbnailer.png(Thumbnailer.Input(drawing: drawing, guide: guide)) else {

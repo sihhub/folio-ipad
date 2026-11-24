@@ -245,6 +245,10 @@ struct BookView: View {
           }
         }
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        // 모작 문서(명세 11단계)는 설정화와 함께 놓여 작은 표시로 가른다.
+        .overlay(alignment: .topLeading) {
+          if card.isStudy { StudyBadge().padding(6) }
+        }
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Text(card.name).font(.footnote).foregroundStyle(Theme.secondaryText).lineLimit(1)
         if let detail = card.detail ?? placedLine(card) {
@@ -293,6 +297,7 @@ struct BookView: View {
     case .scene: "장면 스케치 이름"
     case .world: "미술 설정 이름"
     case .design: "물건 설정 이름"
+    case .study: "모작 이름"
     }
   }
 
@@ -332,6 +337,19 @@ struct BookView: View {
       "탈것·메카, 손에 드는 무기·도구, 장소에 놓이는 소품을 정면·옆·위 3면도에 그립니다. 모눈과 크기 비교 사람(작은 것은 손)을 깔아 줍니다."
     case .story: ""
     }
+  }
+}
+
+/// 모작 카드 왼쪽 위의 작은 「모작」 표시. 밝은 썸네일 위에서도 읽히게 어두운 캡슐에 흰 글자.
+struct StudyBadge: View {
+  var body: some View {
+    Text("모작")
+      .font(.caption2.weight(.semibold))
+      .foregroundStyle(Theme.text)
+      .padding(.horizontal, 7)
+      .padding(.vertical, 3)
+      .background(Capsule().fill(Color.black.opacity(0.72)))
+      .accessibilityLabel("모작 문서")
   }
 }
 

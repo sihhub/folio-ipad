@@ -12,8 +12,6 @@ nonisolated enum ReferenceInk {
   static let left: RGB = (0.42, 0.74, 1)
   static let right: RGB = (1, 0.56, 0.62)
   static let center: RGB = (1, 1, 1)
-  /// 행동선은 장면 가이드의 행동선과 같은 빨간 색연필 빛.
-  static let action: RGB = (GuideInk.pencilRed.0, GuideInk.pencilRed.1, GuideInk.pencilRed.2)
 
   static func of(_ joint: PoseJoint) -> RGB {
     joint.isLeft ? left : joint.isRight ? right : center
@@ -36,76 +34,9 @@ nonisolated enum ReferenceInk {
 /// 참고 스케치 카드 그림: 원본 위에 그 탭의 가이드 선을 그려 둔 작은 JPEG(명세 「참고 스케치」 — 카드의 선은 늘 그려 둔다).
 /// 그림 폴더에 캐시해 두고, 손으로 고치면 다시 그린다.
 nonisolated enum ReferenceCards {
-  /// 캐릭터 카드(사람 하나)의 긴 변(px). 13인치 가로 여섯 줄 카드(폭 190pt쯤)를 2배로 또렷하게.
-  static let figureLongSide = 760
   /// 장면 카드(그림 전체)의 긴 변. 카드 폭 230pt쯤을 2배로.
   static let pictureLongSide = 720
   static let quality = 0.8
-
-  // MARK: 캐릭터
-
-  /// 사람마다 카드 하나(`figures.people` 순서). 못 만든 사람은 nil.
-  static func figureCards(url: URL, figures: PictureFigures) -> [Data?] {
-    let aspect = figures.aspect
-    let boxes = figures.figures.map { figureCardBox($0.box, aspect: aspect) }
-    guard !boxes.isEmpty else { return [] }
-    // 가장 작게 잘리는 사람도 긴 변이 `figureLongSide`쯤 나오게 원본을 넉넉히 읽는다(원본보다 크게 늘리지는 않는다).
-    let fraction =
-      boxes.map { max($0.width * aspect, $0.height) / max(aspect, 1) }.min() ?? 1
-    let side = min(max(Int(Double(figureLongSide) / max(fraction, 0.05)), 1024), 4096)
-    guard let image = ReferenceImageIO.image(url: url, maxPixel: side) else {
-      return boxes.map { _ in nil }
-    }
-    return zip(boxes, figures.people).map { box, person in
-      figureCard(image, box: box, person: person)
-    }
-  }
-
-  private static func figureCard(_ image: CGImage, box: CGRect, person: PoseReading) -> Data? {
-    let (w, h) = (Double(image.width), Double(image.height))
-    let crop = CGRect(
-      x: box.minX * w, y: box.minY * h, width: box.width * w, height: box.height * h
-    )
-    .integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
-    guard crop.width >= 2, crop.height >= 2, let cut = image.cropping(to: crop) else { return nil }
-    let scale = min(1, Double(figureLongSide) / max(crop.width, crop.height))
-    return render(cut, scale: scale) { ctx, size in
-      let s = size.width / crop.width
-      func map(_ p: CGPoint) -> CGPoint {
-        CGPoint(x: (p.x * w - crop.minX) * s, y: (p.y * h - crop.minY) * s)
-      }
-      let unit = max(size.width, size.height) / 300
-      drawHeights(ctx, person.marks, map: map, unit: unit)
-      drawSkeleton(ctx, person.joints, map: map, width: 2.2 * unit)
-      let line = person.actionLine.map(map)
-      stroke(ctx, [line], ReferenceInk.cg(ReferenceInk.action), width: 3.2 * unit)
-    }
-  }
-
-  /// 등신 눈금: 머리 끝~발바닥 세로 자, 머리 하나마다 작은 눈금, 표시 점마다 짧은 가로 눈금.
-  private static func drawHeights(
-    _ ctx: CGContext, _ marks: [HeightMark: CGPoint], map: (CGPoint) -> CGPoint, unit: Double
-  ) {
-    guard let top = marks[.headTop].map(map), let sole = marks[.sole].map(map) else { return }
-    let white = CGColor(gray: 1, alpha: 0.85)
-    stroke(ctx, [[top, sole]], white, width: 1.4 * unit)
-    let length = hypot(sole.x - top.x, sole.y - top.y)
-    if let chin = marks[.chin].map(map), length > 0 {
-      let step = hypot(chin.x - top.x, chin.y - top.y)
-      let (ux, uy) = ((sole.x - top.x) / length, (sole.y - top.y) / length)
-      var ticks: [[CGPoint]] = []
-      var d = step
-      while step > 2, d < length - 1 {
-        let p = CGPoint(x: top.x + ux * d, y: top.y + uy * d)
-        ticks.append([CGPoint(x: p.x - 3 * unit, y: p.y), CGPoint(x: p.x + 3 * unit, y: p.y)])
-        d += step
-      }
-      stroke(ctx, ticks, white, width: 1.2 * unit)
-    }
-    let marked = HeightMark.allCases.compactMap { marks[$0].map(map) }
-      .map { [CGPoint(x: $0.x - 6 * unit, y: $0.y), CGPoint(x: $0.x + 6 * unit, y: $0.y)] }
-    stroke(ctx, marked, white, width: 1.6 * unit)
-  }
 
   // MARK: 장면
 

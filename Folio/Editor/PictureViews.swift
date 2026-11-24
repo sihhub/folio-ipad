@@ -18,6 +18,8 @@ extension EditorModel {
   var hasModeSwitch: Bool {
     if let scene { return !scene.isTracing }
     if let world { return !world.isTracing }
+    // 모작 문서는 「트레이싱 | 모작」(명세 11단계).
+    if isStudy { return true }
     return isSheet
   }
 

@@ -45,14 +45,10 @@ public enum ReferenceKind: String, Codable, CaseIterable, Sendable, Identifiable
     }
   }
 
-  /// 그림을 읽어 카드에 선을 긋는지. 미술·물건은 읽지 않는다(명세 6단계 표) — 설정화는 정면도·입면도처럼 원근이 없는
-  /// 것이 많아 읽은 원근선이 맞지 않는다. 카드는 그림 그대로고 큰 그림은 보기만 한다.
-  public var isRead: Bool {
-    switch self {
-    case .character, .story: true
-    case .world, .object: false
-    }
-  }
+  /// 그림을 읽어 카드에 선을 긋는지. 장면만 읽는다(명세 6단계 표). 캐릭터는 따라 그릴 그림을 선이 가리지 않게 읽지 않고(11단계
+  /// 「모작」), 미술·물건은 설정화가 정면도·입면도처럼 원근이 없는 것이 많아 읽은 원근선이 맞지 않는다. 읽지 않는 탭의 카드는
+  /// 그림 그대로다.
+  public var isRead: Bool { self == .story }
 
   /// 「가져오기」 안의 하위 폴더 — 거기 넣은 그림은 이 탭으로 들어온다.
   public var importFolderName: String { label }
@@ -100,8 +96,6 @@ public struct ReferenceImage: Codable, Equatable, Identifiable, Sendable {
   }
   /// 판이 바뀌어 더 쓰지 않는 카드 그림.
   public static let staleCardFileNames = ["card-world.jpg"]
-  /// 캐릭터 카드 그림 — 그림 속 사람 하나(`figures.json`의 순서).
-  public static func figureCardFileName(_ index: Int) -> String { "card-figure-\(index).jpg" }
 
   /// 폴더 이름. 이름(`name`)을 바꿔도 그대로다.
   public var id: String

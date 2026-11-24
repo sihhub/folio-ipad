@@ -37,6 +37,7 @@ extension EditorModel {
 
   /// 「참고 스케치에서」가 보이는 참고 그림 — 이 문서와 같은 탭의 참고.
   var referenceKind: ReferenceKind {
+    if let study { return study.kind }
     if isScene { return .story }
     if isWorld { return .world }
     if design != nil { return .object }

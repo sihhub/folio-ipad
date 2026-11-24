@@ -17,10 +17,21 @@ struct ReferenceStartRequest: Sendable {
 /// 참고 그림 보기 화면이 고른 일 — 보기 화면이 닫힌 뒤에 한다.
 enum ReferenceAction: Sendable {
   case sketch(ReferenceStartRequest)
-  /// 「이 비율로 캐릭터 만들기」.
-  case character(name: String, proportions: ProportionSet)
   /// 「이 그림으로 그리기」(명세 9단계).
   case draw(DrawFromReferenceRequest)
+  /// 「트레이싱」 · 「모작하기」(명세 11단계).
+  case study(StudyRequest)
+}
+
+/// 참고 그림 하나로 만들 모작 문서. 이름은 그림 이름이고, 겹치면 번호를 붙인다.
+struct StudyRequest: Sendable {
+  var bookID: String
+  var referenceID: String
+  var kind: ReferenceKind
+  var name: String
+  /// 원본 가로 ÷ 세로(방향을 바로 세운 크기).
+  var aspect: Double
+  var mode: StudyMode
 }
 
 /// 이름·화면 비율·밑깔림을 정해 장면 참고에서 새 장면을 만든다. 다른 탭의 스케치는 만들지 않는다.

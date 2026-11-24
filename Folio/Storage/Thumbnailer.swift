@@ -21,12 +21,14 @@ nonisolated enum Thumbnailer {
     case tracingScene(SceneSettings)
     case world(WorldDocument)
     case design(DesignDocument)
+    /// 모작 문서(명세 11단계): 가이드 대신 원본 파일을 옅게 보인다. 원본을 찾지 못했으면 빈 종이다.
+    case study(StudyDocument, original: URL?)
 
     /// 설정화 칸으로 나뉜 캔버스인지 — 그린 칸만 담는다. 물건 설정의 3면도 칸은 설정화 칸과 같은 자리다.
     var isSheet: Bool {
       switch self {
       case .sheet, .design: true
-      case .scene, .tracingScene, .world: false
+      case .scene, .tracingScene, .world, .study: false
       }
     }
 
@@ -35,6 +37,7 @@ nonisolated enum Thumbnailer {
       case .sheet, .design: (Format.canvasWidth, Format.canvasHeight)
       case .scene(let settings, _), .tracingScene(let settings): settings.aspect.canvasSize
       case .world(let world): world.canvasSize
+      case .study(let study, _): study.canvasSize
       }
     }
 
@@ -98,11 +101,42 @@ nonisolated enum Thumbnailer {
         image.rgba, image.width, image.height, crop: scaled(rect, scale),
         size: Thumbnail.fittedSize(width: rect.width, height: rect.height),
         opacity: Thumbnail.guideOpacity)
+    case .study(_, let original):
+      let size = Thumbnail.fittedSize(width: Double(cw), height: Double(ch))
+      image = studyOriginal(original, size: size)
     }
     return encode(
       image.rgba, image.width, image.height, crop: nil,
       size: Thumbnail.fittedSize(width: Double(cw), height: Double(ch)),
       opacity: Thumbnail.guideOpacity)
+  }
+
+  /// 원본을 썸네일 크기로 줄여 캔버스 자리에 늘려 깐 것(캔버스가 원본 비율이라 늘려도 모양이 같다). 읽지 못하면 비어 있다.
+  private static func studyOriginal(_ url: URL?, size: (width: Int, height: Int)) -> (
+    rgba: [UInt8], width: Int, height: Int
+  ) {
+    let (w, h) = size
+    var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let image = CGImageSourceCreateThumbnailAtIndex(
+        source, 0,
+        [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceCreateThumbnailWithTransform: true,
+          kCGImageSourceThumbnailMaxPixelSize: max(w, h),
+        ] as CFDictionary)
+    else { return (bytes, w, h) }
+    bytes.withUnsafeMutableBytes { buffer in
+      guard
+        let ctx = CGContext(
+          data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return }
+      ctx.interpolationQuality = .high
+      ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    }
+    return (bytes, w, h)
   }
 
   private static func scaled(_ rect: CGRect, _ s: Double) -> CGRect {

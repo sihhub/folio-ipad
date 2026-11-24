@@ -181,6 +181,7 @@ final class AppModel {
     for world in book.worldIDs { try? await store.deleteWorld(world) }
     for story in book.storyIDs { try? await store.deleteScene(story) }
     for design in book.designIDs { try? await store.deleteDesign(design) }
+    for study in book.studyIDs { try? await store.deleteStudy(study) }
     try? await references.store.deleteBook(id)
     await refreshCounts()
   }
@@ -476,6 +477,9 @@ final class AppModel {
       case .design(let id):
         guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
         try await store.renameDesign(id, to: name)
+      case .study(let id):
+        guard let name = SceneDocument.cleanedName(name) else { return "이름을 적어 주세요" }
+        try await store.renameStudy(id, to: name)
       }
     } catch {
       return "이름을 바꾸지 못했습니다: \(error.localizedDescription)"
@@ -508,6 +512,11 @@ final class AppModel {
         try await store.deleteDesign(id)
         var next = library
         next.removeDesign(id)
+        await saveLibrary(next)
+      case .study(let id):
+        try await store.deleteStudy(id)
+        var next = library
+        next.removeStudy(id)
         await saveLibrary(next)
       }
     } catch {
@@ -658,9 +667,47 @@ final class AppModel {
   func perform(_ action: ReferenceAction) async -> String? {
     switch action {
     case .sketch(let request): await startSketch(request)
-    case .character(let name, let proportions):
-      await createCharacter(named: name, proportions: proportions)
     case .draw(let request): await drawFromReference(request)
+    case .study(let request): await createStudy(request)
+    }
+  }
+
+  /// 「트레이싱」 · 「모작하기」(명세 11단계): 창 없이 모작 문서를 만들어 그 상태로 연다. 원본은 담은 파일 바이트 그대로 문서
+  /// 폴더에 복사한다 — 참고 그림을 지워도 모작 문서는 그대로다. 실패하면 그 까닭을 돌려준다.
+  func createStudy(_ request: StudyRequest) async -> String? {
+    guard let book = currentBook, book.id == request.bookID else { return nil }
+    guard
+      let url = await references.store.originalURL(
+        bookID: request.bookID, id: request.referenceID)
+    else { return "참고 그림 파일을 찾지 못했습니다" }
+    let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+    guard let data else { return "참고 그림을 읽지 못했습니다" }
+    let fileName = ReferenceImage.originalFileName(extension: url.pathExtension)
+    // 같은 탭 「내 스케치」의 이름(설정화 이름 포함)과 겹치지 않게 번호를 붙인다.
+    let taken = cards(for: request.kind).map(\.name)
+    let study = StudyDocument.new(
+      name: StudyDocument.uniqueName(request.name, existing: taken), kind: request.kind,
+      aspect: request.aspect, originalFileName: fileName, mode: request.mode)
+    var next = library
+    next.addStudy(study.id, to: book.id)
+    guard await saveLibrary(next) else { return "모작 문서를 만들지 못했습니다" }
+    do {
+      try await store.writeStudyOriginal(data, named: fileName, for: study.id)
+      try await store.saveStudy(study, layers: [:])
+    } catch {
+      return "모작 문서를 만들지 못했습니다: \(error.localizedDescription)"
+    }
+    await open(.study(study.id))
+    return nil
+  }
+
+  /// 그 탭의 「내 스케치」 카드(장면은 스토리의 장면).
+  private func cards(for kind: ReferenceKind) -> [SketchCard] {
+    switch kind {
+    case .character: contents.characters
+    case .world: contents.worlds
+    case .object: contents.objects
+    case .story: contents.scenes
     }
   }
 

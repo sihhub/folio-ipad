@@ -13,12 +13,8 @@ import Vision
     var bookTitle: String?
     var tab: BookTab?
     var references = false
-    var poseFilter = DrawnPoseFilter.all
-    /// 「포즈 ▾」에 분류를 주면 거르지 않고 그 분류 첫머리로 내린다(메뉴는 포즈로만 거른다).
-    var poseGroup: DrawnPoseGroup?
     var scrollTo: Int?
     var reference: String?
-    var figure: Int?
     var sketch: String?
     var visionCheck = false
     /// 스토리 탭(명세 7단계): `example`이면 예시 파일을, `empty`면 빈 스토리로 바꾼다(확인 없이).
@@ -53,6 +49,14 @@ import Vision
     var pictureView: PictureView?
     /// 되돌리기 · ② 추출 · 저장하고 다시 열기를 확인한다.
     var pictureCheck = false
+    /// 모작(명세 11단계): 이 참고 그림으로 「트레이싱」·「모작하기」를 누른 것처럼 모작 문서를 만들어 연다.
+    var study: String?
+    /// 만들 때 고른 상태(`trace` · `copy`). 주지 않으면 트레이싱. -demoSketch로 연 모작 문서면 그 상태로 바꾼다.
+    var studyMode: StudyMode?
+    /// 연 모작 문서에 정해 둔 획 몇 개를 긋는다.
+    var studyStrokes = false
+    /// 트레이싱의 「원본」을 끄거나(`off`) 켠다(`on`).
+    var studyOriginal: Bool?
     /// 물건 설정(명세 8단계): 「분류 바꾸기」(-demoSketch로 연 물건) 또는 「이 그림으로 그리기」의 분류.
     var category: ObjectCategory?
     /// -demoSketch로 연 물건의 「놓이는 곳」에서 켜고 끌 미술 설정 이름들(쉼표로).
@@ -70,7 +74,8 @@ import Vision
 
     static let flags: Set<String> = [
       "-demoReady", "-demoLandscape", "-demoBook", "-demoTab", "-demoReferences",
-      "-demoPoseFilter", "-demoScrollTo", "-demoReference", "-demoFigure", "-demoSketch",
+      "-demoScrollTo", "-demoReference", "-demoSketch", "-demoStudy", "-demoStudyMode",
+      "-demoStudyStrokes", "-demoStudyOriginal",
       "-demoVisionCheck", "-demoStory", "-demoStoryLink", "-demoStoryView", "-demoStorySelect",
       "-demoDraw", "-demoInsertReference", "-demoPlaceAdjust", "-demoPlace", "-demoLasso",
       "-demoTracingCheck", "-demoDrawSheet", "-demoHelper", "-demoHelperCheck",
@@ -114,13 +119,25 @@ import Vision
         tab = Self.tab(text)
         if tab == nil { problems.append("-demoTab 값을 읽지 못함: \(text)") }
       }
-      if let text = value("-demoPoseFilter") {
-        if !applyPoseFilter(text) { problems.append("-demoPoseFilter 값을 읽지 못함: \(text)") }
-      }
       scrollTo = number("-demoScrollTo")
       reference = value("-demoReference")
-      figure = number("-demoFigure")
       sketch = value("-demoSketch")
+      study = value("-demoStudy")
+      if let text = value("-demoStudyMode") {
+        studyMode =
+          switch text {
+          case "trace", "트레이싱": .trace
+          case "copy", "모작", "모작하기": .copy
+          default: nil
+          }
+        if studyMode == nil { problems.append("-demoStudyMode 값을 읽지 못함: \(text)") }
+      }
+      studyStrokes = args.contains("-demoStudyStrokes")
+      if let text = value("-demoStudyOriginal") {
+        studyOriginal =
+          ["on", "켬"].contains(text) ? true : ["off", "끔"].contains(text) ? false : nil
+        if studyOriginal == nil { problems.append("-demoStudyOriginal 값을 읽지 못함: \(text)") }
+      }
       visionCheck = args.contains("-demoVisionCheck")
       if let text = value("-demoStory") {
         switch text {
@@ -187,9 +204,7 @@ import Vision
       {
         storyView = .scenes
       }
-      references =
-        args.contains("-demoReferences") || reference != nil || scrollTo != nil
-        || args.contains("-demoPoseFilter")
+      references = args.contains("-demoReferences") || reference != nil || scrollTo != nil
     }
 
     /// 옛 메카·소품 탭 이름도 물건 설정으로 받는다.
@@ -213,28 +228,10 @@ import Vision
       }
     }
 
-    /// 포즈 이름(「달리기 접지」나 `run…`), 분류 이름(「싸움」·「그 밖의 자세」), 「모든 포즈」.
-    private mutating func applyPoseFilter(_ text: String) -> Bool {
-      if ["all", "모든 포즈"].contains(text) {
-        poseFilter = .all
-      } else if let motion = Motion.allCases.first(where: {
-        $0.label == text || $0.rawValue == text
-      }) {
-        poseFilter = .motion(motion)
-      } else if let group = DrawnPoseGroup.allCases.first(where: {
-        $0.label == text || $0.rawValue == text
-      }) {
-        if group == .other { poseFilter = .other } else { poseGroup = group }
-      } else {
-        return false
-      }
-      return true
-    }
-
     /// 책·탭·참고 스케치 중 무엇이든 골랐으면 책을 연다. 아니면 서재에 머문다.
     private var opensBook: Bool {
       bookTitle != nil || tab != nil || references || sketch != nil || draw != nil
-        || removeSketch != nil
+        || removeSketch != nil || study != nil
     }
 
     // MARK: 띄우기
@@ -280,6 +277,17 @@ import Vision
           since: started)
         return
       }
+      if let study {
+        var lines = notes + (await makeStudy(app, study, book: book))
+        if let editor = app.editor, app.isEditing {
+          await settle(seconds: 0.8)
+          lines += await studyEditing(editor)
+          lines.append("화면: 편집 「\(editor.pageName)」 · \(editor.studyMode?.label ?? "모작 아님")")
+        }
+        await settle(seconds: 1)
+        signalReady(lines, since: started)
+        return
+      }
       if let draw {
         var lines = notes + (await drawFromReference(app, draw, book: book))
         if let editor = app.editor, app.isEditing {
@@ -323,7 +331,10 @@ import Vision
             lines.append("참고 그림 「\(insertReference)」이 없음")
           }
         }
-        if let editor = app.editor { lines += await pictures(editor) }
+        if let editor = app.editor {
+          lines += await studyEditing(editor)
+          lines += await pictures(editor)
+        }
         await settle(seconds: 1)
         signalReady(lines, since: started)
         return
@@ -421,6 +432,41 @@ import Vision
       return lines
     }
 
+    /// 「트레이싱」·「모작하기」와 같은 길로 모작 문서를 만들어 연다. 같은 이름의 앞 시연 모작 문서는 먼저 지운다 — 시연을 늘 같은
+    /// 상태에서 시작하고, 이름에 번호가 붙지 않게.
+    private func makeStudy(_ app: AppModel, _ name: String, book: Book) async -> [String] {
+      let images = await app.references.store.references(bookID: book.id)
+      guard let image = images.first(where: { $0.name == name }), let kind = image.kind else {
+        return ["참고 그림 「\(name)」이 없음"]
+      }
+      let removed = await app.removeStudiesForDemo(named: name, kind: kind)
+      let mode = studyMode ?? .trace
+      let request = StudyRequest(
+        bookID: book.id, referenceID: image.id, kind: kind, name: image.name,
+        aspect: image.aspect, mode: mode)
+      var lines = [
+        "\(mode == .trace ? "트레이싱" : "모작하기"): 「\(name)」 → \(kind.label)"
+          + (removed > 0 ? " (앞 시연 \(removed)개 지움)" : "")
+      ]
+      if let error = await app.perform(.study(request)) { lines.append("실패: \(error)") }
+      return lines
+    }
+
+    /// 연 모작 문서의 상태·원본 켜기·시연 획. 사람이 누르는 것과 같은 함수를 부른다.
+    private func studyEditing(_ editor: EditorModel) async -> [String] {
+      guard let study = editor.study else { return [] }
+      if sketch != nil, let studyMode { editor.setStudyMode(studyMode) }
+      if let studyOriginal { editor.setOriginalVisible(studyOriginal) }
+      if studyStrokes { editor.drawStudyStrokesForDemo() }
+      guard studyStrokes || studyOriginal != nil || studyMode != nil else { return [] }
+      await editor.saveNow()
+      await settle(seconds: 0.6)
+      let now = editor.study ?? study
+      return [
+        "모작 문서: \(now.width)×\(now.height) · \(now.mode.label) · 원본 \(now.originalVisible ? "켬" : "끔") \(Int((now.originalOpacity * 100).rounded()))% · 레이어 \(now.layers.count)"
+      ]
+    }
+
     /// 「이 그림으로 그리기」와 같은 길로 새 스케치를 만들어 놓기로 연다. 창에서 고르는 값은 처음 값 그대로다(이름은 그림 이름).
     /// 같은 이름의 시연 스케치는 먼저 지운다 — 시연을 늘 같은 상태에서 시작하고, 캐릭터 이름이 겹쳐 실패하지 않게.
     private func drawFromReference(_ app: AppModel, _ name: String, book: Book) async -> [String] {
@@ -429,6 +475,10 @@ import Vision
         return ["참고 그림 「\(name)」이 없음"]
       }
       let kind = tab?.referenceKind ?? image.kind ?? .story
+      // 캐릭터 참고에는 「이 그림으로 그리기」가 없다(명세 9단계) — 모작 문서는 -demoStudy로 만든다.
+      guard kind != .character else {
+        return ["캐릭터 참고에는 「이 그림으로 그리기」가 없음 — -demoStudy를 쓰세요"]
+      }
       let removed = await app.removeSketchesForDemo(named: name, kind: kind)
       let category = self.category ?? .vehicle
       let request = DrawFromReferenceRequest(
@@ -616,12 +666,11 @@ import Vision
     }
   }
 
-  /// 참고 스케치 쪽 시연: 다 읽기를 기다려 「포즈 ▾」대로 n번째 카드까지 내리고, 큰 그림을 연 뒤 준비 신호를 쓴다.
+  /// 참고 스케치 쪽 시연: 다 읽기를 기다려 n번째 카드까지 내리고, 큰 그림을 연 뒤 준비 신호를 쓴다.
   private struct ReferenceScreenDemo: ViewModifier {
     let demo: ScreenDemo
     let library: ReferenceLibraryModel
     let kind: ReferenceKind
-    let filter: DrawnPoseFilter
     @Binding var viewing: ReferenceViewerModel?
 
     func body(content: Content) -> some View {
@@ -647,19 +696,17 @@ import Vision
       var lines = ["화면: \(kind.label) 참고 스케치", counts()]
       lines.append(String(format: "참고 스케치를 연 뒤 다 읽기까지 %.1f초", readSeconds))
       if let target = scrollTarget() {
-        let reached = await scroll(to: target.target, proxy)
+        let reached = await scroll(to: target.id, proxy)
         lines.append("맨 위: \(target.label)" + (reached ? "" : " — 닿지 못함"))
-      } else if demo.scrollTo != nil || demo.poseGroup != nil {
+      } else if demo.scrollTo != nil {
         lines.append("내릴 카드가 없음")
       }
       if let name = demo.reference {
         if let viewer = openViewer(name) {
           await waitUntilLoaded(viewer)
-          lines.append(
-            "큰 그림: 「\(name)」" + (viewer.person.map { " 사람 \($0)" } ?? "")
-              + (viewer.failure.map { " · \($0)" } ?? ""))
+          lines.append("큰 그림: 「\(name)」" + (viewer.failure.map { " · \($0)" } ?? ""))
         } else {
-          lines.append("큰 그림: 「\(name)」" + (demo.figure.map { " 사람 \($0)" } ?? "") + "을 찾지 못함")
+          lines.append("큰 그림: 「\(name)」을 찾지 못함")
         }
       }
       if demo.visionCheck,
@@ -677,7 +724,7 @@ import Vision
     private func counts() -> String {
       let images = library.images
       let unsorted = images.filter { $0.kind == nil }.count
-      var parts = ["그림 \(images.count)장", "캐릭터 카드 \(library.figureCards.count)장"]
+      var parts = ["그림 \(images.count)장"]
       for kind in ReferenceKind.allCases {
         parts.append("\(kind.label) 그림 \(images.filter { $0.kind == kind }.count)장")
       }
@@ -686,44 +733,17 @@ import Vision
       return parts.joined(separator: " · ")
     }
 
-    /// 화면에 놓인 순서(분류 · 포즈 순)로 센 n번째 카드. 분류를 골랐으면 그 분류 안에서 센다(n이 없으면 분류 제목).
-    private enum Target {
-      case card(String)
-      case group(DrawnPoseGroup)
-    }
-
-    private func scrollTarget() -> (target: Target, label: String)? {
-      let n = demo.scrollTo ?? 0
-      if kind != .character {
-        let pictures = library.pictures(kind)
-        guard demo.scrollTo != nil, pictures.indices.contains(n) else { return nil }
-        return (.card(pictures[n].id), "\(n)번째 카드 「\(pictures[n].name)」")
-      }
-      let cards = library.figureCards.filter { filter.includes($0.figure) }
-      let groups = drawnPoseGallery(cards) { $0.figure }
-      var list = groups.flatMap(\.items)
-      if let group = demo.poseGroup {
-        guard let found = groups.first(where: { $0.group == group }) else { return nil }
-        guard demo.scrollTo != nil else { return (.group(group), "분류 「\(group.label)」") }
-        list = found.items
-      }
-      guard demo.scrollTo != nil, list.indices.contains(n) else { return nil }
-      let card = list[n]
-      return (
-        .card(card.id),
-        "\(n)번째 카드 「\(card.image.name)」 사람 \(card.index) · \(card.figure.motion.label)"
-      )
+    /// 화면에 놓인 순서(담은 순서)로 센 n번째 카드.
+    private func scrollTarget() -> (id: String, label: String)? {
+      let pictures = library.pictures(kind)
+      guard let n = demo.scrollTo, pictures.indices.contains(n) else { return nil }
+      return (pictures[n].id, "\(n)번째 카드 「\(pictures[n].name)」")
     }
 
     /// 카드는 줄마다 게으르게 만들어, 아직 만들지 않은 카드에는 `scrollTo`가 닿지 않는다. 그래서 스크롤을 한 화면씩
     /// 내리며 `scrollTo`를 불러 보고, 움직이면(그 카드가 만들어졌으면) 거기서 맞춘다.
-    private func scroll(to target: Target, _ proxy: ScrollViewProxy) async -> Bool {
-      func jump() {
-        switch target {
-        case .card(let id): proxy.scrollTo(id, anchor: .top)
-        case .group(let group): proxy.scrollTo(group, anchor: .top)
-        }
-      }
+    private func scroll(to id: String, _ proxy: ScrollViewProxy) async -> Bool {
+      func jump() { proxy.scrollTo(id, anchor: .top) }
       guard let scrollView = Self.mainScrollView() else {
         jump()
         return false
@@ -776,11 +796,8 @@ import Vision
       guard let bookID = library.bookID,
         let image = library.images.first(where: { $0.name == name })
       else { return nil }
-      let figures = library.figures[image.id]
-      let person = image.kind == .character ? (demo.figure ?? 0) : nil
-      if let person, figures?.figures.indices.contains(person) != true { return nil }
       let viewer = ReferenceViewerModel(
-        image: image, bookID: bookID, store: library.store, figures: figures, person: person)
+        image: image, bookID: bookID, store: library.store, figures: library.figures[image.id])
       viewing = viewer
       return viewer
     }
@@ -811,14 +828,11 @@ import Vision
 extension View {
   /// 참고 스케치의 스크롤 안쪽에 붙인다. 릴리스에서는 아무것도 하지 않는다.
   @ViewBuilder func referenceScreenDemo(
-    library: ReferenceLibraryModel, kind: ReferenceKind, filter: DrawnPoseFilter,
-    viewing: Binding<ReferenceViewerModel?>
+    library: ReferenceLibraryModel, kind: ReferenceKind, viewing: Binding<ReferenceViewerModel?>
   ) -> some View {
     #if DEBUG
       if let demo = ScreenDemo.current, demo.references {
-        modifier(
-          ReferenceScreenDemo(
-            demo: demo, library: library, kind: kind, filter: filter, viewing: viewing))
+        modifier(ReferenceScreenDemo(demo: demo, library: library, kind: kind, viewing: viewing))
       } else {
         self
       }
@@ -874,12 +888,4 @@ func demoDrawSheet() -> Bool {
   #else
     return false
   #endif
-}
-
-/// 처음 고른 「포즈 ▾」(`-demoPoseFilter`).
-func demoPoseFilter() -> DrawnPoseFilter {
-  #if DEBUG
-    if let filter = ScreenDemo.current?.poseFilter { return filter }
-  #endif
-  return .all
 }

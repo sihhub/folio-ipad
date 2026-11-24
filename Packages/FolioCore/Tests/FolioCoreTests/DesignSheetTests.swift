@@ -314,7 +314,7 @@ struct SettingReferenceKindTests {
   @Test func 탭_순서와_이름() {
     #expect(ReferenceKind.allCases == [.character, .world, .object, .story])
     #expect(ReferenceKind.allCases.map(\.label) == ["캐릭터", "미술", "물건", "장면"])
-    #expect(ReferenceKind.allCases.filter(\.isRead) == [.character, .story])
+    #expect(ReferenceKind.allCases.filter(\.isRead) == [.story])
   }
 
   private func referenceJSON(kind: String?) -> Data {

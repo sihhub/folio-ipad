@@ -97,7 +97,7 @@ let sharedJointDistance = 0.12
 
 // MARK: - 사람 하나
 
-/// 그림 속 사람 하나 — 그림 포즈 카드 하나.
+/// 그림 속 사람 하나 — 장면 참고 카드의 사람 뼈대와 「이 구도로 시작하기」의 마네킹이 쓴다.
 public struct DrawnFigure: Codable, Equatable, Sendable {
   /// 맞출 때 쓴 관절(그림 비율, 위가 0). Vision이 찾은 관절이거나, 손으로 고친 사람이면 고친 관절.
   public var joints: [PoseJoint: CGPoint]
@@ -136,115 +136,12 @@ public struct DrawnFigure: Codable, Equatable, Sendable {
 
   /// 맞춘 포즈가 이 사람을 설명하지 못하는지(`MotionMatch.isOther`와 같은 가름).
   public var isOther: Bool { distance > otherPoseDistance || legsBent == true }
-
-  public var group: DrawnPoseGroup { isOther ? .other : DrawnPoseGroup(motion.category) }
-}
-
-/// 그림 포즈 갤러리의 분류: 포즈 라이브러리의 네 분류와 「그 밖의 자세」.
-public enum DrawnPoseGroup: String, CaseIterable, Sendable, Identifiable {
-  case basic, fight, daily, emotion, other
-
-  public var id: Self { self }
-
-  public init(_ category: MotionCategory) {
-    switch category {
-    case .basic: self = .basic
-    case .fight: self = .fight
-    case .daily: self = .daily
-    case .emotion: self = .emotion
-    }
-  }
-
-  public var label: String {
-    switch self {
-    case .basic: MotionCategory.basic.label
-    case .fight: MotionCategory.fight.label
-    case .daily: MotionCategory.daily.label
-    case .emotion: MotionCategory.emotion.label
-    case .other: "그 밖의 자세"
-    }
-  }
-}
-
-/// 위쪽 「포즈 ▾」 거르기.
-public enum DrawnPoseFilter: Hashable, Sendable {
-  case all
-  case motion(Motion)
-  case other
-
-  public func includes(_ figure: DrawnFigure) -> Bool {
-    switch self {
-    case .all: true
-    case .motion(let motion): !figure.isOther && figure.motion == motion
-    case .other: figure.isOther
-    }
-  }
-}
-
-/// 갤러리에 놓는 순서로 분류별로 나눈다: 분류는 명세 표 순서(그 밖의 자세는 끝), 분류 안에서는 포즈 순서(표 순서),
-/// 같은 포즈 안에서는 가까운 것(차이가 작은 것)부터. 그것까지 같으면 받은 순서를 지킨다. 빈 분류는 뺀다.
-public func drawnPoseGallery<Item>(_ items: [Item], figure: (Item) -> DrawnFigure) -> [(
-  group: DrawnPoseGroup, items: [Item]
-)] {
-  let groups = DrawnPoseGroup.allCases
-  let motions = Motion.allCases
-  let ranked = items.enumerated().map {
-    (offset: $0.offset, item: $0.element, figure: figure($0.element))
-  }
-  .sorted { a, b in
-    let (ga, gb) = (groups.firstIndex(of: a.figure.group)!, groups.firstIndex(of: b.figure.group)!)
-    if ga != gb { return ga < gb }
-    let (ma, mb) = (
-      motions.firstIndex(of: a.figure.motion)!, motions.firstIndex(of: b.figure.motion)!
-    )
-    if ma != mb { return ma < mb }
-    if a.figure.distance != b.figure.distance { return a.figure.distance < b.figure.distance }
-    return a.offset < b.offset
-  }
-  return groups.compactMap { group in
-    let members = ranked.filter { $0.figure.group == group }.map(\.item)
-    return members.isEmpty ? nil : (group, members)
-  }
-}
-
-// MARK: - 카드 상자
-
-/// 카드 그림 여백: 몸 크기(관절 범위의 긴 변)에 대한 몫. 관절은 코·손목·발목까지라 머리 위·손끝·발끝이 들어오게 둔다.
-let cardPadding = 0.2
-/// 머리 끝은 코보다 머리 반쯤 위라 위쪽은 몸 높이의 이만큼을 더 둔다.
-let cardHeadroom = 0.08
-/// 엇갈린 카드 비율(가로 ÷ 세로)의 범위. 누운 사람이나 한 줄로 선 관절에서 카드가 실처럼 가늘거나 납작해지지 않게 넓힌다.
-let cardAspectRange = 0.5...1.5
-
-/// 카드 그림으로 잘라 낼 자리(그림 비율): 관절 범위에 여백을 두고, 너무 가늘거나 납작하면 짧은 쪽을 넓힌다.
-/// 그림 밖으로 나가면 안으로 밀고, 그래도 그림보다 크면 그림까지만 쓴다.
-public func figureCardBox(_ box: CGRect, aspect: Double) -> CGRect {
-  let a = aspect > 0 ? aspect : 1
-  // 픽셀 비율이 맞는 좌표(가로 × 그림 비율)에서 잰다.
-  var r = CGRect(x: box.minX * a, y: box.minY, width: box.width * a, height: box.height)
-  let size = max(r.width, r.height, 1e-6)
-  r = r.insetBy(dx: -size * cardPadding, dy: -size * cardPadding)
-  r.origin.y -= box.height * cardHeadroom
-  r.size.height += box.height * cardHeadroom
-  let ratio = r.width / r.height
-  if ratio < cardAspectRange.lowerBound {
-    let width = r.height * cardAspectRange.lowerBound
-    r = r.insetBy(dx: (r.width - width) / 2, dy: 0)
-  } else if ratio > cardAspectRange.upperBound {
-    let height = r.width / cardAspectRange.upperBound
-    r = r.insetBy(dx: 0, dy: (r.height - height) / 2)
-  }
-  let picture = CGRect(x: 0, y: 0, width: a, height: 1)
-  r.size.width = min(r.width, picture.width)
-  r.size.height = min(r.height, picture.height)
-  r.origin.x = min(max(r.minX, 0), picture.maxX - r.width)
-  r.origin.y = min(max(r.minY, 0), picture.maxY - r.height)
-  return CGRect(x: r.minX / a, y: r.minY, width: r.width / a, height: r.height)
 }
 
 // MARK: - 그림 한 장
 
-/// 참고 그림 한 장의 사람들(그 그림 폴더의 `figures.json`) — 캐릭터 참고 스케치에서 사람 하나가 카드 하나다.
+/// 참고 그림 한 장의 사람들(그 그림 폴더의 `figures.json`) — 장면 참고(명세 6단계 「사람 읽기(장면)」)가 쓴다.
+/// 예전에 캐릭터 참고로 읽어 둔 파일도 형식은 같다.
 public struct PictureFigures: Codable, Equatable, Sendable {
   /// 읽는 규칙을 바꾸면 올린다 — 낮은 것은 다시 읽고, 손으로 고친 사람은 옮겨 온다(`adopt(outdated:)`).
   /// 2·3: `PoseReading` 2·3과 같다(빈 관절 채우기 · 뒷모습의 머리 자리 · 통째로 못 찾은 팔다리).

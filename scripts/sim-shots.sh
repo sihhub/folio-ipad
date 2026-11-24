@@ -27,12 +27,15 @@
 #   -demoTab character|world|object|scene|story  탭을 고른다(world는 미술 설정, object는 물건 설정 — 옛 mecha·prop도 같다,
 #                                          scene은 스토리 탭의 장면 모음).
 #   -demoReferences                        「참고 스케치」 쪽을 보인다.
-#   -demoPoseFilter <포즈 또는 분류>         캐릭터 참고의 「포즈 ▾」. 포즈 이름(「달리기 접지」)이나 「그 밖의 자세」로 거른다.
-#                                          분류(기본·싸움·일상·감정)는 거르지 않고 그 분류 첫머리로 내린다.
-#   -demoScrollTo <n>                      화면 순서로 n번째 카드(0부터)가 맨 위에 오게 내린다. 분류를 골랐으면 그 분류 안에서 센다.
+#   -demoScrollTo <n>                      화면 순서(담은 순서)로 n번째 카드(0부터)가 맨 위에 오게 내린다.
 #   -demoReference <참고 그림 이름>           그 그림의 큰 그림 보기를 연다. -demoTab이 없으면 그 그림의 탭으로 간다.
-#   -demoFigure <i>                        캐릭터 그림이면 i번째 사람(0부터, 기본 0).
-#   -demoSketch <스케치 이름>                지금 탭의 내 스케치를 편집 화면으로 연다.
+#   -demoSketch <스케치 이름>                지금 탭의 내 스케치(모작 문서 포함)를 편집 화면으로 연다.
+#   모작(명세 11단계):
+#   -demoStudy <참고 그림 이름>              그 그림으로 「트레이싱」·「모작하기」를 누른 것처럼 모작 문서를 만들어 연다. 같은 이름의
+#                                          앞 시연 모작 문서는 먼저 지운다.
+#   -demoStudyMode trace|copy              -demoStudy로 만들 상태(기본 trace). -demoSketch로 연 모작 문서면 그 상태로 바꾼다.
+#   -demoStudyStrokes                      연 모작 문서에 정해 둔 획(머리 둘레·몸통·팔)을 긋는다.
+#   -demoStudyOriginal on|off              트레이싱의 「원본」을 켜고 끈다(문서에 저장된다).
 #   -demoStory example|empty               스토리를 예시 파일로(또는 빈 스토리로) 확인 없이 바꾼다(명세 7단계). 저장된다.
 #   -demoStoryLink <파일 이름>               앱 Documents 안의 그 글 파일을 「글 파일 가져오기」처럼 가져온다(포인트가 있으면 확인 창).
 #   -demoStoryView mindmap|flow|scenes     스토리 보기를 고른다.
@@ -44,8 +47,8 @@
 #                                          CPU로는 되는지, Mac에서 읽어 둔 결과가 있는지(-demoReference 그림, 없으면 첫 그림).
 #   -demoDrawSheet                         -demoReference로 연 큰 그림에서 「이 그림으로 그리기」 창을 바로 띄운다(명세 9단계).
 #   -demoDraw <참고 그림 이름>               그 그림으로 「이 그림으로 그리기」를 창의 처음 값(이름은 그림 이름)으로 해서 새 스케치를
-#                                          만들고 놓기 상태로 연다. -demoTab이 있으면 그 탭의 스케치(character면 설정화). 같은 이름의
-#                                          앞 시연 스케치는 먼저 지운다.
+#                                          만들고 놓기 상태로 연다. -demoTab이 있으면 그 탭의 스케치. 캐릭터 참고에는 없다(-demoStudy).
+#                                          같은 이름의 앞 시연 스케치는 먼저 지운다.
 #   -demoInsertReference <참고 그림 이름>    -demoSketch로 연 스케치에 「그림 넣기 ▾ › 참고 스케치에서」처럼 그 그림을 넣는다.
 #   -demoPlaceAdjust                       놓기에서 두 손가락으로 줄이고 돌린 것처럼 옮긴 뒤 좌우로 뒤집는다.
 #   -demoPlace                             「놓기」를 누른다(레이어 「그림 · <이름>」이 생긴다).
@@ -83,7 +86,8 @@
 #   scripts/sim-shots.sh setup ~/Pictures/참고
 #   scripts/sim-shots.sh shot 캐릭터-맨위 -demoLandscape -demoReferences -demoTab character
 #   scripts/sim-shots.sh shot 캐릭터-30 -demoLandscape -demoReferences -demoTab character -demoScrollTo 30
-#   scripts/sim-shots.sh shot 바다-0 -demoLandscape -demoReference "인물 · 바다가 들린다 23" -demoFigure 0
+#   scripts/sim-shots.sh shot 바다 -demoLandscape -demoReference "인물 · 바다가 들린다 23"
+#   scripts/sim-shots.sh shot 모작 -demoLandscape -demoStudy "인물 · 바다가 들린다 23" -demoStudyMode copy -demoStudyStrokes
 #   scripts/sim-shots.sh shutdown
 set -euo pipefail
 

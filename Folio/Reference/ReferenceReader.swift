@@ -3,8 +3,8 @@ import FolioCore
 import Foundation
 import Vision
 
-/// 참고 그림 한 장을 읽는다(명세 6단계 「읽기」): 종류가 없으면 자동으로 나누고, 그 종류의 카드에 필요한 것만 읽는다 —
-/// 캐릭터는 사람들, 세계관은 구도, 장면은 둘 다. iPad 안에서 Vision과 FolioCore 계산으로만 읽는다(외부 서비스 없음).
+/// 참고 그림 한 장을 읽는다(명세 6단계 「읽기」): 종류가 없으면 자동으로 나누고, 장면이면 카드에 필요한 구도와 사람을 읽는다.
+/// 캐릭터·미술·물건은 읽지 않는다(나눌 때 찾은 사람은 함께 돌려준다). iPad 안에서 Vision과 FolioCore 계산으로만 읽는다.
 nonisolated enum ReferenceReader {
   /// 이보다 믿음이 낮은 관절은 버린다(못 찾은 관절은 인물 읽기가 가장 가까운 포즈로 채운다).
   static let minimumConfidence: Float = 0.3
@@ -24,8 +24,7 @@ nonisolated enum ReferenceReader {
     guard let image = ReferenceImageIO.image(url: url, maxPixel: CompositionReader.analysisSide)
     else { return nil }
     let aspect = Double(image.width) / Double(max(image.height, 1))
-    let needsPeople =
-      kind == nil || (!hasFigures && (kind == .character || kind == .story))
+    let needsPeople = kind == nil || (!hasFigures && kind == .story)
     var people: [DetectedPerson] = []
     var labels: [String: Double] = [:]
     if needsPeople {

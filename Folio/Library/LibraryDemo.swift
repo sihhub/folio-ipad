@@ -77,6 +77,21 @@
       if kind == .character { try? await store.deleteCharacter(name) }
       return matches.count
     }
+
+    /// 모작 시연(`-demoStudy`)이 앞서 만든 같은 이름의 모작 문서를 지운다(지운 수). 다른 스케치는 건드리지 않는다.
+    func removeStudiesForDemo(named name: String, kind: ReferenceKind) async -> Int {
+      await refreshContents()
+      let cards: [SketchCard] =
+        switch kind {
+        case .character: contents.characters
+        case .world: contents.worlds
+        case .object: contents.objects
+        case .story: contents.scenes
+        }
+      let matches = cards.filter { $0.isStudy && $0.name == name }
+      for card in matches { await delete(card) }
+      return matches.count
+    }
   }
 
   private func runEditorDemo(_ m: EditorModel, _ args: [String]) async {

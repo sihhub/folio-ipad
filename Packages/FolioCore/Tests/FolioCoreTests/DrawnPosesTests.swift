@@ -135,7 +135,7 @@ struct DrawnPosesTests {
     let first = figures.figures[0]
     #expect(first.motion == .straightPunch && first.direction == 120 && first.distance < 1e-9)
     #expect(figures.figures[1].motion == .sit && figures.figures[1].direction == 300)
-    #expect(!first.isOther && first.group == .fight && figures.figures[1].group == .daily)
+    #expect(!first.isOther && !figures.figures[1].isOther)
     #expect(!first.isEdited)
     #expect(first.box == jointBox(people[0]))
     #expect(figures.people[0].detected == people[0])
@@ -149,7 +149,7 @@ struct DrawnPosesTests {
     }
     let figure = try #require(PictureFigures(detected: [lying], aspect: aspect).figures.first)
     #expect(figure.distance > otherPoseDistance)
-    #expect(figure.isOther && figure.group == .other)
+    #expect(figure.isOther)
     // 마네킹을 본 그대로에 관절을 조금 흔든 사람은 맞춘 포즈에 남는다.
     var wobbly = person(.run, direction: 60)
     for (i, joint) in PoseJoint.allCases.enumerated() {
@@ -267,73 +267,5 @@ struct DrawnPosesTests {
     c.vanishingPoints = [VanishingPoint(position: CGPoint(x: 0.5, y: 0.85), spread: 140)]
     #expect(c.sceneSummary(people: 2) == "3분할 · \(c.angle.label) · 인물 2")
     #expect(c.sceneSummary(people: 0) == "3분할 · \(c.angle.label)")
-  }
-
-  // MARK: 카드 상자
-
-  @Test func 카드_상자는_관절_범위에_여백을_두고_그림_안에_있다() {
-    let box = CGRect(x: 0.4, y: 0.3, width: 0.12, height: 0.4)
-    let card = figureCardBox(box, aspect: aspect)
-    #expect(card.contains(box))
-    // 여백은 몸 크기(긴 변)의 20%, 머리 위는 더.
-    #expect(abs((box.minY - card.minY) - box.height * 0.28) < 1e-9)
-    #expect(abs((card.maxY - box.maxY) - box.height * 0.2) < 1e-9)
-    #expect(CGRect(x: 0, y: 0, width: 1, height: 1).contains(card))
-  }
-
-  @Test func 너무_가늘거나_납작한_카드는_넓힌다() {
-    for box in [
-      CGRect(x: 0.5, y: 0.2, width: 0.01, height: 0.6),  // 한 줄로 선 관절
-      CGRect(x: 0.2, y: 0.5, width: 0.5, height: 0.04),  // 누운 사람
-    ] {
-      let card = figureCardBox(box, aspect: aspect)
-      let ratio = card.width * aspect / card.height
-      #expect(ratio >= 0.5 - 1e-9 && ratio <= 1.5 + 1e-9)
-      #expect(card.contains(box))
-    }
-  }
-
-  @Test func 그림_끝의_사람은_카드를_안으로_밀고_그림보다_크게_자르지_않는다() {
-    let edge = figureCardBox(CGRect(x: 0.9, y: 0.6, width: 0.08, height: 0.38), aspect: aspect)
-    #expect(edge.maxX <= 1 + 1e-9 && edge.maxY <= 1 + 1e-9)
-    #expect(edge.minX >= 0 && edge.minY >= 0)
-    let whole = figureCardBox(CGRect(x: 0.02, y: 0.02, width: 0.96, height: 0.96), aspect: aspect)
-    #expect(abs(whole.minX) < 1e-9 && abs(whole.minY) < 1e-9)
-    #expect(abs(whole.width - 1) < 1e-9 && abs(whole.height - 1) < 1e-9)
-  }
-
-  // MARK: 갤러리 순서
-
-  func figure(_ motion: Motion, _ distance: Double) -> DrawnFigure {
-    DrawnFigure(
-      joints: [:], box: .zero, motion: motion, direction: 0, distance: distance)
-  }
-
-  @Test func 분류는_표_순서_분류_안은_포즈_순서_같은_포즈는_가까운_것부터() {
-    let items: [(String, DrawnFigure)] = [
-      ("앉기", figure(.sit, 0.02)),
-      ("먼 펀치", figure(.straightPunch, 0.05)),
-      ("기쁨", figure(.joy, 0.01)),
-      ("가까운 펀치", figure(.straightPunch, 0.01)),
-      ("못 맞춘 달리기", figure(.run, 0.5)),
-      ("파이팅", figure(.fightingStance, 0.03)),
-      ("못 맞춘 차렷", figure(.attention, 0.3)),
-      ("달리기", figure(.run, 0.04)),
-    ]
-    let gallery = drawnPoseGallery(items) { $0.1 }
-    #expect(gallery.map(\.group) == [.basic, .fight, .daily, .emotion, .other])
-    #expect(
-      gallery.map { $0.items.map(\.0) } == [
-        ["달리기"], ["파이팅", "가까운 펀치", "먼 펀치"], ["앉기"], ["기쁨"], ["못 맞춘 차렷", "못 맞춘 달리기"],
-      ])
-  }
-
-  @Test func 포즈_하나만_거른다() {
-    let run = figure(.run, 0.03)
-    let farRun = figure(.run, 0.4)
-    let sit = figure(.sit, 0.02)
-    #expect([run, farRun, sit].filter(DrawnPoseFilter.motion(.run).includes) == [run])
-    #expect([run, farRun, sit].filter(DrawnPoseFilter.other.includes) == [farRun])
-    #expect([run, farRun, sit].filter(DrawnPoseFilter.all.includes).count == 3)
   }
 }

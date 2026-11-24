@@ -3,10 +3,9 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 탭마다의 「참고 스케치」(명세 6단계): 그 탭의 가이드 선이 이미 그려진 실제 그림 카드의 엇갈린 갤러리.
-/// - 캐릭터: 그림 속 사람 하나가 카드 하나. 가장 가까운 포즈의 분류별로 놓고, 위쪽 「포즈 ▾」로 한 포즈만 걸러 본다.
-/// - 미술·장면: 그림 전체가 카드 하나. 담은 순서로 놓는다.
-/// - 물건: 그림 전체가 카드 하나, 선은 긋지 않는다(읽지 않는다). 카드 아래는 그림 이름.
+/// 탭마다의 「참고 스케치」(명세 6단계): 실제 그림 카드의 엇갈린 갤러리. 그림 전체가 카드 하나이고, 담은 순서로 놓는다.
+/// - 장면: 구도선·지평선·주인공 자리·사람 뼈대가 이미 그려진 카드. 카드 아래는 구도 요약.
+/// - 캐릭터·미술·물건: 선을 긋지 않는다(읽지 않는다). 카드 아래는 그림 이름.
 /// 끌어다 놓기는 어디서나 되고 지금 탭으로 들어간다. 카드를 길게 눌러 이름 바꾸기 · 옮기기 · 삭제.
 struct ReferenceSketchesView: View {
   @Bindable var app: AppModel
@@ -18,7 +17,6 @@ struct ReferenceSketchesView: View {
   @State private var viewing: ReferenceViewerModel?
   @State private var pendingAction: ReferenceAction?
   @State private var dropTargeted = false
-  @State private var filter = demoPoseFilter()
 
   private var library: ReferenceLibraryModel { app.references }
 
@@ -49,14 +47,10 @@ struct ReferenceSketchesView: View {
       header
       GeometryReader { geo in
         ScrollView {
-          // 캐릭터 카드는 사람 하나라 작아도 몸이 읽힌다: 11인치 세로에서 네 줄, 13인치 가로에서 여섯 줄.
-          // 미술·물건·장면은 그림 전체라 다른 탭의 스케치 카드와 같은 폭.
-          let width = kind == .character ? 186.0 : 230
-          let columns = max(2, Int((geo.size.width - 48 + 16) / width))
+          // 그림 전체라 다른 탭의 스케치 카드와 같은 폭.
+          let columns = max(2, Int((geo.size.width - 48 + 16) / 230))
           if isEmpty {
             empty.frame(width: geo.size.width).padding(.top, geo.size.height * 0.2)
-          } else if kind == .character {
-            figureGallery(columns: columns)
           } else {
             LazyMasonry(
               items: library.pictures(kind), columns: columns, spacing: 20,
@@ -70,7 +64,7 @@ struct ReferenceSketchesView: View {
           }
         }
         .scrollIndicators(.hidden)
-        .referenceScreenDemo(library: library, kind: kind, filter: filter, viewing: $viewing)
+        .referenceScreenDemo(library: library, kind: kind, viewing: $viewing)
       }
     }
     .overlay {
@@ -90,16 +84,13 @@ struct ReferenceSketchesView: View {
     }
   }
 
-  private var isEmpty: Bool {
-    kind == .character ? library.figureCards.isEmpty : library.pictures(kind).isEmpty
-  }
+  private var isEmpty: Bool { library.pictures(kind).isEmpty }
 
   // MARK: 위쪽 줄
 
-  /// 「그림 N장 중 M장 읽음」과 캐릭터의 「포즈 ▾」.
+  /// 「그림 N장 중 M장 읽음」.
   private var header: some View {
     HStack(spacing: 12) {
-      if kind == .character { poseMenu }
       Spacer(minLength: 0)
       if let progress = library.progress {
         HStack(spacing: 8) {
@@ -114,85 +105,7 @@ struct ReferenceSketchesView: View {
     .padding(.bottom, 4)
   }
 
-  private var poseMenu: some View {
-    let cards = library.figureCards
-    func count(_ f: DrawnPoseFilter) -> Int { cards.filter { f.includes($0.figure) }.count }
-    return Menu {
-      Picker("포즈", selection: $filter) {
-        Text("모든 포즈 \(cards.count)").tag(DrawnPoseFilter.all)
-        ForEach(MotionCategory.allCases) { category in
-          Section(category.label) {
-            ForEach(category.motions, id: \.self) { motion in
-              Text("\(motion.label) \(count(.motion(motion)))").tag(DrawnPoseFilter.motion(motion))
-            }
-          }
-        }
-        Text("\(DrawnPoseGroup.other.label) \(count(.other))").tag(DrawnPoseFilter.other)
-      }
-    } label: {
-      ChipLabel(title: "포즈", value: filterLabel, systemImage: "figure.stand")
-    }
-  }
-
-  private var filterLabel: String {
-    switch filter {
-    case .all: "모든 포즈"
-    case .motion(let motion): motion.label
-    case .other: DrawnPoseGroup.other.label
-    }
-  }
-
   // MARK: 카드
-
-  private func figureGallery(columns: Int) -> some View {
-    let cards = library.figureCards.filter { filter.includes($0.figure) }
-    let groups = drawnPoseGallery(cards) { $0.figure }
-    return LazyVStack(alignment: .leading, spacing: 28) {
-      ForEach(groups, id: \.group) { group in
-        VStack(alignment: .leading, spacing: 12) {
-          HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(group.group.label).font(.title3.weight(.bold)).foregroundStyle(Theme.text)
-            Text("\(group.items.count)").font(.subheadline).foregroundStyle(Theme.tertiaryText)
-          }
-          LazyMasonry(items: group.items, columns: columns, spacing: 16, aspect: { $0.aspect }) {
-            card in
-            figureCard(card)
-          }
-        }
-      }
-    }
-    .padding(.horizontal, 24)
-    .padding(.top, 8)
-    .padding(.bottom, 40)
-  }
-
-  private func figureCard(_ card: ReferenceLibraryModel.FigureCard) -> some View {
-    VStack(alignment: .leading, spacing: 7) {
-      ReferenceCardImage(
-        url: library.cardURL(card.image, figure: card.index),
-        stamp: library.cardStamps[card.image.id] ?? 0, aspect: card.aspect)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(card.figure.motion.label).font(.footnote)
-          .foregroundStyle(card.figure.isOther ? Theme.tertiaryText : Theme.secondaryText)
-          .lineLimit(1)
-        Text(figureDetail(card)).font(.caption2).foregroundStyle(Theme.tertiaryText).lineLimit(1)
-      }
-    }
-    .contentShape(Rectangle())
-    .onTapGesture { open(card.image, person: card.index) }
-    .contextMenu { menu(card.image) }
-    .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(.isButton)
-    .accessibilityAction { open(card.image, person: card.index) }
-  }
-
-  /// 「뒤 160° · 약 7등신」. 등신은 큰 그림에서 눈금을 끌어 잰 사람만 쓴다 — 관절로 짐작한 등신은 아이를 8등신으로 읽을 만큼
-  /// 틀려서 카드에 두지 않는다(`PoseReading.measuredHeads`).
-  private func figureDetail(_ card: ReferenceLibraryModel.FigureCard) -> String {
-    var parts = [directionLabel(card.figure.direction)]
-    if let heads = card.heads { parts.append("약 \(formatHeight((heads * 2).rounded() / 2))등신") }
-    return parts.joined(separator: " · ")
-  }
 
   private func pictureCard(_ image: ReferenceImage) -> some View {
     VStack(alignment: .leading, spacing: 4) {
@@ -246,11 +159,10 @@ struct ReferenceSketchesView: View {
     Button("삭제", systemImage: "trash", role: .destructive) { deleting = image }
   }
 
-  private func open(_ image: ReferenceImage, person: Int? = nil) {
+  private func open(_ image: ReferenceImage) {
     guard let bookID = library.bookID else { return }
     viewing = ReferenceViewerModel(
-      image: image, bookID: bookID, store: library.store, figures: library.figures[image.id],
-      person: person)
+      image: image, bookID: bookID, store: library.store, figures: library.figures[image.id])
   }
 
   /// 손으로 고쳤으면 저장을 마친 뒤 카드의 선을 다시 그린다 — 끌던 값이 저장되기 전에 그리지 않게.
@@ -318,10 +230,7 @@ struct ReferenceSketchesView: View {
         }
         Button("취소", role: .cancel) {}
       } message: {
-        Text(
-          kind == .character
-            ? "이 그림과 그림 속 사람 카드가 모두 지워지고 되돌릴 수 없습니다. 이 그림으로 만든 스케치는 그대로 남습니다."
-            : "이 책의 참고 그림에서 지워지고 되돌릴 수 없습니다. 이 그림으로 시작한 스케치는 그대로 남습니다.")
+        Text("이 책의 참고 그림에서 지워지고 되돌릴 수 없습니다. 이 그림으로 시작한 스케치는 그대로 남습니다.")
       }
   }
 
@@ -351,7 +260,7 @@ struct ReferenceSketchesView: View {
   private var emptyLine: String {
     let what =
       switch kind {
-      case .character: "그림 속 사람마다 자세 뼈대·행동선·등신 눈금을 그려 가장 가까운 포즈별로 모읍니다."
+      case .character: "따라 그릴 캐릭터 그림을 그대로 모아 크게 봅니다. 「트레이싱」 · 「모작하기」로 바로 따라 그립니다."
       case .world: "건물·거리·방 같은 장소의 설정화를 그대로 모아 크게 봅니다. 선은 긋지 않습니다."
       case .object: "탈것·메카, 무기·도구, 배치 소품 그림을 그대로 모아 크게 봅니다. 선은 긋지 않습니다."
       case .story: "그림마다 구도선·지평선·주인공 자리·사람 뼈대를 그려 둡니다."

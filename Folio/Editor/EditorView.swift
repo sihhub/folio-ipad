@@ -63,7 +63,15 @@ struct EditorScreen: View {
       let compact = geo.size.width < 960
       VStack(spacing: 0) {
         topBar(compact: compact)
-        canvasArea
+        // 모작 상태(명세 11단계): 왼쪽 반은 원본 판, 오른쪽 반은 캔버스. 세로 화면에서도 좌우로 나눈다.
+        HStack(spacing: 0) {
+          if model.studyMode == .copy {
+            StudyOriginalPanel(model: model)
+              .frame(width: (geo.size.width / 2).rounded(.down))
+              .overlay(alignment: .trailing) { Theme.hairline.frame(width: 1) }
+          }
+          canvasArea
+        }
       }
     }
     .background(Theme.background)
@@ -142,7 +150,11 @@ struct EditorScreen: View {
       // 세 가지 보기를, 상태 전환이 있으면 그 오른쪽에 「보기 ▾」를 둔다(명세 9단계 「전환 자리」).
       if model.hasModeSwitch {
         HStack(spacing: 8) {
-          ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
+          if model.isStudy {
+            StudyModeSwitch(model: model, compact: compact)
+          } else {
+            ModeSwitch(model: model, compact: compact, requestFraming: requestFraming)
+          }
           if model.pictureViewSwitch == .menu { PictureViewMenu(model: model) }
         }
       } else if model.pictureViewSwitch == .center {
@@ -214,7 +226,7 @@ struct EditorScreen: View {
           case .placing:
             PlacementBar(model: model)
           case .drawing:
-            EmptyView()
+            if model.showsTraceBar { StudyTraceBar(model: model) }
           }
         }
         .padding(.bottom, EditorLayout.edge)
@@ -307,7 +319,8 @@ struct EditorScreen: View {
     // 아래 막대가 떠 있으면 그 위에 띄운다.
     Toast(
       message: $model.message,
-      bottomPadding: model.mode == .drawing ? 24 : EditorLayout.barHeight + EditorLayout.edge * 2)
+      bottomPadding: model.mode == .drawing && !model.showsTraceBar
+        ? 24 : EditorLayout.barHeight + EditorLayout.edge * 2)
   }
 }
 

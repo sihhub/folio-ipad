@@ -1,12 +1,10 @@
 import FolioCore
 import SwiftUI
 
-/// 참고 스케치의 큰 그림(명세 6단계 「참고 스케치」 표). 그 탭의 선을 겹치고, 각 겹침을 켜고 끄고, 손으로 고친다.
-/// - 캐릭터: 그 사람 둘레를 크게 보인다. 자세 뼈대·행동선·등신 눈금, 관절·눈금 고치기, 「이 비율로 캐릭터 만들기」.
-/// - 미술: 지평선·소실점·원근선·건물 선, 지평선·소실점 고치기, 「이 구도로 시작하기」(미술 설정).
-/// - 물건: 크게 본다(선·고치기·「이 구도로 시작하기」 없음).
-/// - 장면: 구도선·지평선·주인공 자리·사람 뼈대, 고치기, 「이 구도로 시작하기」(장면 스케치).
-/// 모든 탭에 「이 그림으로 그리기」(명세 9단계) — 그 탭의 새 스케치에 이 그림을 넣는다.
+/// 참고 스케치의 큰 그림(명세 6단계 「참고 스케치」 표).
+/// - 캐릭터: 그림 전체를 크게 본다. 선을 겹치지 않는다. 「트레이싱」 · 「모작하기」(11단계)로 모작 문서를 바로 만든다.
+/// - 미술 · 물건: 크게 본다(선·고치기 없음). 「이 그림으로 그리기」(9단계).
+/// - 장면: 구도선·지평선·주인공 자리·사람 뼈대, 고치기, 「이 구도로 시작하기」, 「이 그림으로 그리기」.
 /// 다른 탭의 스케치를 만드는 버튼은 두지 않는다. 손가락과 펜슬 모두 끈다.
 struct ReferenceViewer: View {
   @Bindable var app: AppModel
@@ -17,7 +15,7 @@ struct ReferenceViewer: View {
   @State private var action: ReferenceAction?
 
   private enum Sheet: Identifiable {
-    case start, character, draw
+    case start, draw
     var id: Self { self }
   }
 
@@ -31,9 +29,7 @@ struct ReferenceViewer: View {
       }
       .overlay(alignment: .bottom) {
         Group {
-          if model.kind == .character {
-            if model.pose != nil { FigureOverlayBar(model: model) }
-          } else if model.kind.isRead, model.reading != nil {
+          if model.kind.isRead, model.reading != nil {
             ReferenceOverlayBar(model: model)
           }
         }
@@ -58,15 +54,6 @@ struct ReferenceViewer: View {
           StartFromReferenceSheet(
             image: model.image, bookID: model.bookID, guide: guide, pose: model.startingPose
           ) { action = .sketch($0) }
-        }
-      case .character:
-        if let pose = model.pose, let measurement = pose.measurement {
-          CharacterFromReferenceSheet(
-            app: app, measurement: measurement, image: model.display, pose: pose,
-            direction: model.motionMatch?.direction
-          ) { name, proportions in
-            action = .character(name: name, proportions: proportions)
-          }
         }
       case .draw:
         DrawFromReferenceSheet(app: app, image: model.image, bookID: model.bookID) {
@@ -101,9 +88,15 @@ struct ReferenceViewer: View {
       HStack(spacing: 8) {
         switch model.kind {
         case .character:
-          Button("이 비율로 캐릭터 만들기", systemImage: "figure.stand") { sheet = .character }
+          // 창 없이 바로 모작 문서를 만들어 그 상태로 연다(명세 11단계 「시작하기」).
+          Button("트레이싱", systemImage: "square.2.layers.3d.bottom.filled") {
+            startStudy(.trace)
+          }
+          .buttonStyle(PillButtonStyle())
+          .disabled(model.display == nil)
+          Button("모작하기", systemImage: "rectangle.split.2x1") { startStudy(.copy) }
             .buttonStyle(PillButtonStyle(prominent: true))
-            .disabled(model.pose?.measurement == nil)
+            .disabled(model.display == nil)
         case .story:
           Button("이 구도로 시작하기", systemImage: "square.and.pencil") { sheet = .start }
             .buttonStyle(PillButtonStyle(prominent: true))
@@ -111,10 +104,12 @@ struct ReferenceViewer: View {
         case .world, .object:
           EmptyView()
         }
-        // 캐릭터·장면은 위 버튼이 주 버튼이라 옆에 두고, 미술·물건은 이것 하나라 주 버튼이다.
-        Button("이 그림으로 그리기", systemImage: "pencil.and.scribble") { sheet = .draw }
-          .buttonStyle(PillButtonStyle(prominent: !model.kind.isRead))
-          .disabled(model.display == nil)
+        // 장면은 위 버튼이 주 버튼이라 옆에 두고, 미술·물건은 이것 하나라 주 버튼이다.
+        if model.kind != .character {
+          Button("이 그림으로 그리기", systemImage: "pencil.and.scribble") { sheet = .draw }
+            .buttonStyle(PillButtonStyle(prominent: !model.kind.isRead))
+            .disabled(model.display == nil)
+        }
       }
       .fixedSize()
     }
@@ -124,6 +119,18 @@ struct ReferenceViewer: View {
       Theme.background
         .overlay(alignment: .bottom) { Theme.hairline.frame(height: 1) }
         .ignoresSafeArea(edges: .top)
+    }
+  }
+
+  /// 모작 문서는 보기 화면이 닫힌 뒤에 만든다(`ReferenceSketchesView`).
+  private func startStudy(_ mode: StudyMode) {
+    Task {
+      await model.saveNow()
+      onAction(
+        .study(
+          StudyRequest(
+            bookID: model.bookID, referenceID: model.image.id, kind: model.kind,
+            name: model.image.name, aspect: model.image.aspect, mode: mode)))
     }
   }
 
@@ -148,26 +155,7 @@ struct ReferenceViewer: View {
   private var summaryLine: (text: String?, busy: Bool, edited: Bool) {
     if let failure = model.failure { return (failure, false, false) }
     switch model.kind {
-    case .character:
-      guard let pose = model.pose else { return (nil, false, false) }
-      var parts: [String] = []
-      // 숫자는 눈금을 끌어 잰 뒤에만 쓴다 — 관절에서 짐작한 등신은 카드처럼 믿을 수 없다(`PoseReading.measuredHeads`).
-      if pose.measuredHeads == nil {
-        parts.append(
-          pose.heads == nil ? "등신 모름 — 눈금을 끌어 맞추세요" : "등신 짐작 — 눈금을 끌어 맞추세요")
-      } else if let m = pose.measurement {
-        parts.append(
-          "\(formatHeight((m.heads * 10).rounded() / 10))등신 · 어깨 \(oneDecimal(m.shoulder)) · 가랑이 \(oneDecimal(m.crotch)) · 무릎 \(oneDecimal(m.knee))"
-        )
-      }
-      if let match = model.motionMatch {
-        let name =
-          match.isOther
-          ? "그 밖의 자세(가까운 포즈 \(match.motion.label))" : "가까운 포즈 \(match.motion.label)"
-        parts.append("\(name) · \(directionLabel(match.direction))")
-      }
-      return (parts.joined(separator: " · "), false, pose.isEdited)
-    case .world, .object:
+    case .character, .world, .object:
       return (nil, false, false)
     case .story:
       if model.isReading { return ("구도를 읽는 중…", true, false) }
@@ -182,15 +170,12 @@ struct ReferenceViewer: View {
     }
   }
 
-  private func oneDecimal(_ v: Double) -> String { formatHeight((v * 10).rounded() / 10) }
-
   private var stage: some View {
     GeometryReader { geo in
       let bounds = CGRect(origin: .zero, size: geo.size)
       // 위 요약 줄과 아래 막대를 피하고, 그림 밖으로 벗어난 지평선을 끌 자리를 남긴다.
       let area = bounds.inset(by: UIEdgeInsets(top: 56, left: 48, bottom: 88, right: 48))
-      let rect =
-        model.focus.map { zoomed($0, in: area) } ?? fitted(aspect: model.image.aspect, in: area)
+      let rect = fitted(aspect: model.image.aspect, in: area)
       ZStack {
         // 그림은 보이기만 한다. 사람 둘레로 키우면 무대 위로 넘치는데, `clipped()`는 그리기만 자르고 터치는 받아
         // 위 막대의 버튼을 가린다.
@@ -207,11 +192,6 @@ struct ReferenceViewer: View {
         }
         .allowsHitTesting(false)
         switch model.kind {
-        case .character:
-          if let pose = model.pose {
-            FigureOverlayCanvas(pose: pose, imageRect: rect)
-            FigureHandles(model: model, imageRect: rect, bounds: bounds)
-          }
         case .story:
           if let reading = model.reading {
             let allowed = Set(ReferenceOverlay.shown(in: model.kind))
@@ -224,7 +204,7 @@ struct ReferenceViewer: View {
             }
             ReferenceHandles(model: model, imageRect: rect, bounds: bounds, allowed: allowed)
           }
-        case .world, .object:
+        case .character, .world, .object:
           EmptyView()
         }
       }
@@ -238,19 +218,6 @@ struct ReferenceViewer: View {
     let height = width / aspect
     return CGRect(
       x: area.midX - width / 2, y: area.midY - height / 2, width: width, height: height)
-  }
-
-  /// 그림 비율 `focus` 자리가 `area`를 채우게 그림 전체를 놓은 사각형(넘치는 곳은 잘린다).
-  private func zoomed(_ focus: CGRect, in area: CGRect) -> CGRect {
-    let aspect = model.image.aspect
-    guard area.width > 0, area.height > 0, aspect > 0, focus.width > 0, focus.height > 0 else {
-      return fitted(aspect: aspect, in: area)
-    }
-    // 그림 높이 1을 화면 몇 pt로 보일지.
-    let scale = min(area.width / (focus.width * aspect), area.height / focus.height)
-    return CGRect(
-      x: area.midX - focus.midX * aspect * scale, y: area.midY - focus.midY * scale,
-      width: aspect * scale, height: scale)
   }
 }
 

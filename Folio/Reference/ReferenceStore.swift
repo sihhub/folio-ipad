@@ -200,14 +200,8 @@ actor ReferenceStore {
     let ready: Bool
     switch image.kind {
     case nil: ready = false
-    case .character:
-      ready =
-        figures.map { f in
-          f.people.indices.allSatisfy { has(ReferenceImage.figureCardFileName($0)) }
-        }
-        ?? false
-    // 미술·물건은 읽지 않고 그림 그대로 카드로 쓴다(명세 6단계 표).
-    case .world, .object: ready = true
+    // 캐릭터·미술·물건은 읽지 않고 그림 그대로 카드로 쓴다(명세 6단계 표). 예전에 읽어 둔 결과는 그대로 둔다.
+    case .character, .world, .object: ready = true
     case .story:
       ready = reading != nil && figures != nil && has(ReferenceImage.cardFileName(.story))
     }

@@ -151,47 +151,19 @@ final class ReferenceLibraryModel {
 
   // MARK: 카드
 
-  /// 캐릭터 참고 스케치의 카드: 그림 속 사람 하나.
-  struct FigureCard: Identifiable {
-    let image: ReferenceImage
-    let index: Int
-    let figure: DrawnFigure
-    /// 「약 N등신」 — 손으로 눈금을 끌어 잰 사람만(`PoseReading.measuredHeads`).
-    let heads: Double?
-    /// 카드 그림의 가로 ÷ 세로.
-    let aspect: Double
-
-    var id: String { "\(image.id)/\(index)" }
-  }
-
-  var figureCards: [FigureCard] {
-    images.filter { $0.kind == .character && readIDs.contains($0.id) }.flatMap {
-      image -> [FigureCard] in
-      guard let f = figures[image.id] else { return [] }
-      return zip(f.figures, f.people).enumerated().map { index, pair in
-        let box = figureCardBox(pair.0.box, aspect: f.aspect)
-        return FigureCard(
-          image: image, index: index, figure: pair.0, heads: pair.1.measuredHeads,
-          aspect: box.height > 0 ? box.width * f.aspect / box.height : 1)
-      }
-    }
-  }
-
-  /// 미술·물건·장면 참고 스케치의 카드: 담은 순서(최근 것이 먼저).
+  /// 참고 스케치의 카드: 그림 한 장이 카드 하나, 담은 순서(최근 것이 먼저).
   func pictures(_ kind: ReferenceKind) -> [ReferenceImage] {
     images.filter { $0.kind == kind && readIDs.contains($0.id) }
   }
 
-  /// 카드 그림 파일. 그림 폴더 이름은 정해져 있어 저장소에 묻지 않고 바로 만든다. 미술·물건은 선을 긋지 않아 담을 때 만든
-  /// 작은 그림을 그대로 쓴다.
-  func cardURL(_ image: ReferenceImage, figure index: Int? = nil) -> URL? {
+  /// 카드 그림 파일. 그림 폴더 이름은 정해져 있어 저장소에 묻지 않고 바로 만든다. 읽지 않는 탭(캐릭터·미술·물건)은 선을
+  /// 긋지 않아 담을 때 만든 작은 그림을 그대로 쓴다.
+  func cardURL(_ image: ReferenceImage) -> URL? {
     guard let bookID, let kind = image.kind,
       let base = store.folder.referenceDir(bookID: bookID, id: image.id)
     else { return nil }
     guard kind.isRead else { return base.appending(path: ReferenceImage.thumbnailFileName) }
-    let name =
-      index.map(ReferenceImage.figureCardFileName) ?? ReferenceImage.cardFileName(kind)
-    return base.appending(path: name)
+    return base.appending(path: ReferenceImage.cardFileName(kind))
   }
 
   // MARK: 담기
@@ -369,8 +341,7 @@ nonisolated enum ReferencePreparer {
     var kind = image.kind
     var figures = saved.figures
     var reading = saved.reading
-    let needsReading =
-      kind == nil || (figures == nil && kind != .world) || (reading == nil && kind != .character)
+    let needsReading = kind == nil || (kind == .story && (figures == nil || reading == nil))
     if needsReading {
       let (hasFigures, hasReading, known) = (figures != nil, reading != nil, kind)
       // 옛 규칙으로 읽은 사람들은 이미 「참고」 탭 시절의 인물을 옮겨 둔 것이라 그쪽을 쓴다.
@@ -417,17 +388,12 @@ nonisolated enum ReferencePreparer {
     kind: ReferenceKind, url: URL, figures: PictureFigures?, reading: CompositionReading?
   ) -> [(String, Data)] {
     switch kind {
-    case .character:
-      guard let figures else { return [] }
-      return ReferenceCards.figureCards(url: url, figures: figures).enumerated().compactMap {
-        index, data in data.map { (ReferenceImage.figureCardFileName(index), $0) }
-      }
     case .story:
       guard let reading,
         let data = ReferenceCards.sceneCard(url: url, reading: reading, figures: figures)
       else { return [] }
       return [(ReferenceImage.cardFileName(kind), data)]
-    case .world, .object:
+    case .character, .world, .object:
       return []
     }
   }

@@ -35,8 +35,11 @@ struct LayerPopover: View {
             get: { active.opacity },
             set: { value in model.updateLayer(active.id) { $0.opacity = value } }))
       }
-      Divider()
-      guideSection
+      // 모작 문서에는 가이드가 없다(명세 11단계). 원본은 레이어가 아니라 여기에 두지 않는다.
+      if !model.isStudy {
+        Divider()
+        guideSection
+      }
       if model.referenceGuide != nil || model.underlay != nil || model.canEditPerspective {
         Divider()
         ReferenceLayerRows(model: model)

@@ -1,0 +1,132 @@
+import Foundation
+import Testing
+
+@testable import FolioCore
+
+@Suite("모작 문서")
+struct StudyDocumentTests {
+  @Test func 캔버스는_원본_비율이고_긴_변이_2400이다() {
+    #expect(StudyDocument.canvasSize(aspect: 4.0 / 3) == (2400, 1800))
+    #expect(StudyDocument.canvasSize(aspect: 2.0 / 3) == (1600, 2400))
+    #expect(StudyDocument.canvasSize(aspect: 1) == (2400, 2400))
+    // 짧은 변은 반올림하고 1 px 아래로 줄지 않는다.
+    #expect(StudyDocument.canvasSize(aspect: 1920.0 / 1081) == (2400, 1351))
+    #expect(StudyDocument.canvasSize(aspect: 10_000) == (2400, 1))
+    // 비율을 모르면 정사각형.
+    #expect(StudyDocument.canvasSize(aspect: 0) == (2400, 2400))
+    #expect(StudyDocument.canvasSize(aspect: .nan) == (2400, 2400))
+  }
+
+  @Test func 새_문서는_레이어_1_하나로_트레이싱에서_시작한다() {
+    let study = StudyDocument.new(
+      name: "주인공 전신", kind: .character, aspect: 0.75, originalFileName: "original.jpg")
+    #expect(study.canvasSize == (1800, 2400))
+    #expect(study.layers.map(\.name) == ["레이어 1"])
+    #expect(study.activeLayerID == study.layers[0].id)
+    #expect(study.mode == .trace)
+    #expect(study.originalVisible && study.originalOpacity == 0.4)
+    #expect(study.kind == .character)
+    #expect(StudyDocument.isValidID(study.id))
+    let copy = StudyDocument.new(
+      name: "주인공", kind: .character, aspect: 1, originalFileName: "original.png", mode: .copy)
+    #expect(copy.mode == .copy)
+    #expect(StudyMode.allCases.map(\.label) == ["트레이싱", "모작"])
+  }
+
+  @Test func 저장하고_다시_읽으면_그대로다() throws {
+    var study = StudyDocument.new(
+      name: "모작", kind: .character, aspect: 1.5, originalFileName: "original.heic", mode: .copy)
+    study.addLayer()
+    study.originalVisible = false
+    study.originalOpacity = 0.65
+    study.mirrorX = 812.5
+    study.pictureView = .pencil
+    let data = try JSONEncoder().encode(study)
+    #expect(try JSONDecoder().decode(StudyDocument.self, from: data) == study)
+  }
+
+  @Test func 나중에_들어온_값이_빠진_문서도_읽는다() throws {
+    let layer = UUID()
+    let json = """
+      {"id":"s1","name":"옛 모작","width":2400,"height":1600,"originalFileName":"original.jpg",
+      "layers":[{"id":"\(layer.uuidString)","name":"레이어 1","isVisible":true,"opacity":1}],
+      "activeLayerID":"\(layer.uuidString)","kind":"미래의 탭","mode":"미래의 상태"}
+      """
+    let study = try JSONDecoder().decode(StudyDocument.self, from: Data(json.utf8))
+    #expect(study.kind == .character && study.mode == .trace)
+    #expect(study.originalVisible && study.originalOpacity == StudyDocument.defaultOriginalOpacity)
+    #expect(study.guideVisible && study.guideOpacity == 1 && study.mirrorX == nil)
+    #expect(study.canvasSize == (2400, 1600))
+  }
+
+  @Test func 같은_이름이면_비어_있는_가장_작은_번호를_붙인다() {
+    #expect(StudyDocument.uniqueName("소녀", existing: []) == "소녀")
+    #expect(StudyDocument.uniqueName("소녀", existing: ["주인공"]) == "소녀")
+    #expect(StudyDocument.uniqueName("소녀", existing: ["소녀"]) == "소녀 2")
+    #expect(StudyDocument.uniqueName("소녀", existing: ["소녀", "소녀 2", "소녀 4"]) == "소녀 3")
+    #expect(StudyDocument.uniqueName("소녀 2", existing: ["소녀 2"]) == "소녀 2 2")
+  }
+
+  @Test func 원본_파일_이름은_한_겹짜리만_받는다() {
+    #expect(StudyDocument.isValidOriginalFileName("original.jpg"))
+    #expect(!StudyDocument.isValidOriginalFileName(""))
+    #expect(!StudyDocument.isValidOriginalFileName("../original.jpg"))
+    #expect(!StudyDocument.isValidOriginalFileName(".hidden"))
+    #expect(!StudyDocument.isValidOriginalFileName("a\\b.jpg"))
+  }
+}
+
+@Suite("서재의 모작 문서")
+struct StudyLibraryTests {
+  @Test func 책은_모작_문서를_가리킨다() throws {
+    var library = Library()
+    let first = library.addBook(title: "가", cover: .rust, now: Date())
+    let second = library.addBook(title: "나", cover: .ink, now: Date())
+    let a = try #require(first).id
+    let b = try #require(second).id
+    let added = library.addStudy("s1", to: a)
+    let intoOther = library.addStudy("s1", to: b)
+    #expect(added && !intoOther)
+    #expect(library.book(containingStudy: "s1")?.id == a)
+    library.removeStudy("s1")
+    #expect(library.book(containingStudy: "s1") == nil)
+    #expect(library.book(a)?.studyIDs.isEmpty == true)
+  }
+
+  @Test func 모작_목록이_없던_서재도_읽고_다시_쓰면_목록이_생긴다() throws {
+    let json = """
+      {"version":1,"books":[{"id":"b","title":"첫 번째 책","cover":"rust",
+      "createdAt":"2026-01-01T00:00:00Z","characterIDs":["주인공"],"worldIDs":["w"],"storyIDs":["s"],
+      "designIDs":["d"]}]}
+      """
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    var library = try decoder.decode(Library.self, from: Data(json.utf8))
+    let book = library.books[0]
+    #expect(book.studyIDs.isEmpty)
+    #expect(book.characterIDs == ["주인공"] && book.worldIDs == ["w"] && book.designIDs == ["d"])
+    library.addStudy("s1", to: "b")
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let again = try decoder.decode(Library.self, from: encoder.encode(library))
+    #expect(again == library && again.books[0].studyIDs == ["s1"])
+  }
+
+  @Test func 서재가_없으면_모작_문서도_첫_번째_책에_담는다() throws {
+    let root = FileManager.default.temporaryDirectory.appending(
+      path: "study-library-\(UUID().uuidString)", directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = LibraryFolder(root: root)
+    let study = StudyDocument.new(
+      name: "모작", kind: .character, aspect: 1, originalFileName: "original.jpg")
+    let dir = try #require(folder.studyDir(study.id))
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try JSONEncoder().encode(study).write(to: dir.appending(path: "document.json"))
+    #expect(folder.studyIDs() == [study.id])
+    let (library, outcome) = try folder.loadLibrary()
+    #expect(outcome == .migrated)
+    #expect(library.books.map(\.studyIDs) == [[study.id]])
+    #expect(folder.studyDir("../x") == nil)
+    #expect(Library.firstLaunch(characterIDs: [], studyIDs: ["s"], now: Date()).books.count == 1)
+  }
+}

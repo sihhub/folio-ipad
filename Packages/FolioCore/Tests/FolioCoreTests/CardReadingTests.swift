@@ -98,9 +98,7 @@ struct CardReadingTests {
     var bent = DrawnFigure(
       joints: seated(), box: .zero, motion: .attention, direction: 90, distance: 0.01,
       legsBent: true)
-    #expect(bent.isOther && bent.group == .other)
-    #expect(
-      DrawnPoseFilter.other.includes(bent) && !DrawnPoseFilter.motion(.attention).includes(bent))
+    #expect(bent.isOther)
     // 옛 읽기(표시 없음)는 차이로만 가른다.
     bent.legsBent = nil
     #expect(!bent.isOther)
@@ -128,17 +126,6 @@ struct CardReadingTests {
     var right = person(.attention, direction: 0, x: 0.6, height: 0.4)
     right[.rightWrist] = left[.leftWrist]
     #expect(PictureFigures(detected: [left, right], aspect: aspect).people.count == 2)
-  }
-
-  // MARK: 카드의 등신
-
-  @Test func 카드의_등신은_손으로_잰_값만이다() throws {
-    var reading = PoseReading(detected: person(.attention, direction: 0), aspect: aspect)
-    #expect(reading.heads != nil)
-    #expect(reading.measuredHeads == nil)
-    reading.marks[.sole] = CGPoint(x: reading.marks[.sole]!.x, y: reading.marks[.sole]!.y + 0.02)
-    let measured = try #require(reading.measuredHeads)
-    #expect(abs(measured - reading.measurement!.heads) < 1e-9)
   }
 
   // MARK: 다시 읽기

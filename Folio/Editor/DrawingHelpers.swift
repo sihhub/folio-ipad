@@ -46,13 +46,14 @@ extension EditorModel {
   // MARK: 좌우 대칭
 
   /// 축을 손잡이로 옮길 수 있는 문서(미술·장면). 칸이 있는 문서는 칸 가운데에 고정이다.
-  var mirrorAxisIsMovable: Bool { isWorld || isScene }
+  var mirrorAxisIsMovable: Bool { isWorld || isScene || isStudy }
 
   /// 미술·장면의 지금 축(끄는 중이면 끄는 값). 없던 문서는 캔버스 가운데.
   var freeMirrorX: Double {
     liveMirrorX
       ?? MirrorAxis.freeAxis(
-        saved: scene?.mirrorX ?? world?.mirrorX, canvasWidth: Double(renderer.canvasSize.width))
+        saved: scene?.mirrorX ?? world?.mirrorX ?? study?.mirrorX,
+        canvasWidth: Double(renderer.canvasSize.width))
   }
 
   /// 화면에 보일 축들(캔버스 px).
@@ -78,6 +79,10 @@ extension EditorModel {
       document.mirrorX = x
       page = document
     } else if var document = world {
+      guard document.mirrorX != x else { return }
+      document.mirrorX = x
+      page = document
+    } else if var document = study {
       guard document.mirrorX != x else { return }
       document.mirrorX = x
       page = document

@@ -248,6 +248,7 @@
         case .scene(let id): folder.storyDir(id)
         case .world(let id): folder.worldDir(id)
         case .design(let id): folder.designDir(id)
+        case .study(let id): folder.studyDir(id)
         }
       guard let dir = base?.appending(path: "layers") else { return (0, 0, 0) }
       func size(_ name: String) -> Int {
