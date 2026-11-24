@@ -34,15 +34,10 @@ struct SketchTitle: View {
       .accessibilityLabel("\(backTitle)(으)로 돌아가기")
       .accessibilityHint("저장하고 책으로 돌아갑니다")
       Text("/").foregroundStyle(Theme.tertiaryText).fixedSize()
-      HStack(spacing: 6) {
-        Text(model.pageName).fontWeight(.semibold).foregroundStyle(Theme.text)
-        if model.study?.hasOriginal == true {
-          Text("모작").font(.caption).foregroundStyle(Theme.tertiaryText)
-        }
-      }
-      .lineLimit(1)
-      .frame(height: 36)
-      .layoutPriority(1)
+      Text(model.pageName).fontWeight(.semibold).foregroundStyle(Theme.text)
+        .lineLimit(1)
+        .frame(height: 36)
+        .layoutPriority(1)
     }
     .font(.subheadline)
   }

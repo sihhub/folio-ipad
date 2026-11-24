@@ -1,5 +1,6 @@
 import FolioCore
 import SwiftUI
+import UIKit
 
 /// 「이 그림 고치기」로 만들 그림 문서(명세 9단계). 이름은 그림 이름이고, 겹치면 번호를 붙인다.
 struct StudyRequest: Sendable {
@@ -97,21 +98,91 @@ struct ReferenceViewer: View {
   }
 }
 
-/// 원본 판과 참고 그림 큰 보기가 함께 쓰는, 끌어 옮기고 두 손가락으로 키우는 그림(`OriginalPanelView`).
-/// `fitRequest`가 바뀔 때마다 판에 다시 맞춘다.
+/// 끌어 옮기고 두 손가락으로 키우는 큰 그림(`ZoomableImageView`).
 struct ZoomableImage: UIViewRepresentable {
   let image: UIImage
-  var fitRequest = 0
 
-  func makeUIView(context: Context) -> OriginalPanelView {
-    OriginalPanelView(image: image)
+  func makeUIView(context: Context) -> ZoomableImageView {
+    ZoomableImageView(image: image)
   }
 
-  func updateUIView(_ view: OriginalPanelView, context: Context) {
+  func updateUIView(_ view: ZoomableImageView, context: Context) {
     view.show(image)
-    if view.fitRequest != fitRequest {
-      view.fitRequest = fitRequest
-      view.fit(animated: true)
-    }
   }
+}
+
+/// 그림을 키우고 옮기는 판. UIScrollView의 끌기는 펜슬도 받으므로 펜슬로 끌어도 옮긴다.
+final class ZoomableImageView: UIScrollView, UIScrollViewDelegate {
+  private let imageView = UIImageView()
+  private var fitted = false
+  private var lastSize = CGSize.zero
+
+  init(image: UIImage) {
+    super.init(frame: .zero)
+    delegate = self
+    showsHorizontalScrollIndicator = false
+    showsVerticalScrollIndicator = false
+    bouncesZoom = true
+    contentInsetAdjustmentBehavior = .never
+    imageView.contentMode = .scaleToFill
+    addSubview(imageView)
+    show(image)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  func show(_ image: UIImage) {
+    guard imageView.image !== image else { return }
+    imageView.image = image
+    imageView.frame = CGRect(origin: .zero, size: image.size)
+    contentSize = image.size
+    fitted = false
+    setNeedsLayout()
+  }
+
+  /// 판 안쪽 여백. 편집 화면의 화면 맞추기처럼 가장자리에서 조금 띄운다.
+  private static let margin: CGFloat = 24
+
+  private var fitScale: CGFloat {
+    let size = imageView.image?.size ?? .zero
+    let area = bounds.insetBy(dx: Self.margin, dy: Self.margin)
+    guard size.width > 0, size.height > 0, area.width > 0, area.height > 0 else { return 1 }
+    return min(area.width / size.width, area.height / size.height)
+  }
+
+  private func fit() {
+    let scale = fitScale
+    minimumZoomScale = scale * 0.5
+    maximumZoomScale = max(scale * 8, 4)
+    setZoomScale(scale, animated: false)
+    center()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard bounds.width > 0, bounds.height > 0 else { return }
+    // 처음과 판 크기가 바뀔 때(돌리기) 판에 맞춘다.
+    if !fitted || bounds.size != lastSize {
+      fitted = true
+      lastSize = bounds.size
+      fit()
+    }
+    center()
+  }
+
+  /// 판보다 작으면 가운데에 둔다.
+  private func center() {
+    let content = imageView.frame.size
+    let x = max((bounds.width - content.width) / 2, 0)
+    let y = max((bounds.height - content.height) / 2, 0)
+    let inset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+    if contentInset != inset { contentInset = inset }
+  }
+
+  func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+  func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
 }

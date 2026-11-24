@@ -16,19 +16,17 @@ enum Tool: String, CaseIterable, Identifiable {
   }
 }
 
-/// 편집 화면의 문서와 그리기. 새 그림 문서(명세 11단계)와 예전 문서(명세 「예전 문서」)를 같은 조작으로 고친다 —
+/// 편집 화면의 문서와 그리기. 새 그림 문서(명세 「그림 문서」)와 예전 문서(명세 「예전 문서」)를 같은 조작으로 고친다 —
 /// 둘 다 레이어만 있는 그림이다. 기초선·구도 가이드는 없다.
 @Observable
 final class EditorModel {
   let renderer: Renderer
   @ObservationIgnored let store: DocumentStore
 
-  /// 열린 그림 문서. 원본은 레이어가 아니라 화면에만 보인다(`StudyEditing.swift`).
+  /// 열린 그림 문서. 트레이싱·모작 시절 문서의 레이어 밖 원본은 보기 ③에서만 캔버스 밑에 깐다(렌더러의 밑깔림).
   var study: StudyDocument?
   /// 열린 예전 문서 — 레이어만 보이는 그림으로 연다. 문서 파일의 예전 값은 그대로 들고 있다가 다시 쓴다.
   var legacy: LegacyDocument?
-  /// 그림 문서의 원본 — 모작 상태의 왼쪽 판이 보인다. 트레이싱의 밑그림은 렌더러가 따로 쥔다.
-  private(set) var studyOriginal: UIImage?
   private(set) var brushes: [Brush] = Brush.presets
   private(set) var brushID: UUID = Brush.presets[0].id
   var tool: Tool = .brush {
@@ -78,7 +76,7 @@ final class EditorModel {
   @ObservationIgnored private var placeholder = StudyDocument.blank(
     name: "", kind: .character, aspect: .square)
 
-  // 따라 그리기(명세 9단계, `Tracing.swift`).
+  // 그림 넣기 · 놓기 · 올가미(명세 9단계, `Tracing.swift`).
   /// 넣어서 자리를 잡는 중인 그림. 있으면 「놓기」 상태다.
   var placing: PlacingPicture?
   /// 놓는 그림의 지금 자리. 끄는 동안 쉬지 않고 바뀌어서 화면이 읽는 값(`placing`)과 따로 둔다.
@@ -128,11 +126,17 @@ final class EditorModel {
   /// 위쪽 줄에 적는 지금 그림 이름.
   var pageName: String { study?.name ?? legacy?.name ?? "" }
 
+  /// 트레이싱·모작 시절 그림 문서의 원본은 ③에서만 옅게 깔고, 예전 장면·미술의 밑깔림은 그 문서의 값대로 깐다.
   var content: Renderer.Content {
-    Renderer.Content(
-      layers: page.layers,
-      underlayVisible: study.map(\.showsOriginalUnderCanvas) ?? underlay?.isVisible ?? false,
-      underlayOpacity: study?.originalOpacity ?? underlay?.opacity ?? 1, view: pictureView)
+    let view = pictureView
+    if let study {
+      return Renderer.Content(
+        layers: study.layers, underlayVisible: study.hasOriginal && view.showsOriginal,
+        underlayOpacity: PictureView.originalOpacity, view: view)
+    }
+    return Renderer.Content(
+      layers: page.layers, underlayVisible: underlay?.isVisible ?? false,
+      underlayOpacity: underlay?.opacity ?? 1, view: view)
   }
 
   /// 열린 문서를 저장소에서 가리키는 값.
@@ -155,7 +159,6 @@ final class EditorModel {
     history.removeAll()
     settleTask?.cancel()
     live = nil
-    studyOriginal = nil
     do {
       try renderer.reset(width: width, height: height)
       return true
@@ -177,8 +180,6 @@ final class EditorModel {
     canvasView?.updateInputMode()
     refreshUndo()
     canvasView?.fit()
-    // 모작 상태는 캔버스 판이 반으로 줄어든 뒤에 다시 맞춘다.
-    if study?.isCopying == true { canvasView?.fitAfterResize() }
     canvasView?.updateHandles()
     redraw()
   }
@@ -203,9 +204,10 @@ final class EditorModel {
     return true
   }
 
-  /// 원본을 트레이싱의 밑그림(렌더러)과 모작의 왼쪽 판에 올린다. 못 읽으면 원본 없이 연다 — 그린 레이어는 그대로 고칠 수 있게.
+  /// 트레이싱·모작 시절 문서의 원본을 렌더러의 밑깔림으로 올린다(보기 ③에서만 보인다, 명세 「예전 문서」). 못 읽으면 원본 없이
+  /// 연다 — 그린 레이어는 그대로 고칠 수 있게. 캔버스가 원본 비율이고 긴 변 2400이라 그만큼만 푼다.
   private func showStudyOriginal(_ study: StudyDocument) async {
-    let side = Self.studyOriginalSide
+    let side = StudyDocument.longSide
     guard let url = await store.studyOriginal(study),
       let image = await Task.detached(
         priority: .userInitiated,
@@ -216,7 +218,6 @@ final class EditorModel {
       return
     }
     try? renderer.setUnderlay(image)
-    studyOriginal = UIImage(cgImage: image)
   }
 
   /// 예전 문서: 그 문서의 캔버스 크기 그대로, 레이어만 올린다. 예전 장면·미술의 밑깔림은 그대로 깐다.
@@ -805,7 +806,7 @@ final class EditorModel {
     UIApplication.shared.endBackgroundTask(task)
   }
 
-  // MARK: 내보내기 (명세 11단계)
+  // MARK: 내보내기 (명세 「그림 문서 › 내보내기」)
 
   /// 「내보내기」: 보이는 레이어를 합친 캔버스 크기 투명 PNG 하나를 공유 시트로. 원본·밑깔림·대칭 축은 넣지 않는다.
   /// 세 가지 보기의 규칙(명세 9단계)을 따른다. 교환 폴더에는 쓰지 않는다.

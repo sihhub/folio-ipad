@@ -28,8 +28,6 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
   /// 캔버스 px → 뷰 포인트.
   private var viewTransform = ViewTransform(zoom: 0.2, offset: .zero)
   private var fitted = false
-  /// 이 크기에서 바뀌면 다시 맞춘다(`fitAfterResize`).
-  private var fitWhenResizedFrom: CGSize?
   private var strokeTouch: UITouch?
   private var zoomPinch: UIPinchGestureRecognizer!
   private var zoomPan: UIPanGestureRecognizer!
@@ -110,18 +108,7 @@ final class CanvasMTKView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate
       fit()
       fitted = true
     }
-    if let from = fitWhenResizedFrom, bounds.size != from, bounds.width > 0, bounds.height > 0 {
-      fitWhenResizedFrom = nil
-      fit()
-    }
     updateHandles()
-  }
-
-  /// 판의 폭이 바뀔 때(모작 문서의 「트레이싱 | 모작」) — 새 크기로 놓인 뒤에 맞춘다. 지금 크기에서도 한 번 맞춰 둔다.
-  func fitAfterResize() {
-    fitWhenResizedFrom = bounds.size
-    fit()
-    setNeedsLayout()
   }
 
   override func didMoveToWindow() {

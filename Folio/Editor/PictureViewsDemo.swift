@@ -21,14 +21,39 @@
         lines.append(
           "그림 레이어 「\(layer.name)」: 원본 \(r.width)×\(r.height) @(\(r.x), \(r.y)) · 펜슬 자리 \(marked)픽셀")
       }
-      let place: String =
-        switch pictureViewSwitch {
-        case .center: "위쪽 가운데"
-        case .menu: "상태 전환 오른쪽 「보기 ▾」"
-        case nil: "없음"
-        }
-      lines.append("세 가지 보기: \(place) · 지금 「\(pictureView.label)」 · 레이어(위부터): \(layersForDemo)")
+      let place = showsPictureViews ? "위쪽 가운데" : "없음"
+      let outside =
+        study?.hasOriginal == true
+        ? " · 레이어 밖 원본 \(renderer.hasUnderlay ? "있음" : "못 읽음")" : ""
+      lines.append(
+        "세 가지 보기: \(place) · 지금 「\(pictureView.label)」\(outside) · 레이어(위부터): \(layersForDemo)")
       return lines
+    }
+
+    /// 시뮬레이터에는 펜슬이 없어, 같은 엔진 경로로 캔버스 크기에 맞춘 획 몇 개(머리 둘레·몸통·팔)를 긋는다.
+    func drawStrokesForDemo() {
+      let size = renderer.canvasSize
+      func point(_ x: Double, _ y: Double, _ pressure: Double = 0.8) -> StrokeInput {
+        StrokeInput(location: CGPoint(x: x * size.width, y: y * size.height), pressure: pressure)
+      }
+      let head = (0...90).map { i -> StrokeInput in
+        let t = Double(i) / 90 * 2 * .pi
+        return point(0.5 + cos(t) * 0.09, 0.2 + sin(t) * 0.11, 0.5 + 0.4 * sin(t / 2))
+      }
+      helperDemoStroke(brush: 1, color: .black, head)
+      let body = (0...80).map { i -> StrokeInput in
+        let t = Double(i) / 80
+        return point(0.5 + sin(t * .pi) * 0.03, 0.32 + t * 0.4, 0.3 + 0.6 * sin(t * .pi))
+      }
+      helperDemoStroke(brush: 1, color: .black, body)
+      for side in [-1.0, 1.0] {
+        let arm = (0...60).map { i -> StrokeInput in
+          let t = Double(i) / 60
+          return point(0.5 + side * t * 0.22, 0.38 + t * t * 0.18, 0.9 - 0.5 * t)
+        }
+        helperDemoStroke(brush: 1, color: .blue, arm)
+      }
+      tool = .brush
     }
 
     private static func nonzero(_ bytes: [UInt8]) -> Int {

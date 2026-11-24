@@ -1,21 +1,12 @@
 import Foundation
 
-// 명세 11단계 「그림 문서」: 새로 만드는 문서는 모두 이것 하나다. 원본이 있는 것(모작)과 없는 것(빈 그림)이 있다.
-// 형식은 앱 내부용이다.
+// 명세 「그림 문서」: 새로 만드는 문서는 모두 이것 하나다. 참고 그림을 넣어 만든 것(「이 그림 고치기」, 9단계)과 빈 그림이 있다.
+// 형식은 앱 내부용이다. 트레이싱·모작 시절의 그림 문서(원본을 레이어 밖에 따로 둔 것)도 같은 형식이다(명세 「예전 문서」).
 
-/// 원본이 있는 그림의 상태(명세 「트레이싱 | 모작」). 둘 다 그리는 상태다.
+/// 트레이싱·모작 시절 그림 문서의 상태 값. 화면은 쓰지 않는다 — 문서 파일의 예전 값을 그대로 다시 쓰려고 읽어 둔다.
 public enum StudyMode: String, Codable, CaseIterable, Sendable {
-  /// 원본을 캔버스 밑에 같은 자리·크기로 옅게 깔고 그린다.
   case trace
-  /// 화면을 좌우로 나눠 왼쪽 원본을 보며 오른쪽 캔버스에 그린다.
   case copy
-
-  public var label: String {
-    switch self {
-    case .trace: "트레이싱"
-    case .copy: "모작"
-    }
-  }
 }
 
 /// 빈 그림의 화면 비율(명세 「빈 그림」 표).
@@ -52,11 +43,12 @@ public enum PictureAspect: String, CaseIterable, Codable, Sendable {
   }
 }
 
-/// 그림 문서 하나(`Studies/<id>/`). 원본은 레이어가 아니다 — 문서 폴더에 담은 파일 그대로 두고 화면에만 보인다.
+/// 그림 문서 하나(`Studies/<id>/`). 새 문서는 레이어만 있다 — 넣은 그림의 원본은 그림 레이어가 기억한다(명세 9단계).
+/// 트레이싱·모작 시절 문서는 레이어 밖 원본(`originalFileName`)과 그때의 값(상태 · 원본 켜기 · 불투명도)을 그대로 들고 있다.
 public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
-  /// 원본이 있는 그림의 캔버스 긴 변(px).
+  /// 참고 그림으로 만든 그림의 캔버스 긴 변(px).
   public static let longSide = 2400
-  /// 트레이싱의 원본 불투명도 처음 값.
+  /// 트레이싱 시절 원본 불투명도의 처음 값 — 그 키가 없던 문서를 읽을 때만 쓴다.
   public static let defaultOriginalOpacity = 0.4
 
   /// 앱 안 폴더 이름. 사용자가 고치는 이름(`name`)과 나눠, 이름을 바꿔도 폴더는 그대로 둔다.
@@ -67,9 +59,9 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
   /// 만들 때 정하고 바꾸지 않는다 — 레이어 크기가 여기에 묶여 있다.
   public var width: Int
   public var height: Int
-  /// 문서 폴더 안의 원본 파일 이름(`original.<확장자>`). 빈 그림은 nil.
+  /// 트레이싱·모작 시절 문서의 레이어 밖 원본 파일 이름(`original.<확장자>`). 새 문서는 nil.
   public var originalFileName: String?
-  /// 원본이 있는 그림의 상태 · 트레이싱의 원본 켜기와 불투명도. 문서마다 기억한다.
+  /// 트레이싱·모작 시절의 상태 · 원본 켜기 · 원본 불투명도. 화면은 쓰지 않고, 읽은 값을 그대로 다시 쓴다.
   public var mode: StudyMode
   public var originalVisible: Bool
   public var originalOpacity: Double
@@ -97,18 +89,6 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
     self.originalOpacity = originalOpacity
     self.layers = layers
     self.activeLayerID = activeLayerID
-  }
-
-  /// 원본이 있는 그림: 원본 비율(가로 ÷ 세로)로 캔버스를 잡고 「레이어 1」 하나로 시작한다.
-  public static func new(
-    name: String, kind: ReferenceKind, aspect: Double, originalFileName: String,
-    mode: StudyMode = .trace
-  ) -> StudyDocument {
-    let first = LayerInfo(name: "레이어 1")
-    let size = canvasSize(aspect: aspect)
-    return StudyDocument(
-      id: SketchName.makeID(), name: name, kind: kind, width: size.width, height: size.height,
-      originalFileName: originalFileName, mode: mode, layers: [first], activeLayerID: first.id)
   }
 
   /// 「이 그림 고치기」(명세 9단계): 그림 비율(가로 ÷ 세로)의 캔버스에 그림 레이어 「그림 · <그림 이름>」 하나를 골라 둔다.
@@ -139,7 +119,7 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
       originalFileName: nil, layers: [first], activeLayerID: first.id)
   }
 
-  /// 긴 변 2400 px에 원본 비율을 맞춘 캔버스. 비율을 모르면 정사각형이다.
+  /// 긴 변 2400 px에 그림 비율을 맞춘 캔버스. 비율을 모르면 정사각형이다.
   public static func canvasSize(aspect: Double) -> (width: Int, height: Int) {
     guard aspect.isFinite, aspect > 0 else { return (longSide, longSide) }
     let long = Double(longSide)
@@ -149,14 +129,8 @@ public struct StudyDocument: Codable, Equatable, Identifiable, LayeredDocument {
 
   public var canvasSize: (width: Int, height: Int) { (width, height) }
 
-  /// 원본이 있는 그림인지 — 「트레이싱 | 모작」이 있다.
+  /// 트레이싱·모작 시절의 그림 문서인지(레이어 밖 원본이 있다). 세 가지 보기의 ③에 그 원본을 옅게 깐다(명세 「예전 문서」).
   public var hasOriginal: Bool { originalFileName != nil }
-
-  /// 원본이 캔버스 밑에 깔리는지 — 트레이싱에서 「원본」을 켰을 때만. 모작에서는 왼쪽 판에만 보인다.
-  public var showsOriginalUnderCanvas: Bool { hasOriginal && mode == .trace && originalVisible }
-
-  /// 모작 상태인지(화면을 좌우로 나눈다).
-  public var isCopying: Bool { hasOriginal && mode == .copy }
 
   public static func isValidID(_ id: String) -> Bool { SketchName.isValidID(id) }
 

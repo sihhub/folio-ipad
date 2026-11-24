@@ -34,23 +34,24 @@
 #                                          되는지, CPU로는 되는지, Mac에서 읽어 둔 결과가 있는지(-demoReference 그림, 없으면 첫 그림).
 #   -demoClearReferences <탭,…|all>        모든 책에서 그 탭들(character,world,object,story — story는 장면, 옛 mecha·prop은 object)의 참고 그림을
 #                                          「모두 지우기」처럼 지운다. 지운 수는 Documents/DemoExport/cleared.txt. 실제 기기 정리에도 쓴다(devicectl process launch).
-#   그림 문서(명세 11단계):
+#   그림 문서(명세 「그림 문서」):
 #   -demoNewSheet                          지금 탭의 「새로 만들기」(빈 그림의 화면 비율) 창을 띄운다.
 #   -demoNew [16:9|4:3|1:1|9:16|2.39:1]     지금 탭에 빈 그림을 「새로 만들기」처럼 만들어 연다(비율을 주지 않으면 그 탭의 처음 값).
-#   -demoStudy <참고 그림 이름>              그 그림으로 「트레이싱」·「모작하기」를 누른 것처럼 원본이 있는 그림을 만들어 연다. 같은 이름의
-#                                          앞 시연 그림은 먼저 지운다. 그 참고 그림의 탭 「내 스케치」에 들어간다.
-#   -demoStudyMode trace|copy              -demoStudy로 만들 상태(기본 trace). -demoSketch로 연 그림이면 그 상태로 바꾼다.
-#   -demoStudyOriginal on|off              트레이싱의 「원본」을 켜고 끈다(문서에 저장된다).
+#   -demoStudy <참고 그림 이름>              그 그림으로 「이 그림 고치기」를 누른 것처럼 그림 문서를 만들어 열고, 처음 상태(그림 레이어 하나 ·
+#                                          캔버스 채움 · 골라짐 · 되돌리기 없음 · 붓 · 보기 ①)를 확인해 준비 신호에 적는다. 같은 이름의 앞 시연
+#                                          그림(레이어 밖 원본이 없는 그림 문서)은 먼저 지운다. 그 참고 그림의 탭 「내 스케치」에 들어간다.
 #   -demoSketch <그림 이름>                  지금 탭의 내 스케치(예전 문서 포함)를 편집 화면으로 연다.
 #   -demoStrokes                           연 그림에 정해 둔 획(머리 둘레·몸통·팔)을 긋고 저장한다.
 #   -demoRemoveSketch <그림 이름>            -demoTab 탭에서 그 이름의 그림을 지운다(시연이 만든 그림 정리).
-#   따라 그리기(명세 9·10단계). -demoNew · -demoStudy · -demoSketch로 연 그림에서:
+#   그림 고치기(명세 9·10단계). -demoNew · -demoStudy · -demoSketch로 연 그림에서:
 #   -demoInsertReference <참고 그림 이름>    「그림 넣기 ▾ › 참고 스케치에서」처럼 그 그림을 넣는다(놓기 상태).
 #   -demoPlaceAdjust                       놓기에서 두 손가락으로 줄이고 돌린 것처럼 옮긴 뒤 좌우로 뒤집는다.
 #   -demoPlace                             「놓기」를 누른다(레이어 「그림 · <이름>」이 생긴다).
-#   -demoLasso open|inside|outside         놓은 뒤 정해 둔 모양으로 올가미를 두른다(open은 막대까지, inside·outside는 지운 뒤).
+#   -demoLasso open|inside|outside         놓은 뒤(놓는 그림이 없으면 지금 레이어에) 정해 둔 모양으로 올가미를 두른다(open은 막대까지,
+#                                          inside·outside는 지운 뒤).
 #   -demoTracingCheck                      -demoLasso inside·outside 뒤에 되돌리기 두 번·다시 하기 두 번으로 올가미와 그림 넣기가
-#                                          한 칸씩 돌아가는지 확인해 준비 신호에 적는다.
+#                                          한 칸씩 돌아가는지 확인해 준비 신호에 적는다. 놓지 않았으면(「이 그림 고치기」의 그림 레이어)
+#                                          올가미만 한 칸 돌아가고 처음부터 있는 레이어는 남는지 확인한다.
 #   -demoHelper <시연>                      그리기 도우미를 정해 둔 값으로 해 보인다. 넣은 그림을 놓지 않았으면 취소하고 빈 캔버스에서
 #                                          한다(옮기기·복제는 놓는다). region(올가미 → 「이 안에만 그리기」 → 그림 레이어 지우개 + 새
 #                                          레이어 붓, 영역은 남김) · region:live(마지막 획을 떼지 않고 그리는 중으로 남김) ·
@@ -59,7 +60,8 @@
 #                                          move · duplicate(그림 가운데를 둘러 떼어 옆으로 옮긴 놓기 상태) · moved · duplicated(그리고 「놓기」).
 #   -demoHelperCheck                       -demoHelper 뒤에 되돌리기 한 번·다시 하기 한 번으로 맞게 돌아가는지 확인해 준비 신호에 적는다.
 #   -demoPictureMarks                      골라진 그림 레이어에 붓 · 지우개 · 지운 자리 붓 · 대칭 획을 긋고, 새 레이어에도 긋는다.
-#   -demoPictureView edited|pencil|original  보기를 고친 그림 · 내 펜슬만 · 원본+내 펜슬로 바꾼다(문서에 저장된다).
+#   -demoPictureView edited|pencil|original  보기를 고친 그림 · 내 펜슬만 · 원본+내 펜슬로 바꾸고 저장한다. 트레이싱·모작 시절 그림 문서는
+#                                          ③에 레이어 밖 원본을 옅게 깐다.
 #   -demoPictureCheck                      되돌리기 · 다시 하기에 펜슬 자리가 같이 도는지, ② 내보내기가 CPU 합성과 같은지, 저장하고
 #                                          다시 열어도 같은지 준비 신호에 적는다. 내보낸 PNG는 Documents/DemoExport/PictureExport/.
 #   -demoPopover layers|brushes|brushEditor  편집 화면을 열며 그 팝오버를 띄운다.
@@ -69,7 +71,8 @@
 #   scripts/sim-shots.sh setup ~/Pictures/참고
 #   scripts/sim-shots.sh shot 캐릭터-참고 -demoLandscape -demoReferences -demoTab character
 #   scripts/sim-shots.sh shot 큰그림 -demoLandscape -demoReference "인물 · 바다가 들린다 23"
-#   scripts/sim-shots.sh shot 모작 -demoLandscape -demoStudy "인물 · 바다가 들린다 23" -demoStudyMode copy -demoStrokes
+#   scripts/sim-shots.sh shot 고치기 -demoLandscape -demoStudy "인물 · 바다가 들린다 23" -demoLasso inside -demoPictureMarks
+#   scripts/sim-shots.sh shot 원본과-펜슬 -demoSketch "인물 · 바다가 들린다 23" -demoPictureView original
 #   scripts/sim-shots.sh shot 빈그림 -demoTab object -demoNew 1:1 -demoStrokes
 #   scripts/sim-shots.sh shutdown
 set -euo pipefail

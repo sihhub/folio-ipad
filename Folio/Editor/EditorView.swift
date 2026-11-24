@@ -2,8 +2,7 @@ import FolioCore
 import PhotosUI
 import SwiftUI
 
-/// 편집 화면의 상태(명세 「화면 구성」). 그리기와, 넣은 그림의 자리를 잡는 놓기(명세 9단계) 둘뿐이다 — 트레이싱 · 모작은
-/// 둘 다 그리는 상태다(명세 11단계).
+/// 편집 화면의 상태(명세 「화면 구성」). 그리기와, 넣은 그림의 자리를 잡는 놓기(명세 9단계) 둘뿐이다.
 enum EditorMode: Hashable {
   case drawing, placing
 }
@@ -31,15 +30,7 @@ struct EditorScreen: View {
       let compact = geo.size.width < 960
       VStack(spacing: 0) {
         topBar(compact: compact)
-        // 모작 상태(명세 11단계): 왼쪽 반은 원본 판, 오른쪽 반은 캔버스. 세로 화면에서도 좌우로 나눈다.
-        HStack(spacing: 0) {
-          if model.study?.isCopying == true {
-            StudyOriginalPanel(model: model)
-              .frame(width: (geo.size.width / 2).rounded(.down))
-              .overlay(alignment: .trailing) { Theme.hairline.frame(width: 1) }
-          }
-          canvasArea
-        }
+        canvasArea
       }
     }
     .background(Theme.background)
@@ -79,14 +70,8 @@ struct EditorScreen: View {
   private func topBar(compact: Bool) -> some View {
     CenteredBarLayout(spacing: compact ? 8 : 12) {
       SketchTitle(model: model, backTitle: backTitle, onBack: onBack)
-      // 원본이 있는 그림은 「트레이싱 | 모작」과 그 오른쪽 「보기 ▾」, 그 밖에는 그림 레이어가 있을 때만 세 가지 보기
-      // (명세 9단계 「전환 자리」).
-      if model.hasModeSwitch {
-        HStack(spacing: 8) {
-          StudyModeSwitch(model: model, compact: compact)
-          if model.pictureViewSwitch == .menu { PictureViewMenu(model: model) }
-        }
-      } else if model.pictureViewSwitch == .center {
+      // 그림 레이어가 있는 그림과 트레이싱·모작 시절의 그림 문서에만 세 가지 보기(명세 9단계 「전환 자리」).
+      if model.showsPictureViews {
         PictureViewPicker(model: model, compact: compact)
       } else {
         Color.clear.frame(width: 0, height: 0)
@@ -124,16 +109,11 @@ struct EditorScreen: View {
         }
       }
       .overlay(alignment: .bottom) {
-        Group {
-          switch mode {
-          case .placing:
-            PlacementBar(model: model)
-          case .drawing:
-            if model.showsTraceBar { StudyTraceBar(model: model) }
-          }
+        if mode == .placing {
+          PlacementBar(model: model)
+            .padding(.bottom, EditorLayout.edge)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
-        .padding(.bottom, EditorLayout.edge)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
       }
       // 닫힌 올가미 옆의 작은 막대(명세 9·10단계).
       .overlay {
@@ -177,8 +157,7 @@ struct EditorScreen: View {
     // 아래 막대가 떠 있으면 그 위에 띄운다.
     Toast(
       message: $model.message,
-      bottomPadding: model.mode == .drawing && !model.showsTraceBar
-        ? 24 : EditorLayout.barHeight + EditorLayout.edge * 2)
+      bottomPadding: model.mode == .drawing ? 24 : EditorLayout.barHeight + EditorLayout.edge * 2)
   }
 }
 
@@ -199,12 +178,7 @@ private struct PencilLine: View {
         case .eraser: ("지웁니다", "eraser")
         case .lasso: ("올가미를 두릅니다", "lasso")
         }
-      let text =
-        "\(who) \(action)"
-        // 「보기 ▾」는 작아서, ①이 아닌 보기면 여기에도 적는다.
-        + (model.pictureViewSwitch == .menu && model.pictureView != .edited
-          ? " · \(model.pictureView.label)" : "")
-      return (text, icon)
+      return ("\(who) \(action)", icon)
     }
   }
 

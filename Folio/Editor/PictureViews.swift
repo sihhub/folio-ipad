@@ -4,26 +4,26 @@ import SwiftUI
 /// 그림 레이어와 세 가지 보기(명세 9단계): 고친 그림 · 내 펜슬만 · 원본+내 펜슬. 보기는 화면에만 쓰이고(내보내기는 ②로),
 /// 세 보기 모두에서 그리고 지운다. 문서마다 마지막 보기를 문서에 저장한다(앱 내부 형식).
 extension EditorModel {
-  /// 지금 보기 — 그림 레이어가 없는 문서는 늘 ①.
-  var pictureView: PictureView { PictureView.resolved(page.pictureView, layers: page.layers) }
+  /// 지금 보기 — 전환이 없는 문서는 늘 ①.
+  var pictureView: PictureView {
+    PictureView.resolved(
+      page.pictureView, layers: page.layers, outsideOriginal: study?.hasOriginal == true)
+  }
+
+  /// 위쪽 가운데에 세 가지 보기가 있는지: 그림 레이어가 있는 문서와 트레이싱·모작 시절의 그림 문서(명세 「화면 구성」).
+  var showsPictureViews: Bool {
+    PictureView.isAvailable(layers: page.layers, outsideOriginal: study?.hasOriginal == true)
+  }
 
   /// 보기를 바꾼다. 되돌리기 기록에는 넣지 않는다(그림을 바꾸지 않는 문서 설정이다).
   func setPictureView(_ view: PictureView) {
-    guard page.layers.contains(where: \.isPicture), pictureView != view else { return }
+    guard showsPictureViews, pictureView != view else { return }
     page.pictureView = view
     documentChanged()
   }
-
-  /// 위쪽 가운데에 상태 전환이 있는 문서인지 — 원본이 있는 그림의 「트레이싱 | 모작」(명세 11단계). 그 밖에는 그리기만 한다.
-  var hasModeSwitch: Bool { study?.hasOriginal == true }
-
-  /// 세 가지 보기 전환이 놓이는 자리. 그림 레이어가 없으면 nil.
-  var pictureViewSwitch: PictureViewSwitch? {
-    PictureViewSwitch.placement(hasModeSwitch: hasModeSwitch, layers: page.layers)
-  }
 }
 
-/// 상태 전환이 없는 문서의 위쪽 가운데: 「고친 그림 | 내 펜슬만 | 원본+내 펜슬」.
+/// 위쪽 가운데: 「고친 그림 | 내 펜슬만 | 원본+내 펜슬」. 놓기 동안은 흐리게 두고 누르지 못한다(명세 「놓기 상태」).
 struct PictureViewPicker: View {
   @Bindable var model: EditorModel
   let compact: Bool
@@ -62,39 +62,9 @@ struct PictureViewPicker: View {
     .fixedSize()
     .padding(3)
     .background(Capsule().fill(Theme.raised))
+    .opacity(model.isPlacing ? 0.35 : 1)
+    .disabled(model.isPlacing)
     .animation(.spring(response: 0.3, dampingFraction: 0.85), value: current)
-  }
-}
-
-/// 상태 전환이 있는 문서: 상태 전환 오른쪽의 작은 「보기 ▾」. ①이 아닐 때는 흰 캡슐로 바뀌어 다른 보기임을 알린다.
-struct PictureViewMenu: View {
-  @Bindable var model: EditorModel
-
-  var body: some View {
-    let current = model.pictureView
-    let other = current != .edited
-    Menu {
-      ForEach(PictureView.allCases, id: \.self) { view in
-        Button {
-          model.setPictureView(view)
-        } label: {
-          checkLabel(view.label, view == current)
-        }
-      }
-    } label: {
-      HStack(spacing: 5) {
-        Text("보기")
-        Image(systemName: "chevron.down").font(.caption2.weight(.bold))
-      }
-      .font(.subheadline.weight(.semibold))
-      .foregroundStyle(other ? Color.black : Theme.secondaryText)
-      .padding(.horizontal, 14)
-      .frame(height: 38)
-      .background(Capsule().fill(other ? Color.white : Theme.raised))
-      .contentShape(Capsule())
-    }
-    .fixedSize()
-    .accessibilityLabel("보기, \(current.label)")
   }
 }
 

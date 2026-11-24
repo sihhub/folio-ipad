@@ -17,22 +17,6 @@ struct StudyDocumentTests {
     #expect(StudyDocument.canvasSize(aspect: .nan) == (2400, 2400))
   }
 
-  @Test func 새_문서는_레이어_1_하나로_트레이싱에서_시작한다() {
-    let study = StudyDocument.new(
-      name: "주인공 전신", kind: .character, aspect: 0.75, originalFileName: "original.jpg")
-    #expect(study.canvasSize == (1800, 2400))
-    #expect(study.layers.map(\.name) == ["레이어 1"])
-    #expect(study.activeLayerID == study.layers[0].id)
-    #expect(study.mode == .trace)
-    #expect(study.originalVisible && study.originalOpacity == 0.4)
-    #expect(study.kind == .character)
-    #expect(StudyDocument.isValidID(study.id))
-    let copy = StudyDocument.new(
-      name: "주인공", kind: .character, aspect: 1, originalFileName: "original.png", mode: .copy)
-    #expect(copy.mode == .copy)
-    #expect(StudyMode.allCases.map(\.label) == ["트레이싱", "모작"])
-  }
-
   @Test func 이_그림_고치기는_캔버스를_채운_그림_레이어_하나로_시작한다() {
     let study = StudyDocument.picture(
       name: "주인공 전신 2", pictureName: "주인공 전신", kind: .character, aspect: 0.75)
@@ -61,11 +45,9 @@ struct StudyDocumentTests {
   }
 
   @Test func 저장하고_다시_읽으면_그대로다() throws {
-    var study = StudyDocument.new(
-      name: "모작", kind: .character, aspect: 1.5, originalFileName: "original.heic", mode: .copy)
+    var study = StudyDocument.picture(
+      name: "소녀", pictureName: "소녀", kind: .world, aspect: 1.5)
     study.addLayer()
-    study.originalVisible = false
-    study.originalOpacity = 0.65
     study.mirrorX = 812.5
     study.pictureView = .pencil
     let data = try JSONEncoder().encode(study)
@@ -122,24 +104,9 @@ struct StudyDocumentTests {
     let blank = StudyDocument.blank(name: "물건 1", kind: .object, aspect: .square)
     #expect(blank.canvasSize == (2400, 2400) && !blank.hasOriginal)
     #expect(blank.layers.map(\.name) == ["레이어 1"])
-    // 원본이 없으면 상태 전환도 밑그림도 없다.
-    var traced = blank
-    traced.mode = .copy
-    #expect(!traced.isCopying && !traced.showsOriginalUnderCanvas)
     let data = try JSONEncoder().encode(blank)
     #expect(!String(decoding: data, as: UTF8.self).contains("originalFileName"))
     #expect(try JSONDecoder().decode(StudyDocument.self, from: data) == blank)
-  }
-
-  @Test func 원본이_있으면_트레이싱에서만_캔버스_밑에_깔린다() {
-    var study = StudyDocument.new(
-      name: "소녀", kind: .world, aspect: 1, originalFileName: "original.jpg")
-    #expect(study.showsOriginalUnderCanvas && !study.isCopying)
-    study.originalVisible = false
-    #expect(!study.showsOriginalUnderCanvas)
-    study.mode = .copy
-    study.originalVisible = true
-    #expect(!study.showsOriginalUnderCanvas && study.isCopying)
   }
 
   @Test func 빈_그림_이름은_탭마다_다음_번호다() {
@@ -171,7 +138,7 @@ struct StudyDocumentTests {
 
 @Suite("서재의 그림 문서")
 struct StudyLibraryTests {
-  @Test func 책은_모작_문서를_가리킨다() throws {
+  @Test func 책은_그림_문서를_가리킨다() throws {
     var library = Library()
     let first = library.addBook(title: "가", cover: .rust, now: Date())
     let second = library.addBook(title: "나", cover: .ink, now: Date())
@@ -186,7 +153,7 @@ struct StudyLibraryTests {
     #expect(library.book(a)?.studyIDs.isEmpty == true)
   }
 
-  @Test func 모작_목록이_없던_서재도_읽고_다시_쓰면_목록이_생긴다() throws {
+  @Test func 그림_문서_목록이_없던_서재도_읽고_다시_쓰면_목록이_생긴다() throws {
     let json = """
       {"version":1,"books":[{"id":"b","title":"첫 번째 책","cover":"rust",
       "createdAt":"2026-01-01T00:00:00Z","characterIDs":["주인공"],"worldIDs":["w"],"storyIDs":["s"],
@@ -205,13 +172,13 @@ struct StudyLibraryTests {
     #expect(again == library && again.books[0].studyIDs == ["s1"])
   }
 
-  @Test func 서재가_없으면_모작_문서도_첫_번째_책에_담는다() throws {
+  @Test func 서재가_없으면_그림_문서도_첫_번째_책에_담는다() throws {
     let root = FileManager.default.temporaryDirectory.appending(
       path: "study-library-\(UUID().uuidString)", directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: root) }
     let folder = LibraryFolder(root: root)
-    let study = StudyDocument.new(
-      name: "모작", kind: .character, aspect: 1, originalFileName: "original.jpg")
+    let study = StudyDocument.picture(
+      name: "소녀", pictureName: "소녀", kind: .character, aspect: 1)
     let dir = try #require(folder.studyDir(study.id))
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     try JSONEncoder().encode(study).write(to: dir.appending(path: "document.json"))

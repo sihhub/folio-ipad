@@ -15,7 +15,7 @@ nonisolated enum Thumbnailer {
   struct Input: Sendable {
     var drawing: Drawing?
     var canvas: (width: Int, height: Int)
-    /// 원본이 있는 그림의 원본 파일 — 그린 것이 없을 때 옅게 보인다(명세 11단계).
+    /// 트레이싱·모작 시절 그림 문서의 원본 파일 — 그린 것이 없을 때 옅게 보인다(명세 「예전 문서」).
     var original: URL?
   }
 

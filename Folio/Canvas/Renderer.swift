@@ -144,8 +144,8 @@ final class Renderer {
   private var layers: [UUID: MTLTexture] = [:]
   /// 그림 레이어의 원본·펜슬 자리. 보통 레이어는 여기 없다.
   private var pictures: [UUID: PictureTextures] = [:]
-  /// 캔버스 밑에 까는 그림: 그림 문서의 원본(트레이싱, 명세 11단계)이나 예전 장면·미술의 밑깔림. 캔버스 비율의 그림을 캔버스
-  /// 전체에 늘려 깐다.
+  /// 캔버스 밑에 까는 그림: 트레이싱·모작 시절 그림 문서의 원본(보기 ③, 명세 「예전 문서」)이나 예전 장면·미술의 밑깔림.
+  /// 캔버스 비율의 그림을 캔버스 전체에 늘려 깐다.
   private var underlayTexture: MTLTexture?
   private var strokeTexture: MTLTexture
   /// 예측 터치로 찍은 점만 담는다. 획 버퍼와 나눠 두어야 다음 입력이 올 때 흔적 없이 버릴 수 있다.
@@ -468,6 +468,9 @@ final class Renderer {
     }
     return bytes
   }
+
+  /// 밑깔림 그림을 올렸는지.
+  var hasUnderlay: Bool { underlayTexture != nil }
 
   /// 밑깔림 그림을 올린다(nil이면 걷는다). 그림 크기 그대로 텍스처를 만들어 캔버스 전체에 늘려 그린다.
   func setUnderlay(_ image: CGImage?) throws {
@@ -945,12 +948,12 @@ final class Renderer {
 
   // MARK: 화면
 
-  /// 화면에 그릴 것: 레이어와 그 아래에 까는 그림(그림 문서의 원본 · 예전 장면·미술의 밑깔림).
+  /// 화면에 그릴 것: 레이어와 그 아래에 까는 그림(트레이싱·모작 시절 그림 문서의 원본 · 예전 장면·미술의 밑깔림).
   struct Content {
     var layers: [LayerInfo]
     var underlayVisible = false
     var underlayOpacity = 1.0
-    /// 세 가지 보기(명세 9단계). 그림 레이어가 없으면 늘 ①이다.
+    /// 세 가지 보기(명세 9단계). 전환이 없는 문서는 늘 ①이다.
     var view = PictureView.edited
   }
 

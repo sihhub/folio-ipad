@@ -192,10 +192,6 @@ struct BookView: View {
           }
         }
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        // 원본이 있는 그림(명세 11단계)은 빈 그림·예전 문서와 함께 놓여 작은 표시로 가른다.
-        .overlay(alignment: .topLeading) {
-          if card.isStudy { StudyBadge().padding(6) }
-        }
       Text(card.name).font(.footnote).foregroundStyle(Theme.secondaryText)
         .lineLimit(app.tab.kind.cardNameLines)
     }
@@ -247,19 +243,6 @@ struct BookView: View {
 
 }
 
-/// 원본이 있는 그림(모작) 카드 왼쪽 위의 작은 「모작」 표시. 밝은 썸네일 위에서도 읽히게 어두운 캡슐에 흰 글자.
-struct StudyBadge: View {
-  var body: some View {
-    Text("모작")
-      .font(.caption2.weight(.semibold))
-      .foregroundStyle(Theme.text)
-      .padding(.horizontal, 7)
-      .padding(.vertical, 3)
-      .background(Capsule().fill(Color.black.opacity(0.72)))
-      .accessibilityLabel("모작")
-  }
-}
-
 /// 높이가 다른 카드를 가장 짧은 줄에 차례로 쌓는다.
 struct MasonryLayout: Layout {
   var columns: Int
@@ -299,7 +282,7 @@ struct MasonryLayout: Layout {
   }
 }
 
-/// 빈 그림(명세 11단계)의 화면 비율 하나만 고르는 작은 창(「새로 만들기」). 이름은 「캐릭터 N」처럼 정해지고, 만든 뒤 카드를
+/// 빈 그림(명세 「그림 문서」)의 화면 비율 하나만 고르는 작은 창(「새로 만들기」). 이름은 「캐릭터 N」처럼 정해지고, 만든 뒤 카드를
 /// 길게 눌러 바꾼다.
 struct NewPictureSheet: View {
   let kind: ReferenceKind

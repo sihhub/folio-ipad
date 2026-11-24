@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 
 /// 갤러리에서 여는 그림 하나를 가리킨다. id는 종류마다 앱 전체에서 하나라 책 없이도 가리킬 수 있다.
-/// 새 그림은 모두 `study`(그림 문서, 명세 11단계)이고, 나머지는 예전 문서다(명세 「예전 문서」).
+/// 새 그림은 모두 `study`(그림 문서, 명세 「그림 문서」)이고, 나머지는 예전 문서다(명세 「예전 문서」).
 nonisolated enum SketchRef: Hashable, Sendable {
   /// 예전 설정화(`Characters/<캐릭터 이름>/`).
   case character(String)
@@ -45,8 +45,6 @@ nonisolated struct SketchCard: Identifiable, Hashable, Sendable {
   var thumbnail: URL?
   /// 가로 ÷ 세로. 썸네일을 읽기 전에 갤러리 자리를 잡으려고 미리 안다.
   var aspect: Double
-  /// 원본이 있는 그림(모작) — 카드에 작은 「모작」 표시가 붙는다.
-  var isStudy = false
 
   var id: SketchRef { ref }
 }
@@ -192,7 +190,7 @@ actor DocumentStore {
     try fm.removeItem(at: base)
   }
 
-  // MARK: 그림 문서 (명세 11단계)
+  // MARK: 그림 문서 (명세 「그림 문서」)
 
   func saveStudy(
     _ study: StudyDocument, layers: [UUID: [UInt8]], pictures: [UUID: PictureFiles] = [:],
@@ -214,16 +212,8 @@ actor DocumentStore {
     return (document, layerFiles(document.layers, in: base))
   }
 
-  /// 원본은 담은 파일 바이트 그대로 둔다. 문서보다 먼저 써서, 문서가 가리키는 원본이 늘 먼저 있게.
-  func writeStudyOriginal(_ data: Data, named fileName: String, for id: String) throws {
-    guard let url = studyOriginalURL(fileName, for: id) else {
-      throw CocoaError(.fileWriteInvalidFileName)
-    }
-    try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try data.write(to: url, options: .atomic)
-  }
-
-  /// 문서에 적힌 원본 파일. 빈 그림이거나 파일이 없거나 이름이 폴더 밖을 가리키면 nil.
+  /// 트레이싱·모작 시절 문서에 적힌 레이어 밖 원본 파일(읽기만 한다, 명세 「예전 문서」). 새 문서이거나 파일이 없거나 이름이
+  /// 폴더 밖을 가리키면 nil.
   func studyOriginal(_ study: StudyDocument) -> URL? {
     guard let name = study.originalFileName, let url = studyOriginalURL(name, for: study.id),
       exists(url)
@@ -320,10 +310,9 @@ actor DocumentStore {
         let json = try? Data(contentsOf: base.appending(path: "document.json")),
         let study = try? JSONDecoder().decode(StudyDocument.self, from: json)
       else { continue }
-      var entry = card(
+      let entry = card(
         .study(id), name: study.name, base: base,
         aspect: Double(study.width) / Double(max(study.height, 1)))
-      entry.isStudy = study.hasOriginal
       contents.append(entry, to: study.kind)
     }
     let recentFirst = { (a: SketchCard, b: SketchCard) in a.modified > b.modified }
