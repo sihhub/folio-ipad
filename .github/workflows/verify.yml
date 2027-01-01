@@ -1,0 +1,25 @@
+name: verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: FolioCore 테스트
+        run: swift test
+        working-directory: Packages/FolioCore
+
+  app:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: 앱 빌드
+        run: xcodebuild -project Folio.xcodeproj -scheme Folio -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO -quiet
